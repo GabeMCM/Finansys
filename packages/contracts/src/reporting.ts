@@ -68,6 +68,8 @@ export const ProactiveAlertCodeSchema = z.enum([
   "BUDGET_WARNING_85",
   "BUDGET_EXCEEDED_100",
   "NEGATIVE_CASH_RISK",
+  "INDEXED_EXPENSE_DIVERGENCE",
+  "INDEXED_EXPENSE_POST_PAYMENT_DIVERGENCE",
 ]);
 export type ProactiveAlertCode = z.infer<typeof ProactiveAlertCodeSchema>;
 

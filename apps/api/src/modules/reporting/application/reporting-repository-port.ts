@@ -113,6 +113,13 @@ export interface ReportingRawRecurrenceRow {
   readonly defaultAmountMinor: bigint;
   readonly currencyCode: string;
   readonly categoryId: string | null;
+  readonly subcategoryId: string | null;
+  readonly amountMode: "FIXED" | "PERCENTAGE_OF_REVENUE";
+  readonly indexPercentageBps: number | null;
+  readonly indexTargetType: "RECURRENCE_RULE" | "CATEGORY" | null;
+  readonly indexBaseRecurrenceRuleId: string | null;
+  readonly indexBaseCategoryId: string | null;
+  readonly indexBaseSubcategoryId: string | null;
   readonly frequency: RecurrenceCalendarSpec["frequency"];
   readonly customIntervalUnit: "DAY" | "WEEK" | "MONTH" | null;
   readonly customIntervalValue: number | null;
@@ -123,6 +130,20 @@ export interface ReportingRawRecurrenceRow {
   readonly weekendPolicy: "KEEP" | "PREVIOUS_FRIDAY" | "NEXT_MONDAY";
   readonly startDate: string;
   readonly endDate: string | null;
+}
+
+export interface ReportingRawIndexedDivergenceRow {
+  readonly id: string;
+  readonly contextId: string;
+  readonly expenseEntryId: string;
+  readonly expenseDescription: string;
+  readonly competenceDate: string;
+  readonly currencyCode: string;
+  readonly percentageBps: number;
+  readonly paidAmountMinor: bigint;
+  readonly theoreticalAmountMinor: bigint;
+  readonly differenceMinor: bigint;
+  readonly detectedAt: Date;
 }
 
 export interface ReportingRawCardInvoiceRow {
@@ -234,4 +255,8 @@ export interface ReportingRepositoryPort {
     schedules: ReportingRawReserveScheduleRow[];
     existingScheduleKeys: Set<string>;
   }>;
+  listOpenIndexedDivergencesInTx(
+    tx: TenantTransaction,
+    contextIds: readonly string[],
+  ): Promise<ReportingRawIndexedDivergenceRow[]>;
 }

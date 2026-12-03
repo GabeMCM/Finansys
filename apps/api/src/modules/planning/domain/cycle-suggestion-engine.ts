@@ -7,11 +7,13 @@ import type {
 } from "@finance/contracts";
 import {
   CivilDate,
+  computeIndexedAmountMinor,
   divideBigIntRoundHalfUp,
   generateRecurrenceSlots,
   Money,
   type RecurrenceCalendarSpec,
 } from "@finance/money";
+import { formatIndexedCycleExplanationPT } from "./revenue-indexation-engine.ts";
 
 export interface CycleRuleInput {
   readonly id: string;
@@ -24,6 +26,13 @@ export interface CycleRuleInput {
   readonly subcategoryId: string | null;
   readonly calendarSpec: RecurrenceCalendarSpec;
   readonly updatedAfterLastSettlement: boolean;
+  readonly amountMode?: "FIXED" | "PERCENTAGE_OF_REVENUE";
+  readonly indexPercentageBps?: number | null;
+  readonly indexTargetType?: "RECURRENCE_RULE" | "CATEGORY" | null;
+  readonly indexBaseRecurrenceRuleId?: string | null;
+  readonly indexBaseCategoryId?: string | null;
+  readonly indexBaseSubcategoryId?: string | null;
+  readonly indexTargetLabel?: string | null;
 }
 
 export interface CycleEntryInput {
@@ -68,6 +77,12 @@ export interface SuggestedBudgetItemPlan {
   readonly suggestionReasonCode: string;
   readonly suggestionExplanation: string;
   readonly reviewStatus: BudgetReviewStatus;
+  readonly amountMode?: "FIXED" | "PERCENTAGE_OF_REVENUE";
+  readonly indexPercentageBps?: number | null;
+  readonly indexTargetType?: "RECURRENCE_RULE" | "CATEGORY" | null;
+  readonly indexBaseRecurrenceRuleId?: string | null;
+  readonly indexBaseCategoryId?: string | null;
+  readonly indexBaseSubcategoryId?: string | null;
   readonly monthlySuggestedMinor: readonly bigint[]; // length 12
 }
 
@@ -143,7 +158,18 @@ export function buildNextCycleSuggestions(params: {
   const nextYearStart = CivilDate.fromParts(nextYear, 1, 1);
   const nextYearEnd = CivilDate.fromParts(nextYear, 12, 31);
 
+  const indexedExpenseRules: CycleRuleInput[] = [];
+
   for (const rule of rules) {
+    if (
+      rule.entryKind === "EXPENSE" &&
+      rule.amountMode === "PERCENTAGE_OF_REVENUE" &&
+      rule.indexPercentageBps &&
+      rule.indexTargetType
+    ) {
+      indexedExpenseRules.push(rule);
+      continue;
+    }
     const ruleEntries = closingYearEntries.filter((e) =>
       e.recurrenceRuleId === rule.id
     );
@@ -481,6 +507,118 @@ export function buildNextCycleSuggestions(params: {
         : "COMMITMENT_COMPLETED",
       suggestionExplanation: explanation,
       reviewStatus: "ACCEPTED",
+      monthlySuggestedMinor: monthly,
+    });
+  }
+
+  // Revenue-indexed expense rules (ADR-031, RF-090.4): always compute dynamically from projected INCOME items
+  for (const rule of indexedExpenseRules) {
+    const ruleEntries = closingYearEntries.filter((e) =>
+      e.recurrenceRuleId === rule.id
+    );
+    const nonCancelled = ruleEntries.filter((e) => e.status !== "CANCELLED");
+    const settledEntries = ruleEntries.filter((e) =>
+      e.status === "SETTLED" || e.settledAmountMinor > 0n
+    );
+
+    let projectedTotal = 0n;
+    for (const e of nonCancelled) projectedTotal += e.plannedAmountMinor;
+
+    let realizedTotal = 0n;
+    const observedMonths = new Set<number>();
+    for (const e of settledEntries) {
+      realizedTotal += e.settledAmountMinor;
+      const mIdx = monthIndexFromIso(e.competenceDate);
+      if (mIdx >= 0 && mIdx < 12) observedMonths.add(mIdx);
+    }
+
+    const activeMonthsCount = computeActiveMonthsCountInYear(
+      rule.calendarSpec.startDate,
+      rule.calendarSpec.endDate,
+      closingYear,
+      observedMonths.size,
+    );
+    const simpleAvg = settledEntries.length > 0
+      ? divideBigIntRoundHalfUp(realizedTotal, BigInt(activeMonthsCount))
+      : 0n;
+
+    const nextSlots = generateRecurrenceSlots(
+      rule.calendarSpec,
+      nextYearStart,
+      nextYearEnd,
+    );
+    const nextActiveMonthIndices = new Set(
+      nextSlots.map((s) => s.competenceDate.month - 1),
+    );
+
+    const monthly = empty12Months();
+    const baseByMonth = empty12Months();
+    const bps = rule.indexPercentageBps!;
+
+    for (let m = 0; m < 12; m++) {
+      if (!nextActiveMonthIndices.has(m)) continue;
+      let baseMonthMinor = 0n;
+      for (const s of suggestions) {
+        if (s.itemKind !== "INCOME" || s.reviewStatus === "EXCLUDED") continue;
+        if (s.currencyCode !== rule.currencyCode) continue;
+        if (rule.indexTargetType === "RECURRENCE_RULE") {
+          if (s.recurrenceRuleId === rule.indexBaseRecurrenceRuleId) {
+            baseMonthMinor += s.monthlySuggestedMinor[m] ?? 0n;
+          }
+        } else if (rule.indexTargetType === "CATEGORY") {
+          if (
+            s.categoryId === rule.indexBaseCategoryId &&
+            (!rule.indexBaseSubcategoryId ||
+              s.subcategoryId === rule.indexBaseSubcategoryId)
+          ) {
+            baseMonthMinor += s.monthlySuggestedMinor[m] ?? 0n;
+          }
+        }
+      }
+      baseByMonth[m] = baseMonthMinor;
+      monthly[m] = computeIndexedAmountMinor(baseMonthMinor, bps);
+    }
+
+    let repMonth = 0;
+    for (let m = 0; m < 12; m++) {
+      if (nextActiveMonthIndices.has(m)) {
+        repMonth = m;
+        if (baseByMonth[m] > 0n) break;
+      }
+    }
+
+    const targetLabel = rule.indexTargetLabel ?? "receita vinculada";
+    const explanation = formatIndexedCycleExplanationPT({
+      percentageBps: bps,
+      targetLabel,
+      projectedBaseMinor: baseByMonth[repMonth] ?? 0n,
+      computedMonthlyMinor: monthly[repMonth] ?? 0n,
+      currencyCode: rule.currencyCode,
+    });
+
+    suggestions.push({
+      itemKind: "EXPENSE",
+      sourceType: "RECURRENCE_SUGGESTION",
+      recurrenceRuleId: rule.id,
+      commitmentId: null,
+      categoryId: rule.categoryId,
+      subcategoryId: rule.subcategoryId,
+      label: rule.description,
+      accountNature: rule.accountNature,
+      currencyCode: rule.currencyCode,
+      previousCycleProjectedMinor: projectedTotal,
+      previousCycleRealizedMinor: realizedTotal,
+      previousCycleMonthlyAvgMinor: simpleAvg,
+      previousCycleOccurrencesCount: settledEntries.length,
+      suggestionReasonCode: "REVENUE_INDEXED_FORMULA",
+      suggestionExplanation: explanation,
+      reviewStatus: "PENDING_REVIEW",
+      amountMode: "PERCENTAGE_OF_REVENUE",
+      indexPercentageBps: bps,
+      indexTargetType: rule.indexTargetType,
+      indexBaseRecurrenceRuleId: rule.indexBaseRecurrenceRuleId ?? null,
+      indexBaseCategoryId: rule.indexBaseCategoryId ?? null,
+      indexBaseSubcategoryId: rule.indexBaseSubcategoryId ?? null,
       monthlySuggestedMinor: monthly,
     });
   }

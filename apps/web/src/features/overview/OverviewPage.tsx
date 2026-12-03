@@ -5,6 +5,7 @@ import {
   ChevronRight,
   CreditCard,
   Landmark,
+  Percent,
   Plus,
   Scale,
 } from "lucide-react";
@@ -15,6 +16,7 @@ import type {
   FinancialAccountDto,
   FinancialEntryDto,
   FinancialWarning,
+  IndexedExpenseDivergenceDto,
   PlannedVsActualRowDto,
 } from "@finance/contracts";
 import { useAuth } from "@/app/providers/AuthProvider.tsx";
@@ -25,6 +27,7 @@ import { MissingFxBanner } from "@/shared/ui/MissingFxBanner.tsx";
 import {
   balancesSummaryApi,
   cardsApi,
+  indexedExpensesApi,
   ledgerApi,
 } from "@/shared/api/services.ts";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
@@ -46,6 +49,7 @@ import { Button } from "@/shared/ui/Button.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
 import { FourBalanceStrip } from "@/shared/ui/FourBalanceStrip.tsx";
 import { SettleEntryModal } from "@/features/ledger/EntryActionModals.tsx";
+import { IndexedDivergenceBanner } from "@/features/planning/IndexedDivergenceBanner.tsx";
 import {
   formatInvoiceMonthLabel,
   InvoiceStatusBadge,
@@ -89,6 +93,9 @@ export function OverviewPage() {
     ContextFourBalancesSummaryDto | null
   >(null);
   const [balanceWarnings, setBalanceWarnings] = useState<FinancialWarning[]>([]);
+  const [openDivergences, setOpenDivergences] = useState<
+    IndexedExpenseDivergenceDto[]
+  >([]);
   const [cards, setCards] = useState<CreditCardDto[]>([]);
   const [payInvoiceTarget, setPayInvoiceTarget] = useState<{
     card: CreditCardDto;
@@ -105,30 +112,34 @@ export function OverviewPage() {
     setLoading(true);
     try {
       const canReadCards = hasPermission(activeContext.id, "card:read");
-      const [entriesRes, pvaRes, balancesRes, cardsRes] = await Promise.all([
-        ledgerApi.listEntries(activeContext.id, {
-          from: bounds.from,
-          to: bounds.to,
-          dateField: "due",
-          page: 1,
-          pageSize: 50,
-        }),
-        ledgerApi
-          .getPlannedVsActual(activeContext.id, {
+      const [entriesRes, pvaRes, balancesRes, cardsRes, divergencesRes] =
+        await Promise.all([
+          ledgerApi.listEntries(activeContext.id, {
             from: bounds.from,
             to: bounds.to,
-            groupBy: "category",
-          })
-          .catch(() => ({ data: [] as PlannedVsActualRowDto[] })),
-        balancesSummaryApi
-          .getContextSummary(activeContext.id)
-          .catch(() => null),
-        canReadCards
-          ? cardsApi.list(activeContext.id).catch(() => ({
-            data: [] as CreditCardDto[],
-          }))
-          : Promise.resolve({ data: [] as CreditCardDto[] }),
-      ]);
+            dateField: "due",
+            page: 1,
+            pageSize: 50,
+          }),
+          ledgerApi
+            .getPlannedVsActual(activeContext.id, {
+              from: bounds.from,
+              to: bounds.to,
+              groupBy: "category",
+            })
+            .catch(() => ({ data: [] as PlannedVsActualRowDto[] })),
+          balancesSummaryApi
+            .getContextSummary(activeContext.id)
+            .catch(() => null),
+          canReadCards
+            ? cardsApi.list(activeContext.id).catch(() => ({
+              data: [] as CreditCardDto[],
+            }))
+            : Promise.resolve({ data: [] as CreditCardDto[] }),
+          indexedExpensesApi
+            .listDivergences(activeContext.id, { status: "OPEN" })
+            .catch(() => ({ data: [] as IndexedExpenseDivergenceDto[] })),
+        ]);
 
       const openEntries = entriesRes.data.filter(
         (e) =>
@@ -140,6 +151,11 @@ export function OverviewPage() {
       setPendingEntries(openEntries);
       setPlannedVsActual(pvaRes.data);
       setCards(Array.isArray(cardsRes.data) ? cardsRes.data : []);
+      setOpenDivergences(
+        Array.isArray(divergencesRes.data)
+          ? divergencesRes.data.filter((d) => d.status === "OPEN")
+          : [],
+      );
 
       if (
         balancesRes?.data &&
@@ -232,6 +248,9 @@ export function OverviewPage() {
 
   const canCreate = activeContext
     ? hasPermission(activeContext.id, "entry:create")
+    : false;
+  const canUpdate = activeContext
+    ? hasPermission(activeContext.id, "entry:update")
     : false;
   const canSettle = activeContext
     ? hasPermission(activeContext.id, "entry:settle")
@@ -417,6 +436,20 @@ export function OverviewPage() {
         targetCurrencyCode={balancesSummary?.currencyCode ?? currencyCode}
       />
 
+      <IndexedDivergenceBanner
+        divergences={openDivergences}
+        canCreateEntry={canCreate}
+        canUpdateEntry={canUpdate}
+        onResolved={(_, resolved) => {
+          setOpenDivergences((prev) =>
+            prev.filter((d) => d.id !== resolved.id)
+          );
+          void refreshWorkspace();
+          notifyDataChanged();
+        }}
+        onInspectExpense={() => navigate("/ledger")}
+      />
+
       {/* Grid Funcional 65% / 35% */}
       <div className="grid grid-cols-1 xl:grid-cols-[1.85fr_1fr] gap-4 items-start">
         {/* Coluna Principal (65%) */}
@@ -480,12 +513,26 @@ export function OverviewPage() {
                             settledMinor={entry.settledAmountMinor}
                           />
                         </div>
-                        <div className="mt-0.5 text-[12px] text-[var(--text-secondary)] flex items-center gap-2">
+                        <div className="mt-0.5 text-[12px] text-[var(--text-secondary)] flex items-center gap-2 flex-wrap">
                           <span className="font-mono-ledger">
                             Venc. {formatCivilDateBR(entry.dueDate)}
                           </span>
                           <span>·</span>
                           <span className="truncate">{catName}</span>
+                          {entry.amountMode === "PERCENTAGE_OF_REVENUE" &&
+                            entry.indexation && (
+                            <ToneBadge tone="accent">
+                              <Percent className="w-2.5 h-2.5" aria-hidden="true" />
+                              {entry.indexation.formulaLabelPT}
+                            </ToneBadge>
+                          )}
+                          {entry.amountMode === "PERCENTAGE_OF_REVENUE" &&
+                            entry.indexation?.awaitingBaseRevenue &&
+                            entry.plannedAmountMinor === 0 && (
+                            <ToneBadge tone="flow">
+                              Aguardando receita base
+                            </ToneBadge>
+                          )}
                         </div>
                       </div>
 

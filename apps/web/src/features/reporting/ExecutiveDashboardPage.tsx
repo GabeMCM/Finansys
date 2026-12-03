@@ -4,13 +4,18 @@ import { CurrencyRegistry } from "@finance/money";
 import type {
   CostCenterDto,
   ExecutiveDashboardDto,
+  IndexedExpenseDivergenceDto,
   ProactiveAlertDto,
 } from "@finance/contracts";
 import { useAuth } from "@/app/providers/AuthProvider.tsx";
 import { useFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
 import { useRouter } from "@/app/router.tsx";
-import { costCentersApi, reportingApi } from "@/shared/api/services.ts";
+import {
+  costCentersApi,
+  indexedExpensesApi,
+  reportingApi,
+} from "@/shared/api/services.ts";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import {
   formatBpsPercent,
@@ -21,6 +26,7 @@ import {
 } from "@/shared/money/moneyFormatters.ts";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
 import { MissingFxBanner } from "@/shared/ui/MissingFxBanner.tsx";
+import { IndexedDivergenceBanner } from "@/features/planning/IndexedDivergenceBanner.tsx";
 import { BudgetAlertsPanel } from "./BudgetAlertsPanel.tsx";
 import { CategoryDonutChart } from "./CategoryDonutChart.tsx";
 import { CostCenterBarChart } from "./CostCenterBarChart.tsx";
@@ -49,8 +55,15 @@ function countInclusiveMonths(fromIso: string, toIso: string): number {
 
 export function ExecutiveDashboardPage() {
   const { activeOrganization, hasPermission } = useAuth();
-  const { contexts, activeContext, currencies, dataRevision } =
-    useFinanceWorkspace();
+  const {
+    contexts,
+    activeContext,
+    currencies,
+    dataRevision,
+    setSelectedContextId,
+    refreshWorkspace,
+    notifyDataChanged,
+  } = useFinanceWorkspace();
   const { pushToast } = useToast();
   const { navigate } = useRouter();
 
@@ -81,6 +94,9 @@ export function ExecutiveDashboardPage() {
     "EXPENSE",
   );
   const [dashboard, setDashboard] = useState<ExecutiveDashboardDto | null>(null);
+  const [openDivergences, setOpenDivergences] = useState<
+    IndexedExpenseDivergenceDto[]
+  >([]);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -134,18 +150,32 @@ export function ExecutiveDashboardPage() {
   const loadDashboard = useCallback(async () => {
     if (selectedCtxIds.length === 0) {
       setDashboard(null);
+      setOpenDivergences([]);
       return;
     }
     setLoading(true);
     try {
-      const res = await reportingApi.getDashboard({
-        contextIds: selectedCtxIds.join(","),
-        from: fromDate,
-        to: toDate,
-        targetCurrency,
-        costCenterId: costCenterId || undefined,
-      });
+      const [res, divLists] = await Promise.all([
+        reportingApi.getDashboard({
+          contextIds: selectedCtxIds.join(","),
+          from: fromDate,
+          to: toDate,
+          targetCurrency,
+          costCenterId: costCenterId || undefined,
+        }),
+        Promise.all(
+          selectedCtxIds.map((ctxId) =>
+            indexedExpensesApi
+              .listDivergences(ctxId, { status: "OPEN" })
+              .then((r) => (Array.isArray(r.data) ? r.data : []))
+              .catch(() => [] as IndexedExpenseDivergenceDto[])
+          ),
+        ),
+      ]);
       setDashboard(res.data);
+      setOpenDivergences(
+        divLists.flat().filter((d) => d.status === "OPEN"),
+      );
     } catch (err) {
       pushToast({
         tone: "error",
@@ -178,6 +208,17 @@ export function ExecutiveDashboardPage() {
       alert.code === "BUDGET_EXCEEDED_100"
     ) {
       navigate("/reports/dre");
+    } else if (
+      alert.code === "INDEXED_EXPENSE_POST_PAYMENT_DIVERGENCE" ||
+      alert.code === "INDEXED_EXPENSE_DIVERGENCE"
+    ) {
+      const bannerEl = document.getElementById("indexed-divergence-banner");
+      if (bannerEl && openDivergences.length > 0) {
+        bannerEl.scrollIntoView({ behavior: "auto", block: "nearest" });
+      } else {
+        if (alert.contextId) setSelectedContextId(alert.contextId);
+        navigate("/ledger");
+      }
     } else {
       navigate("/ledger");
     }
@@ -388,6 +429,29 @@ export function ExecutiveDashboardPage() {
             warnings={dashboard.warnings}
             targetCurrencyCode={dashboard.currencyCode}
           />
+
+          <div id="indexed-divergence-banner" data-no-print="true">
+            <IndexedDivergenceBanner
+              divergences={openDivergences}
+              canCreateEntry={openDivergences.some((d) =>
+                hasPermission(d.contextId, "entry:create")
+              )}
+              canUpdateEntry={openDivergences.some((d) =>
+                hasPermission(d.contextId, "entry:update")
+              )}
+              onResolved={(_, resolved) => {
+                setOpenDivergences((prev) =>
+                  prev.filter((d) => d.id !== resolved.id)
+                );
+                void refreshWorkspace();
+                notifyDataChanged();
+              }}
+              onInspectExpense={(_, ctxId) => {
+                setSelectedContextId(ctxId);
+                navigate("/ledger");
+              }}
+            />
+          </div>
 
           {/* 4 KPIs Executivos */}
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">

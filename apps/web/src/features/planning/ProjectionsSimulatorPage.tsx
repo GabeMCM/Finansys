@@ -1,10 +1,11 @@
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
   GitCompare,
   Layers,
+  Percent,
   Plus,
   ShieldCheck,
   Trash2,
@@ -34,6 +35,7 @@ import {
 import {
   ContextDot,
   SimulatedBadge,
+  ToneBadge,
 } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
@@ -286,6 +288,23 @@ export function ProjectionsSimulatorPage({
     ? hasPermission(activeContext.id, "cycle:manage") &&
       hasPermission(activeContext.id, "recurrence:manage")
     : false;
+
+  const indexedRecurrences = useMemo(
+    () =>
+      recurrences.filter(
+        (r) => r.amountMode === "PERCENTAGE_OF_REVENUE" && Boolean(r.indexation),
+      ),
+    [recurrences],
+  );
+  const dependentIndexedForSelectedRule = useMemo(
+    () =>
+      adjRuleId
+        ? indexedRecurrences.filter(
+          (r) => r.indexation?.baseRecurrenceRuleId === adjRuleId,
+        )
+        : [],
+    [adjRuleId, indexedRecurrences],
+  );
 
   const loadBaseData = useCallback(async () => {
     if (!activeContext) return;
@@ -738,6 +757,28 @@ export function ProjectionsSimulatorPage({
             </div>
           )}
 
+          {indexedRecurrences.length > 0 && (
+            <div className="bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+              <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+                <Percent
+                  className="w-3.5 h-3.5 text-[var(--accent-link)] shrink-0"
+                  aria-hidden="true"
+                />
+                <span>
+                  Despesas percentuais acompanham dinamicamente a receita base
+                  projetada em cada mês:
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {indexedRecurrences.map((r) => (
+                  <ToneBadge key={r.id} tone="accent">
+                    {r.description}: {r.indexation?.formulaLabelPT}
+                  </ToneBadge>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] overflow-hidden">
             {loadingProj ? (
               <div className="p-6 text-center text-[13px] text-[var(--text-muted)]">
@@ -854,6 +895,36 @@ export function ProjectionsSimulatorPage({
               cenário.
             </div>
           </div>
+
+          {indexedRecurrences.length > 0 && (
+            <div
+              role="note"
+              aria-label="Propagação dinâmica de despesas percentuais na simulação"
+              className="bg-[var(--sim-surface)] border border-dashed border-[var(--sim-border)] rounded-[var(--radius-md)] px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 text-[12px]"
+            >
+              <div className="flex items-start gap-2 text-[var(--text-primary)]">
+                <Percent
+                  className="w-4 h-4 mt-0.5 shrink-0 text-[var(--sim-ink)]"
+                  aria-hidden="true"
+                />
+                <div>
+                  <strong className="text-[var(--sim-ink)]">
+                    Despesas percentuais acompanham dinamicamente receitas simuladas:
+                  </strong>{" "}
+                  alterações testadas nas receitas base recalculam automaticamente
+                  as despesas vinculadas abaixo apenas dentro deste cenário What-If,
+                  preservando o planejamento oficial.
+                </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {indexedRecurrences.map((r) => (
+                  <ToneBadge key={r.id} tone="sim">
+                    {r.description}: {r.indexation?.formulaLabelPT}
+                  </ToneBadge>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Barra de cenários */}
           <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] p-3 flex flex-wrap items-center justify-between gap-3">
@@ -1070,47 +1141,96 @@ export function ProjectionsSimulatorPage({
                     </p>
                   ) : (
                     <div className="divide-y divide-[var(--border-hairline)]">
-                      {comparison.adjustments.map((adj) => (
-                        <div
-                          key={adj.id}
-                          className="py-2.5 flex items-start justify-between gap-2 text-[12px]"
-                        >
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="font-medium text-[var(--text-primary)]">
-                              {adj.label}
-                            </div>
-                            <div className="text-[11px] text-[var(--text-secondary)]">
-                              {humanizeAdjustmentType(adj.adjustmentType)} ·{" "}
-                              {formatYearMonthPT(adj.startYearMonth)}
-                              {adj.endYearMonth
-                                ? ` a ${formatYearMonthPT(adj.endYearMonth)}`
-                                : ""}
-                            </div>
-                            <div className="text-[11px] font-mono-ledger text-[var(--sim-ink)]">
-                              {adj.amountMinor !== null
-                                ? formatMinor(adj.amountMinor, adj.currencyCode)
-                                : adj.deltaPercentBps !== null
-                                ? `${(adj.deltaPercentBps / 100).toFixed(1)}%`
-                                : "Suspensa"}
-                              {adj.installmentsCount
-                                ? ` (${adj.installmentsCount}x)`
-                                : ""}
-                            </div>
-                          </div>
+                      {comparison.adjustments.map((adj) => {
+                        const propagatedDeps = indexedRecurrences.filter((r) => {
+                          if (
+                            adj.targetRecurrenceRuleId &&
+                            r.indexation?.baseRecurrenceRuleId ===
+                              adj.targetRecurrenceRuleId
+                          ) {
+                            return true;
+                          }
+                          if (
+                            adj.targetCategoryId &&
+                            r.indexation?.baseCategoryId === adj.targetCategoryId
+                          ) {
+                            return true;
+                          }
+                          return false;
+                        });
+                        const selfIndexedRule = adj.targetRecurrenceRuleId
+                          ? indexedRecurrences.find(
+                            (r) => r.id === adj.targetRecurrenceRuleId,
+                          )
+                          : undefined;
 
-                          {comparison.simulation.status === "DRAFT" &&
-                            canManageSim && (
-                            <button
-                              type="button"
-                              onClick={() => void handleRemoveAdjustment(adj.id)}
-                              aria-label={`Remover hipótese ${adj.label}`}
-                              className="p-1 text-[var(--text-muted)] hover:text-[var(--semantic-expense)] cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                            </button>
-                          )}
-                        </div>
-                      ))}
+                        return (
+                          <div
+                            key={adj.id}
+                            className="py-2.5 flex items-start justify-between gap-2 text-[12px]"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="font-medium text-[var(--text-primary)]">
+                                {adj.label}
+                              </div>
+                              <div className="text-[11px] text-[var(--text-secondary)]">
+                                {humanizeAdjustmentType(adj.adjustmentType)} ·{" "}
+                                {formatYearMonthPT(adj.startYearMonth)}
+                                {adj.endYearMonth
+                                  ? ` a ${formatYearMonthPT(adj.endYearMonth)}`
+                                  : ""}
+                              </div>
+                              <div className="text-[11px] font-mono-ledger text-[var(--sim-ink)]">
+                                {adj.amountMinor !== null
+                                  ? formatMinor(adj.amountMinor, adj.currencyCode)
+                                  : adj.deltaPercentBps !== null
+                                  ? `${(adj.deltaPercentBps / 100).toFixed(1)}%`
+                                  : "Suspensa"}
+                                {adj.installmentsCount
+                                  ? ` (${adj.installmentsCount}x)`
+                                  : ""}
+                              </div>
+                              {selfIndexedRule?.indexation && (
+                                <div className="pt-1">
+                                  <ToneBadge tone="accent">
+                                    <Percent
+                                      className="w-2.5 h-2.5"
+                                      aria-hidden="true"
+                                    />
+                                    {selfIndexedRule.indexation.formulaLabelPT}
+                                  </ToneBadge>
+                                </div>
+                              )}
+                              {propagatedDeps.length > 0 && (
+                                <div className="pt-1 flex flex-wrap gap-1">
+                                  {propagatedDeps.map((dep) => (
+                                    <ToneBadge key={dep.id} tone="sim">
+                                      <Percent
+                                        className="w-2.5 h-2.5"
+                                        aria-hidden="true"
+                                      />
+                                      Propaga em {dep.description} (
+                                      {dep.indexation?.formulaLabelPT})
+                                    </ToneBadge>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+
+                            {comparison.simulation.status === "DRAFT" &&
+                              canManageSim && (
+                              <button
+                                type="button"
+                                onClick={() => void handleRemoveAdjustment(adj.id)}
+                                aria-label={`Remover hipótese ${adj.label}`}
+                                className="p-1 text-[var(--text-muted)] hover:text-[var(--semantic-expense)] cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1410,10 +1530,28 @@ export function ProjectionsSimulatorPage({
                 {recurrences.map((r) => (
                   <option key={r.id} value={r.id}>
                     {r.description} (
-                    {formatMinor(r.defaultAmountMinor, r.currencyCode)})
+                    {r.amountMode === "PERCENTAGE_OF_REVENUE" && r.indexation
+                      ? `${r.indexation.formulaLabelPT} · ${formatMinor(
+                        r.defaultAmountMinor,
+                        r.currencyCode,
+                      )}`
+                      : formatMinor(r.defaultAmountMinor, r.currencyCode)}
+                    )
                   </option>
                 ))}
               </select>
+              {dependentIndexedForSelectedRule.length > 0 && (
+                <p className="mt-1.5 text-[11px] text-[var(--sim-ink)]">
+                  Alterar esta receita recalculará automaticamente na simulação:{" "}
+                  {dependentIndexedForSelectedRule
+                    .map(
+                      (d) =>
+                        `${d.description} (${d.indexation?.formulaLabelPT})`,
+                    )
+                    .join(", ")}
+                  .
+                </p>
+              )}
             </div>
           )}
 

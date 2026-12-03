@@ -3,6 +3,7 @@ import {
   Download,
   Lock,
   Paperclip,
+  Percent,
   PiggyBank,
   RotateCcw,
   Upload,
@@ -12,8 +13,9 @@ import type {
   EntryAttachmentDto,
   FinancialAccountDto,
   FinancialEntryDto,
+  IndexedExpenseDivergenceDto,
 } from "@finance/contracts";
-import { ledgerApi } from "@/shared/api/services.ts";
+import { indexedExpensesApi, ledgerApi } from "@/shared/api/services.ts";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import {
@@ -28,7 +30,9 @@ import {
   EntryStatusBadge,
   InstallmentTagBadge,
   RecurrenceTagBadge,
+  ToneBadge,
 } from "@/shared/ui/Badge.tsx";
+import { IndexedDivergenceBanner } from "@/features/planning/IndexedDivergenceBanner.tsx";
 
 export function EntryDetailDrawer({
   entry,
@@ -45,6 +49,9 @@ export function EntryDetailDrawer({
   onRequestCancel,
   onRequestEditScope,
   onRequestConfirmPending,
+  canCreateEntry = true,
+  canUpdateEntry = true,
+  onDivergenceResolved,
 }: {
   entry: FinancialEntryDto | null;
   categories: CategoryDto[];
@@ -60,6 +67,9 @@ export function EntryDetailDrawer({
   onRequestCancel: (entry: FinancialEntryDto) => void;
   onRequestEditScope?: (entry: FinancialEntryDto) => void;
   onRequestConfirmPending?: (entry: FinancialEntryDto) => void;
+  canCreateEntry?: boolean;
+  canUpdateEntry?: boolean;
+  onDivergenceResolved?: () => void;
 }) {
   const { pushToast } = useToast();
   const [attachmentsByEntry, setAttachmentsByEntry] = useState<
@@ -67,6 +77,9 @@ export function EntryDetailDrawer({
   >({});
   const [loadingAtt, setLoadingAtt] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [entryDivergences, setEntryDivergences] = useState<
+    IndexedExpenseDivergenceDto[]
+  >([]);
 
   useEffect(() => {
     if (!entry) return;
@@ -90,6 +103,41 @@ export function EntryDetailDrawer({
       active = false;
     };
   }, [entry?.id]);
+
+  useEffect(() => {
+    if (
+      !entry ||
+      entry.amountMode !== "PERCENTAGE_OF_REVENUE" ||
+      (!entry.indexation?.openDivergenceId &&
+        entry.status !== "SETTLED" &&
+        entry.status !== "PARTIALLY_SETTLED")
+    ) {
+      setEntryDivergences([]);
+      return;
+    }
+    const targetEntryId = entry.id;
+    let active = true;
+    indexedExpensesApi
+      .listDivergences(entry.contextId, { status: "OPEN" })
+      .then((res) => {
+        if (!active) return;
+        setEntryDivergences(
+          res.data.filter((d) => d.expenseEntryId === targetEntryId),
+        );
+      })
+      .catch(() => {
+        if (active) setEntryDivergences([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    entry?.id,
+    entry?.contextId,
+    entry?.amountMode,
+    entry?.status,
+    entry?.indexation?.openDivergenceId,
+  ]);
 
   if (!entry) return null;
   const attachments = attachmentsByEntry[entry.id] ?? [];
@@ -261,12 +309,59 @@ export function EntryDetailDrawer({
       }
     >
       <div className="space-y-5">
+        {entryDivergences.length > 0 && (
+          <IndexedDivergenceBanner
+            divergences={entryDivergences}
+            canCreateEntry={canCreateEntry}
+            canUpdateEntry={canUpdateEntry}
+            compact
+            onResolved={() => {
+              setEntryDivergences([]);
+              onDivergenceResolved?.();
+            }}
+          />
+        )}
+
+        {entry.amountMode === "PERCENTAGE_OF_REVENUE" && entry.indexation && (
+          <div className="p-3.5 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)]/70 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
+                <Percent className="w-3.5 h-3.5 text-[var(--accent-link)]" aria-hidden="true" />
+                Regra percentual sobre receita
+              </span>
+              {entry.indexation.awaitingBaseRevenue ? (
+                <ToneBadge tone="flow">Aguardando receita base no mês</ToneBadge>
+              ) : (
+                <ToneBadge tone="accent">
+                  {entry.indexation.formulaLabelPT}
+                </ToneBadge>
+              )}
+            </div>
+            <div className="text-[12px] text-[var(--text-secondary)] flex flex-wrap items-center justify-between gap-2">
+              <span>{entry.indexation.formulaLabelPT}</span>
+              {entry.indexation.lastComputedBaseMinor !== null && (
+                <span className="tabular-nums">
+                  Base apurada:{" "}
+                  <strong className="text-[var(--text-primary)]">
+                    {formatMinor(
+                      entry.indexation.lastComputedBaseMinor,
+                      entry.currencyCode,
+                    )}
+                  </strong>
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* Bloco Planejado vs Realizado */}
         <div className="border border-[var(--border-hairline)] rounded-[var(--radius-md)] divide-y divide-[var(--border-hairline)]">
           <div className="px-3.5 py-2.5 flex items-center justify-between">
             <span className="text-[12px] text-[var(--text-secondary)] flex items-center gap-1.5">
               <Lock className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
-              Valor planejado original
+              {entry.amountMode === "PERCENTAGE_OF_REVENUE"
+                ? "Valor calculado / planejado"
+                : "Valor planejado original"}
             </span>
             <span className="text-[14px] font-semibold tabular-nums text-[var(--text-primary)]">
               {formatMinor(entry.plannedAmountMinor, entry.currencyCode)}

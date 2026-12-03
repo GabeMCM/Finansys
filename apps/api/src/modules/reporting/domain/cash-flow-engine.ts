@@ -55,6 +55,7 @@ export interface ProjectedRecurrenceRuleInput {
   readonly defaultAmountOriginalMinor: bigint;
   readonly originalCurrencyCode: string;
   readonly defaultAmountConvertedMinor: bigint;
+  readonly amountMode?: "FIXED" | "PERCENTAGE_OF_REVENUE";
   readonly categoryName: string | null;
   readonly frequency: RecurrenceCalendarSpec["frequency"];
   readonly customIntervalUnit: "DAY" | "WEEK" | "MONTH" | null;
@@ -339,6 +340,10 @@ export function buildProjectedCashFlow(params: {
   cardInvoices: readonly ProjectedCardInvoiceInput[];
   reserveSchedules: readonly ProjectedReserveScheduleInput[];
   existingReserveScheduleKeys: ReadonlySet<string>; // `${scheduleId}::${occurrenceKey}`
+  overrideVirtualRecurrenceAmounts?: ReadonlyMap<
+    string,
+    { readonly originalMinor: bigint; readonly convertedMinor: bigint }
+  >;
   appliedRates: readonly AppliedExchangeRateDto[];
 }): ProjectedCashFlowDto {
   const start = CivilDate.parse(params.asOfDate);
@@ -382,9 +387,10 @@ export function buildProjectedCashFlow(params: {
     });
   }
 
-  // 2. Virtual recurrence slots beyond materialized entries (ADR-021)
+  // 2. Virtual recurrence slots beyond materialized entries (ADR-021 & ADR-031)
   for (const r of params.activeRecurrences) {
-    if (r.defaultAmountConvertedMinor <= 0n) continue;
+    const isIndexed = r.amountMode === "PERCENTAGE_OF_REVENUE";
+    if (!isIndexed && r.defaultAmountConvertedMinor <= 0n) continue;
     const slots = generateRecurrenceSlots(
       {
         frequency: r.frequency,
@@ -405,11 +411,19 @@ export function buildProjectedCashFlow(params: {
     for (const slot of slots) {
       const dueStr = slot.dueDate.toString();
       if (dueStr < params.asOfDate || dueStr > endDateStr) continue;
-      if (
-        params.existingRecurrenceEntryKeys.has(`${r.id}::${slot.occurrenceKey}`)
-      ) {
+      const occKey = `${r.id}::${slot.occurrenceKey}`;
+      if (params.existingRecurrenceEntryKeys.has(occKey)) {
         continue;
       }
+
+      const overrideAmt = params.overrideVirtualRecurrenceAmounts?.get(occKey);
+      const origMinor = isIndexed
+        ? (overrideAmt?.originalMinor ?? 0n)
+        : r.defaultAmountOriginalMinor;
+      const convMinor = isIndexed
+        ? (overrideAmt?.convertedMinor ?? 0n)
+        : r.defaultAmountConvertedMinor;
+      if (convMinor <= 0n) continue;
 
       pushEvent(dueStr, {
         sourceType: "VIRTUAL_RECURRENCE",
@@ -420,9 +434,9 @@ export function buildProjectedCashFlow(params: {
         dueDate: dueStr,
         isOverdueCarriedToDayZero: false,
         direction: r.entryKind === "INCOME" ? "IN" : "OUT",
-        amountMinor: Number(r.defaultAmountOriginalMinor),
+        amountMinor: Number(origMinor),
         originalCurrencyCode: r.originalCurrencyCode,
-        convertedAmountMinor: Number(r.defaultAmountConvertedMinor),
+        convertedAmountMinor: Number(convMinor),
         categoryName: r.categoryName,
       });
     }

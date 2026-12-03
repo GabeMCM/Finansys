@@ -26,7 +26,16 @@ import type {
   YearOverYearComparisonDto,
   YoyComparisonQuery,
 } from "@finance/contracts";
-import { CivilDate, CurrencyRegistry, daysInMonth } from "@finance/money";
+import {
+  CivilDate,
+  computeIndexedAmountMinor,
+  convertMoney,
+  CurrencyRegistry,
+  daysInMonth,
+  ExchangeRate,
+  generateRecurrenceSlots,
+  Money,
+} from "@finance/money";
 import { eq } from "drizzle-orm";
 import type { AuthorizationService } from "../../../shared/application/authorization.ts";
 import type {
@@ -43,6 +52,10 @@ import type { AuditService } from "../../audit/application/audit-service.ts";
 import type { CurrencyService } from "../../currency/application/currency-service.ts";
 import { organizations, users } from "../../identity/infrastructure/schema.ts";
 import { enumerateYearMonths } from "../../planning/domain/projection-engine.ts";
+import {
+  formatPostPaymentDivergenceMessagePT,
+  resolveRevenueEntryBaseContributionMinor,
+} from "../../planning/domain/revenue-indexation-engine.ts";
 import type { BalanceSummaryService } from "../../reserves/application/balance-summary-service.ts";
 import {
   type BudgetUsageCandidate,
@@ -703,21 +716,236 @@ export class ReportingService {
 
     const recInputs = [];
     for (const r of recurrenceData.rules) {
-      const convAmt = await fx.convertMinor(
-        r.defaultAmountMinor,
-        r.currencyCode,
-        params.asOfDate,
-      );
+      const convAmt = r.amountMode === "PERCENTAGE_OF_REVENUE"
+        ? 0n
+        : await fx.convertMinor(
+          r.defaultAmountMinor,
+          r.currencyCode,
+          params.asOfDate,
+        );
       recInputs.push({
         ...r,
         contextName: ctxMap.get(r.contextId)?.name ?? "",
         defaultAmountOriginalMinor: r.defaultAmountMinor,
         originalCurrencyCode: r.currencyCode,
         defaultAmountConvertedMinor: convAmt,
+        amountMode: r.amountMode,
         categoryName: r.categoryId
           ? (catMap.get(r.categoryId)?.name ?? null)
           : null,
       });
+    }
+
+    const overrideVirtualRecurrenceAmounts = new Map<
+      string,
+      { readonly originalMinor: bigint; readonly convertedMinor: bigint }
+    >();
+    const indexedExpenseRules = recurrenceData.rules.filter(
+      (r) =>
+        r.entryKind === "EXPENSE" &&
+        r.amountMode === "PERCENTAGE_OF_REVENUE" &&
+        r.indexPercentageBps &&
+        r.indexTargetType,
+    );
+    if (indexedExpenseRules.length > 0) {
+      const horizonYmStart = `${params.asOfDate.slice(0, 7)}-01`;
+      const horizonYmEnd = monthBounds(endDate.slice(0, 7)).end;
+      const compEntries = await this.repo.listEntriesForCompetenceRangeInTx(
+        params.tx,
+        contextIds,
+        horizonYmStart,
+        horizonYmEnd,
+      );
+
+      // Virtual INCOME slots for months not yet materialized (ADR-031)
+      interface VirtualIncomeItem {
+        readonly contextId: string;
+        readonly yearMonth: string;
+        readonly recurrenceRuleId: string;
+        readonly categoryId: string | null;
+        readonly subcategoryId: string | null;
+        readonly currencyCode: string;
+        readonly amountMinor: bigint;
+        readonly competenceDate: string;
+      }
+      const virtualIncomes: VirtualIncomeItem[] = [];
+      const rangeStartDate = CivilDate.parse(horizonYmStart);
+      const rangeEndDate = CivilDate.parse(horizonYmEnd);
+      for (const incRule of recurrenceData.rules) {
+        if (incRule.entryKind !== "INCOME") continue;
+        const incSlots = generateRecurrenceSlots(
+          {
+            frequency: incRule.frequency,
+            customIntervalUnit: incRule.customIntervalUnit,
+            customIntervalValue: incRule.customIntervalValue,
+            nominalDay: incRule.nominalDay,
+            semiMonthlySecondDay: incRule.semiMonthlySecondDay,
+            weekday: incRule.weekday,
+            shortMonthPolicy: incRule.shortMonthPolicy,
+            weekendPolicy: incRule.weekendPolicy,
+            startDate: CivilDate.parse(incRule.startDate),
+            endDate: incRule.endDate ? CivilDate.parse(incRule.endDate) : null,
+          },
+          rangeStartDate,
+          rangeEndDate,
+        );
+        for (const sl of incSlots) {
+          if (
+            recurrenceData.existingKeys.has(
+              `${incRule.id}::${sl.occurrenceKey}`,
+            )
+          ) {
+            continue;
+          }
+          const compStr = sl.competenceDate.toString();
+          virtualIncomes.push({
+            contextId: incRule.contextId,
+            yearMonth: compStr.slice(0, 7),
+            recurrenceRuleId: incRule.id,
+            categoryId: incRule.categoryId,
+            subcategoryId: incRule.subcategoryId,
+            currencyCode: incRule.currencyCode,
+            amountMinor: incRule.defaultAmountMinor,
+            competenceDate: compStr,
+          });
+        }
+      }
+
+      const convertToRuleCurrency = async (
+        amountMinor: bigint,
+        fromCur: string,
+        toCur: string,
+        refDate: string,
+      ): Promise<bigint> => {
+        if (amountMinor <= 0n) return 0n;
+        const f = fromCur.trim();
+        const t = toCur.trim();
+        if (f === t) return amountMinor;
+        try {
+          const resolved = await this.currencyService.resolveRateInTx(
+            params.tx,
+            f,
+            t,
+            refDate,
+          );
+          return convertMoney(
+            Money.fromMinor(amountMinor, f),
+            t,
+            ExchangeRate.of(f, t, resolved.rate),
+          ).amountMinor;
+        } catch (err) {
+          if (
+            err instanceof DomainInvariantError &&
+            err.code === "EXCHANGE_RATE_NOT_FOUND"
+          ) {
+            return 0n;
+          }
+          throw err;
+        }
+      };
+
+      const startDateCivil = CivilDate.parse(params.asOfDate);
+      const endDateCivil = CivilDate.parse(endDate);
+      const baseByRuleMonthCache = new Map<string, bigint>();
+
+      for (const expRule of indexedExpenseRules) {
+        const slots = generateRecurrenceSlots(
+          {
+            frequency: expRule.frequency,
+            customIntervalUnit: expRule.customIntervalUnit,
+            customIntervalValue: expRule.customIntervalValue,
+            nominalDay: expRule.nominalDay,
+            semiMonthlySecondDay: expRule.semiMonthlySecondDay,
+            weekday: expRule.weekday,
+            shortMonthPolicy: expRule.shortMonthPolicy,
+            weekendPolicy: expRule.weekendPolicy,
+            startDate: CivilDate.parse(expRule.startDate),
+            endDate: expRule.endDate ? CivilDate.parse(expRule.endDate) : null,
+          },
+          startDateCivil,
+          endDateCivil,
+        );
+
+        for (const slot of slots) {
+          const dueStr = slot.dueDate.toString();
+          if (dueStr < params.asOfDate || dueStr > endDate) continue;
+          const occKey = `${expRule.id}::${slot.occurrenceKey}`;
+          if (recurrenceData.existingKeys.has(occKey)) continue;
+
+          const ym = slot.competenceDate.toString().slice(0, 7);
+          const cacheKey = `${expRule.id}::${ym}`;
+          let origMinor = baseByRuleMonthCache.get(cacheKey);
+
+          if (origMinor === undefined) {
+            let baseMinor = 0n;
+            for (const e of compEntries) {
+              if (
+                e.contextId !== expRule.contextId ||
+                e.entryKind !== "INCOME" ||
+                e.status === "CANCELLED" ||
+                e.competenceDate.slice(0, 7) !== ym
+              ) {
+                continue;
+              }
+              const matches = expRule.indexTargetType === "RECURRENCE_RULE"
+                ? e.recurrenceRuleId === expRule.indexBaseRecurrenceRuleId
+                : expRule.indexBaseSubcategoryId
+                ? e.subcategoryId === expRule.indexBaseSubcategoryId
+                : e.categoryId === expRule.indexBaseCategoryId;
+              if (!matches) continue;
+              const contrib = resolveRevenueEntryBaseContributionMinor({
+                entryKind: e.entryKind,
+                status: e.status,
+                plannedAmountMinor: e.plannedAmountMinor,
+                settledAmountMinor: e.settledAmountMinor,
+              });
+              baseMinor += await convertToRuleCurrency(
+                contrib,
+                e.currencyCode,
+                expRule.currencyCode,
+                e.competenceDate,
+              );
+            }
+
+            for (const vi of virtualIncomes) {
+              if (
+                vi.contextId !== expRule.contextId ||
+                vi.yearMonth !== ym
+              ) {
+                continue;
+              }
+              const matches = expRule.indexTargetType === "RECURRENCE_RULE"
+                ? vi.recurrenceRuleId === expRule.indexBaseRecurrenceRuleId
+                : expRule.indexBaseSubcategoryId
+                ? vi.subcategoryId === expRule.indexBaseSubcategoryId
+                : vi.categoryId === expRule.indexBaseCategoryId;
+              if (!matches) continue;
+              baseMinor += await convertToRuleCurrency(
+                vi.amountMinor,
+                vi.currencyCode,
+                expRule.currencyCode,
+                vi.competenceDate,
+              );
+            }
+
+            origMinor = computeIndexedAmountMinor(
+              baseMinor,
+              expRule.indexPercentageBps!,
+            );
+            baseByRuleMonthCache.set(cacheKey, origMinor);
+          }
+
+          const convMinor = await fx.convertMinor(
+            origMinor,
+            expRule.currencyCode,
+            params.asOfDate,
+          );
+          overrideVirtualRecurrenceAmounts.set(occKey, {
+            originalMinor: origMinor,
+            convertedMinor: convMinor,
+          });
+        }
+      }
     }
 
     const invInputs = [];
@@ -795,6 +1023,7 @@ export class ReportingService {
       cardInvoices: invInputs,
       reserveSchedules: schInputs,
       existingReserveScheduleKeys: reserveData.existingScheduleKeys,
+      overrideVirtualRecurrenceAmounts,
       appliedRates: fx.getAppliedRates(),
     });
 
@@ -1222,9 +1451,10 @@ export class ReportingService {
 
       const soon5 = CivilDate.parse(today).addDays(5).toString();
       const soon3 = CivilDate.parse(today).addDays(3).toString();
-      const [openInvs, openEntries] = await Promise.all([
+      const [openInvs, openEntries, openIndexedDivs] = await Promise.all([
         this.repo.listOpenCardInvoicesInTx(tx, contextIds, soon5),
         this.repo.listOpenEntriesForCashFlowInTx(tx, contextIds, soon3),
+        this.repo.listOpenIndexedDivergencesInTx(tx, contextIds),
       ]);
 
       for (const inv of openInvs) {
@@ -1277,6 +1507,42 @@ export class ReportingService {
           amountMinor: Number(conv),
           currencyCode: targetCurrency,
           usagePercentBps: null,
+        });
+      }
+
+      for (const div of openIndexedDivs) {
+        const absDiff = div.differenceMinor < 0n
+          ? -div.differenceMinor
+          : div.differenceMinor;
+        const convAbsDiff = await fxDist.convertMinor(
+          absDiff,
+          div.currencyCode,
+          today,
+        );
+        const signedConvDiff = div.differenceMinor < 0n
+          ? -convAbsDiff
+          : convAbsDiff;
+
+        alerts.push({
+          code: "INDEXED_EXPENSE_DIVERGENCE",
+          severity: "AMBER",
+          title: `Divergência pós-pagamento: ${div.expenseDescription}`,
+          message: formatPostPaymentDivergenceMessagePT({
+            expenseDescription: div.expenseDescription,
+            competenceYearMonth: div.competenceDate.slice(0, 7),
+            currencyCode: div.currencyCode,
+            percentageBps: div.percentageBps,
+            referenceAmountMinor: div.paidAmountMinor,
+            theoreticalAmountMinor: div.theoreticalAmountMinor,
+            differenceMinor: div.differenceMinor,
+          }),
+          contextId: div.contextId,
+          contextName: ctxMap.get(div.contextId)?.name ?? "",
+          entityId: div.expenseEntryId,
+          dueDate: div.competenceDate,
+          amountMinor: Number(signedConvDiff),
+          currencyCode: targetCurrency,
+          usagePercentBps: div.percentageBps,
         });
       }
 

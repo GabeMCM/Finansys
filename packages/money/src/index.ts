@@ -25,6 +25,16 @@ export {
   parseExactDecimal,
 } from "./money.ts";
 export {
+  assertValidPercentageBps,
+  computeIndexedAmountMinor,
+  computePercentageOfMinor,
+  formatPercentageBpsBR,
+  MAX_PERCENTAGE_BPS,
+  MIN_PERCENTAGE_BPS,
+  parsePercentageBps,
+  PERCENTAGE_BPS_DENOMINATOR,
+} from "./percentage.ts";
+export {
   applyWeekendPolicy,
   computeOperationalWindowEnd,
   type CustomIntervalUnit,

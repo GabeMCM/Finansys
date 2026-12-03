@@ -10,6 +10,7 @@ import type {
   CreateTransferRequest,
   EntryAttachmentDto,
   EntryStatus,
+  ExpenseIndexationInput,
   FinancialAccountDto,
   FinancialEntryDto,
   FinancialWarning,
@@ -70,6 +71,10 @@ import {
   financialContexts,
 } from "../../organization/infrastructure/schema.ts";
 import type { ClosedCycleGuard } from "../../planning/application/closed-cycle-guard.ts";
+import {
+  extractAffectedScopeFromEntry,
+  type RevenueIndexationCascadePort,
+} from "../../planning/application/revenue-indexation-port.ts";
 import { financialCommitments } from "../../planning/infrastructure/schema.ts";
 import type {
   ActiveReserveCheckPort,
@@ -182,6 +187,8 @@ function toEntryDto(
     commitmentInstallmentNo: row.commitmentInstallmentNo,
     annualCycleId: row.annualCycleId,
     closedCycleOverrideReason: row.closedCycleOverrideReason,
+    amountMode: (row.amountMode as FinancialEntryDto["amountMode"]) ?? "FIXED",
+    indexation: null,
     createdByUserId: row.createdByUserId,
     cancelledAt: row.cancelledAt ? row.cancelledAt.toISOString() : null,
     cancellationReason: row.cancellationReason,
@@ -256,7 +263,35 @@ export class LedgerService {
     private readonly uncoveredEvaluator?: UncoveredReserveEvaluatorPort,
     private readonly activeReserveChecker?: ActiveReserveCheckPort,
     private readonly clock: ClockPort = new SystemClock(),
+    private readonly revenueIndexationPort?: RevenueIndexationCascadePort,
   ) {}
+
+  private async enrichEntriesInTx(
+    tx: TenantTransaction,
+    rows: readonly (typeof financialEntries.$inferSelect)[],
+    todayInContextTz: string,
+  ): Promise<FinancialEntryDto[]> {
+    if (
+      this.revenueIndexationPort &&
+      rows.some((r) => r.amountMode === "PERCENTAGE_OF_REVENUE")
+    ) {
+      return await this.revenueIndexationPort.enrichEntryDtosInTx(
+        tx,
+        rows,
+        todayInContextTz,
+      );
+    }
+    return rows.map((r) => toEntryDto(r, todayInContextTz));
+  }
+
+  private async enrichSingleEntryInTx(
+    tx: TenantTransaction,
+    row: typeof financialEntries.$inferSelect,
+    todayInContextTz: string,
+  ): Promise<FinancialEntryDto> {
+    const [dto] = await this.enrichEntriesInTx(tx, [row], todayInContextTz);
+    return dto;
+  }
 
   // =========================================================================
   // Accounts
@@ -739,8 +774,9 @@ export class LedgerService {
       ]);
 
       const totalItems = countRows[0]?.count ?? 0;
+      const items = await this.enrichEntriesInTx(tx, rows, today);
       return {
-        items: rows.map((r) => toEntryDto(r, today)),
+        items,
         pagination: {
           page: query.page,
           pageSize: query.pageSize,
@@ -757,9 +793,25 @@ export class LedgerService {
     tx: TenantTransaction,
     contextId: string,
     input: CreateEntryRequest,
+    warningsOut?: FinancialWarning[],
   ): Promise<FinancialEntryDto> {
     const currencyCode = CurrencyRegistry.get(input.currencyCode).code;
-    Money.fromMinor(input.plannedAmountMinor, currencyCode);
+    const amountMode = input.amountMode ?? "FIXED";
+
+    if (amountMode === "FIXED") {
+      if (input.plannedAmountMinor === undefined) {
+        throw new DomainInvariantError(
+          "Informe o valor planejado do lançamento.",
+          "VALIDATION_ERROR",
+        );
+      }
+      Money.fromMinor(input.plannedAmountMinor, currencyCode);
+    } else if (input.entryKind !== "EXPENSE" || !input.indexation) {
+      throw new DomainInvariantError(
+        "Apenas despesas podem ser vinculadas a percentual sobre receita.",
+        "INDEXED_TARGET_MUST_BE_INCOME",
+      );
+    }
 
     await this.authz.requireContextPermission(tx, contextId, "entry:create");
     const today = await this.getContextTodayInTx(tx, contextId);
@@ -786,6 +838,33 @@ export class LedgerService {
     }
 
     const entryId = generateUuidV7();
+    let plannedAmountMinor = amountMode === "FIXED"
+      ? BigInt(input.plannedAmountMinor!)
+      : 0n;
+    let lastComputedBaseMinor: bigint | null = null;
+    let lastComputedAt: Date | null = null;
+
+    if (amountMode === "PERCENTAGE_OF_REVENUE" && input.indexation) {
+      if (!this.revenueIndexationPort) {
+        throw new DomainInvariantError(
+          "Serviço de indexação de receitas indisponível.",
+        );
+      }
+      const calc = await this.revenueIndexationPort
+        .validateAndComputeForEntryInTx(tx, {
+          contextId,
+          entryKind: input.entryKind,
+          currencyCode,
+          competenceDate: input.competenceDate,
+          indexation: input.indexation,
+          selfEntryId: entryId,
+        });
+      plannedAmountMinor = calc.computedAmountMinor;
+      lastComputedBaseMinor = calc.baseAmountMinor;
+      lastComputedAt = new Date();
+      if (warningsOut) warningsOut.push(...calc.warnings);
+    }
+
     const cycleCheck = this.closedCycleGuard
       ? await this.closedCycleGuard.assertPeriodWritable(tx, {
         contextId,
@@ -796,7 +875,8 @@ export class LedgerService {
         actionSummary: "Criação de lançamento financeiro",
         afterState: {
           entryKind: input.entryKind,
-          plannedAmountMinor: input.plannedAmountMinor,
+          plannedAmountMinor: Number(plannedAmountMinor),
+          amountMode,
           competenceDate: input.competenceDate,
         },
       })
@@ -813,7 +893,7 @@ export class LedgerService {
         description: input.description,
         notes: input.notes ?? null,
         currencyCode,
-        plannedAmountMinor: BigInt(input.plannedAmountMinor),
+        plannedAmountMinor,
         settledAmountMinor: 0n,
         categoryId: input.categoryId,
         subcategoryId: input.subcategoryId ?? null,
@@ -827,6 +907,27 @@ export class LedgerService {
         closedCycleOverrideReason: cycleCheck.isClosedCycle
           ? (input.closedCycleOverrideReason?.trim() ?? null)
           : null,
+        amountMode,
+        indexPercentageBps: amountMode === "PERCENTAGE_OF_REVENUE"
+          ? input.indexation!.percentageBps
+          : null,
+        indexTargetType: amountMode === "PERCENTAGE_OF_REVENUE"
+          ? input.indexation!.targetType
+          : null,
+        indexBaseEntryId: amountMode === "PERCENTAGE_OF_REVENUE"
+          ? (input.indexation!.baseEntryId ?? null)
+          : null,
+        indexBaseRecurrenceRuleId: amountMode === "PERCENTAGE_OF_REVENUE"
+          ? (input.indexation!.baseRecurrenceRuleId ?? null)
+          : null,
+        indexBaseCategoryId: amountMode === "PERCENTAGE_OF_REVENUE"
+          ? (input.indexation!.baseCategoryId ?? null)
+          : null,
+        indexBaseSubcategoryId: amountMode === "PERCENTAGE_OF_REVENUE"
+          ? (input.indexation!.baseSubcategoryId ?? null)
+          : null,
+        lastComputedBaseMinor,
+        lastComputedAt,
         createdByUserId: tx.userId,
       })
       .returning();
@@ -849,6 +950,16 @@ export class LedgerService {
       finalEntry = settled.rawEntry;
     }
 
+    if (finalEntry.entryKind === "INCOME" && this.revenueIndexationPort) {
+      const cascadeWarnings = await this.revenueIndexationPort
+        .recalculateForRevenueMutationInTx(
+          tx,
+          [extractAffectedScopeFromEntry(finalEntry)],
+          { triggerEntryId: finalEntry.id },
+        );
+      if (warningsOut) warningsOut.push(...cascadeWarnings);
+    }
+
     await this.audit.log(tx, {
       contextId,
       action: "ENTRY_CREATED",
@@ -856,13 +967,24 @@ export class LedgerService {
       entityId: entryId,
       afterState: {
         entryKind: input.entryKind,
-        plannedAmountMinor: input.plannedAmountMinor,
+        amountMode,
+        ...(amountMode === "PERCENTAGE_OF_REVENUE" && input.indexation
+          ? {
+            percentageBps: input.indexation.percentageBps,
+            targetType: input.indexation.targetType,
+            baseEntryId: input.indexation.baseEntryId ?? null,
+            baseRecurrenceRuleId: input.indexation.baseRecurrenceRuleId ?? null,
+            baseCategoryId: input.indexation.baseCategoryId ?? null,
+            baseSubcategoryId: input.indexation.baseSubcategoryId ?? null,
+          }
+          : {}),
+        plannedAmountMinor: Number(finalEntry.plannedAmountMinor),
         settledAmountMinor: Number(finalEntry.settledAmountMinor),
         status: finalEntry.status,
       },
     });
 
-    return toEntryDto(finalEntry, today);
+    return await this.enrichSingleEntryInTx(tx, finalEntry, today);
   }
 
   async createEntry(
@@ -872,10 +994,15 @@ export class LedgerService {
     input: CreateEntryRequest,
   ): Promise<{ entry: FinancialEntryDto; warnings: FinancialWarning[] }> {
     return await this.uow.withTenant(organizationId, userId, async (tx) => {
-      const entry = await this.createEntryInTx(tx, contextId, input);
-      const warnings = input.immediateSettlement && this.uncoveredEvaluator
-        ? await this.uncoveredEvaluator.evaluateContextInTx(tx, contextId)
-        : [];
+      const warnings: FinancialWarning[] = [];
+      const entry = await this.createEntryInTx(tx, contextId, input, warnings);
+      if (input.immediateSettlement && this.uncoveredEvaluator) {
+        const uncovered = await this.uncoveredEvaluator.evaluateContextInTx(
+          tx,
+          contextId,
+        );
+        warnings.push(...uncovered);
+      }
       return { entry, warnings };
     });
   }
@@ -885,7 +1012,7 @@ export class LedgerService {
     userId: string,
     entryId: string,
     input: UpdateEntryRequest,
-  ): Promise<FinancialEntryDto> {
+  ): Promise<{ entry: FinancialEntryDto; warnings: FinancialWarning[] }> {
     return await this.uow.withTenant(organizationId, userId, async (tx) => {
       const existing = await this.findEntryOrAuditAnomaly(tx, entryId, true);
       await this.authz.requireContextPermission(
@@ -897,6 +1024,28 @@ export class LedgerService {
       if (existing.status === "CANCELLED") {
         throw new DomainInvariantError(
           "Não é possível editar um lançamento cancelado.",
+        );
+      }
+
+      if (
+        existing.entryKind === "INCOME" &&
+        (input.amountMode === "PERCENTAGE_OF_REVENUE" || input.indexation)
+      ) {
+        throw new DomainInvariantError(
+          "Apenas despesas podem ser vinculadas a percentual sobre receita.",
+          "INDEXED_TARGET_MUST_BE_INCOME",
+        );
+      }
+
+      if (
+        existing.settledAmountMinor > 0n &&
+        ((input.amountMode !== undefined &&
+          input.amountMode !== existing.amountMode) ||
+          input.indexation !== undefined)
+      ) {
+        throw new DomainInvariantError(
+          "Lançamentos com liquidação ativa não podem ter a fórmula percentual alterada.",
+          "IMMUTABLE_SETTLED_ENTRY",
         );
       }
 
@@ -920,6 +1069,86 @@ export class LedgerService {
         );
       }
 
+      const nextCompetenceDate = input.competenceDate ??
+        existing.competenceDate;
+      const nextAmountMode = (input.amountMode ?? existing.amountMode) as
+        | "FIXED"
+        | "PERCENTAGE_OF_REVENUE";
+
+      let nextPlannedAmountMinor = input.plannedAmountMinor !== undefined
+        ? BigInt(input.plannedAmountMinor)
+        : existing.plannedAmountMinor;
+      let nextIndexPercentageBps = existing.indexPercentageBps;
+      let nextIndexTargetType = existing.indexTargetType;
+      let nextIndexBaseEntryId = existing.indexBaseEntryId;
+      let nextIndexBaseRecurrenceRuleId = existing.indexBaseRecurrenceRuleId;
+      let nextIndexBaseCategoryId = existing.indexBaseCategoryId;
+      let nextIndexBaseSubcategoryId = existing.indexBaseSubcategoryId;
+      let nextLastComputedBaseMinor = existing.lastComputedBaseMinor;
+      let nextLastComputedAt = existing.lastComputedAt;
+      const warnings: FinancialWarning[] = [];
+
+      if (
+        existing.entryKind === "EXPENSE" &&
+        existing.settledAmountMinor === 0n
+      ) {
+        if (nextAmountMode === "PERCENTAGE_OF_REVENUE") {
+          const spec: ExpenseIndexationInput | null = input.indexation
+            ? input.indexation
+            : existing.indexPercentageBps && existing.indexTargetType
+            ? {
+              percentageBps: existing.indexPercentageBps,
+              targetType: existing
+                .indexTargetType as ExpenseIndexationInput["targetType"],
+              baseEntryId: existing.indexBaseEntryId,
+              baseRecurrenceRuleId: existing.indexBaseRecurrenceRuleId,
+              baseCategoryId: existing.indexBaseCategoryId,
+              baseSubcategoryId: existing.indexBaseSubcategoryId,
+            }
+            : null;
+          if (!spec) {
+            throw new DomainInvariantError(
+              "Informe o percentual e a receita base vinculada.",
+              "INDEXED_TARGET_MUST_BE_INCOME",
+            );
+          }
+          if (!this.revenueIndexationPort) {
+            throw new DomainInvariantError(
+              "Serviço de indexação de receitas indisponível.",
+            );
+          }
+          const calc = await this.revenueIndexationPort
+            .validateAndComputeForEntryInTx(tx, {
+              contextId: existing.contextId,
+              entryKind: "EXPENSE",
+              currencyCode: existing.currencyCode.trim(),
+              competenceDate: nextCompetenceDate,
+              indexation: spec,
+              selfEntryId: entryId,
+            });
+          nextPlannedAmountMinor = calc.computedAmountMinor;
+          nextIndexPercentageBps = spec.percentageBps;
+          nextIndexTargetType = spec.targetType;
+          nextIndexBaseEntryId = spec.baseEntryId ?? null;
+          nextIndexBaseRecurrenceRuleId = spec.baseRecurrenceRuleId ?? null;
+          nextIndexBaseCategoryId = spec.baseCategoryId ?? null;
+          nextIndexBaseSubcategoryId = spec.baseSubcategoryId ?? null;
+          nextLastComputedBaseMinor = calc.baseAmountMinor;
+          nextLastComputedAt = new Date();
+          warnings.push(...calc.warnings);
+        } else if (existing.amountMode === "PERCENTAGE_OF_REVENUE") {
+          // Converting from PERCENTAGE_OF_REVENUE back to FIXED
+          nextIndexPercentageBps = null;
+          nextIndexTargetType = null;
+          nextIndexBaseEntryId = null;
+          nextIndexBaseRecurrenceRuleId = null;
+          nextIndexBaseCategoryId = null;
+          nextIndexBaseSubcategoryId = null;
+          nextLastComputedBaseMinor = null;
+          nextLastComputedAt = null;
+        }
+      }
+
       if (this.closedCycleGuard) {
         await this.closedCycleGuard.assertPeriodWritable(tx, {
           contextId: existing.contextId,
@@ -934,9 +1163,8 @@ export class LedgerService {
             description: existing.description,
           },
           afterState: {
-            plannedAmountMinor: input.plannedAmountMinor ??
-              Number(existing.plannedAmountMinor),
-            competenceDate: input.competenceDate ?? existing.competenceDate,
+            plannedAmountMinor: Number(nextPlannedAmountMinor),
+            competenceDate: nextCompetenceDate,
             description: input.description ?? existing.description,
           },
         });
@@ -963,9 +1191,16 @@ export class LedgerService {
         .update(financialEntries)
         .set({
           description: input.description ?? existing.description,
-          plannedAmountMinor: input.plannedAmountMinor !== undefined
-            ? BigInt(input.plannedAmountMinor)
-            : existing.plannedAmountMinor,
+          plannedAmountMinor: nextPlannedAmountMinor,
+          amountMode: nextAmountMode,
+          indexPercentageBps: nextIndexPercentageBps,
+          indexTargetType: nextIndexTargetType,
+          indexBaseEntryId: nextIndexBaseEntryId,
+          indexBaseRecurrenceRuleId: nextIndexBaseRecurrenceRuleId,
+          indexBaseCategoryId: nextIndexBaseCategoryId,
+          indexBaseSubcategoryId: nextIndexBaseSubcategoryId,
+          lastComputedBaseMinor: nextLastComputedBaseMinor,
+          lastComputedAt: nextLastComputedAt,
           categoryId: input.categoryId ?? existing.categoryId,
           subcategoryId: input.subcategoryId !== undefined
             ? input.subcategoryId
@@ -976,7 +1211,7 @@ export class LedgerService {
           expectedAccountId: input.expectedAccountId !== undefined
             ? input.expectedAccountId
             : existing.expectedAccountId,
-          competenceDate: input.competenceDate ?? existing.competenceDate,
+          competenceDate: nextCompetenceDate,
           dueDate: input.dueDate ?? existing.dueDate,
           notes: input.notes !== undefined ? input.notes : existing.notes,
           status: input.status && existing.settledAmountMinor === 0n
@@ -989,6 +1224,26 @@ export class LedgerService {
         .where(eq(financialEntries.id, entryId))
         .returning();
 
+      const incomeAffectsIndexation = existing.entryKind === "INCOME" && (
+        existing.plannedAmountMinor !== updated.plannedAmountMinor ||
+        existing.competenceDate !== updated.competenceDate ||
+        existing.categoryId !== updated.categoryId ||
+        existing.subcategoryId !== updated.subcategoryId
+      );
+
+      if (incomeAffectsIndexation && this.revenueIndexationPort) {
+        const cascadeWarnings = await this.revenueIndexationPort
+          .recalculateForRevenueMutationInTx(
+            tx,
+            [
+              extractAffectedScopeFromEntry(existing),
+              extractAffectedScopeFromEntry(updated),
+            ],
+            { triggerEntryId: updated.id },
+          );
+        warnings.push(...cascadeWarnings);
+      }
+
       await this.audit.log(tx, {
         contextId: existing.contextId,
         action: "ENTRY_UPDATED",
@@ -996,16 +1251,19 @@ export class LedgerService {
         entityId: entryId,
         beforeState: {
           plannedAmountMinor: Number(existing.plannedAmountMinor),
+          amountMode: existing.amountMode,
           description: existing.description,
         },
         afterState: {
           plannedAmountMinor: Number(updated.plannedAmountMinor),
+          amountMode: updated.amountMode,
           description: updated.description,
         },
       });
 
       const today = await this.getContextTodayInTx(tx, existing.contextId);
-      return toEntryDto(updated, today);
+      const entry = await this.enrichSingleEntryInTx(tx, updated, today);
+      return { entry, warnings };
     });
   }
 
@@ -1013,6 +1271,7 @@ export class LedgerService {
     tx: TenantTransaction,
     entryId: string,
     input: SettleEntryRequest,
+    warningsOut?: FinancialWarning[],
   ): Promise<SettleEntryResponse> {
     const entryRows = await tx.db
       .select()
@@ -1082,6 +1341,19 @@ export class LedgerService {
       }
     }
 
+    if (
+      applied.rawEntry.entryKind === "INCOME" &&
+      this.revenueIndexationPort
+    ) {
+      const cascadeWarnings = await this.revenueIndexationPort
+        .recalculateForRevenueMutationInTx(
+          tx,
+          [extractAffectedScopeFromEntry(applied.rawEntry)],
+          { triggerEntryId: applied.rawEntry.id },
+        );
+      if (warningsOut) warningsOut.push(...cascadeWarnings);
+    }
+
     const plannedMoney = Money.fromMinor(
       applied.rawEntry.plannedAmountMinor,
       applied.rawEntry.currencyCode.trim(),
@@ -1109,8 +1381,14 @@ export class LedgerService {
       },
     });
 
+    const entryDto = await this.enrichSingleEntryInTx(
+      tx,
+      applied.rawEntry,
+      today,
+    );
+
     return {
-      entry: toEntryDto(applied.rawEntry, today),
+      entry: entryDto,
       movement: toMovementDto(applied.movement),
       variance: {
         absoluteMinor: variance.absolute.toSafeNumber(),
@@ -1145,7 +1423,7 @@ export class LedgerService {
             payload: input,
             successStatus: 200,
           },
-          () => this.settleEntryInTx(tx, entryId, input),
+          () => this.settleEntryInTx(tx, entryId, input, warnings),
         );
 
         // Evaluate non-blocking recurrence deviation warning (RF-026, PD-06)
@@ -1197,6 +1475,7 @@ export class LedgerService {
     tx: TenantTransaction,
     entryId: string,
     input: ReverseEntryRequest,
+    warningsOut?: FinancialWarning[],
   ): Promise<
     { entry: FinancialEntryDto; reversalMovement: LedgerMovementDto }
   > {
@@ -1364,6 +1643,30 @@ export class LedgerService {
       .where(eq(financialEntries.id, entryId))
       .returning();
 
+    let finalUpdatedEntry = updatedEntry;
+
+    if (this.revenueIndexationPort) {
+      if (updatedEntry.entryKind === "INCOME") {
+        const cascadeWarnings = await this.revenueIndexationPort
+          .recalculateForRevenueMutationInTx(
+            tx,
+            [extractAffectedScopeFromEntry(updatedEntry)],
+            { triggerEntryId: updatedEntry.id },
+          );
+        if (warningsOut) warningsOut.push(...cascadeWarnings);
+      } else if (updatedEntry.amountMode === "PERCENTAGE_OF_REVENUE") {
+        const revWarnings = await this.revenueIndexationPort
+          .resolveExpenseReverseInTx(tx, updatedEntry.id);
+        if (warningsOut) warningsOut.push(...revWarnings);
+        const [reloaded] = await tx.db
+          .select()
+          .from(financialEntries)
+          .where(eq(financialEntries.id, updatedEntry.id))
+          .limit(1);
+        if (reloaded) finalUpdatedEntry = reloaded;
+      }
+    }
+
     await this.audit.log(tx, {
       contextId: entry.contextId,
       action: "ENTRY_REVERSED",
@@ -1381,8 +1684,14 @@ export class LedgerService {
       metadata: { reason: input.reason, reversedMovementId: original.id },
     });
 
+    const entryDto = await this.enrichSingleEntryInTx(
+      tx,
+      finalUpdatedEntry,
+      today,
+    );
+
     return {
-      entry: toEntryDto(updatedEntry, today),
+      entry: entryDto,
       reversalMovement: toMovementDto(reversalMovement),
     };
   }
@@ -1398,13 +1707,15 @@ export class LedgerService {
     warnings: FinancialWarning[];
   }> {
     return await this.uow.withTenant(organizationId, userId, async (tx) => {
-      const res = await this.reverseEntryInTx(tx, entryId, input);
-      const warnings = this.uncoveredEvaluator
-        ? await this.uncoveredEvaluator.evaluateContextInTx(
+      const warnings: FinancialWarning[] = [];
+      const res = await this.reverseEntryInTx(tx, entryId, input, warnings);
+      if (this.uncoveredEvaluator) {
+        const uncovered = await this.uncoveredEvaluator.evaluateContextInTx(
           tx,
           res.entry.contextId,
-        )
-        : [];
+        );
+        warnings.push(...uncovered);
+      }
       return { ...res, warnings };
     });
   }
@@ -1414,7 +1725,7 @@ export class LedgerService {
     userId: string,
     entryId: string,
     input: CancelEntryRequest,
-  ): Promise<FinancialEntryDto> {
+  ): Promise<{ entry: FinancialEntryDto; warnings: FinancialWarning[] }> {
     return await this.uow.withTenant(organizationId, userId, async (tx) => {
       const existing = await this.findEntryOrAuditAnomaly(tx, entryId, true);
       await this.authz.requireContextPermission(
@@ -1462,6 +1773,17 @@ export class LedgerService {
         .where(eq(financialEntries.id, entryId))
         .returning();
 
+      const warnings: FinancialWarning[] = [];
+      if (updated.entryKind === "INCOME" && this.revenueIndexationPort) {
+        const cascadeWarnings = await this.revenueIndexationPort
+          .recalculateForRevenueMutationInTx(
+            tx,
+            [extractAffectedScopeFromEntry(updated)],
+            { triggerEntryId: updated.id },
+          );
+        warnings.push(...cascadeWarnings);
+      }
+
       await this.audit.log(tx, {
         contextId: existing.contextId,
         action: "ENTRY_CANCELLED",
@@ -1472,7 +1794,8 @@ export class LedgerService {
       });
 
       const today = await this.getContextTodayInTx(tx, existing.contextId);
-      return toEntryDto(updated, today);
+      const entry = await this.enrichSingleEntryInTx(tx, updated, today);
+      return { entry, warnings };
     });
   }
 

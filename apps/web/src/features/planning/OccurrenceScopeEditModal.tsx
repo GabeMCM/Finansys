@@ -1,10 +1,14 @@
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Lock } from "lucide-react";
 import type {
+  AmountMode,
   CategoryDto,
+  ExpenseIndexationInput,
   FinancialAccountDto,
   FinancialEntryDto,
+  IndexTargetType,
   OccurrenceEditScope,
+  PreviewIndexedExpenseResponse,
 } from "@finance/contracts";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
 import { planningApi } from "@/shared/api/services.ts";
@@ -12,10 +16,13 @@ import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import {
   formatCivilDateBR,
   formatMinor,
+  formatPercentageBpsBR,
+  safeParsePercentageBps,
 } from "@/shared/money/moneyFormatters.ts";
 import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
+import { IndexedExpenseConfigFields } from "./IndexedExpenseConfigFields.tsx";
 
 export function OccurrenceScopeEditModal({
   entry,
@@ -42,6 +49,17 @@ export function OccurrenceScopeEditModal({
   const [plannedAmountMinor, setPlannedAmountMinor] = useState<number | null>(
     null,
   );
+  const [amountMode, setAmountMode] = useState<AmountMode>("FIXED");
+  const [percentageText, setPercentageText] = useState("");
+  const [indexTargetType, setIndexTargetType] =
+    useState<IndexTargetType>("RECURRENCE_RULE");
+  const [baseEntryId, setBaseEntryId] = useState("");
+  const [baseRecurrenceRuleId, setBaseRecurrenceRuleId] = useState("");
+  const [baseCategoryId, setBaseCategoryId] = useState("");
+  const [baseSubcategoryId, setBaseSubcategoryId] = useState("");
+  const [, setIndexedPreview] =
+    useState<PreviewIndexedExpenseResponse | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [dueDate, setDueDate] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [subcategoryId, setSubcategoryId] = useState("");
@@ -57,10 +75,33 @@ export function OccurrenceScopeEditModal({
 
   useEffect(() => {
     if (!entry) return;
+    const entryMode: AmountMode = entry.entryKind === "EXPENSE"
+      ? (entry.amountMode ?? "FIXED")
+      : "FIXED";
     setScope("ONLY_THIS");
     setOverwriteOverrides(false);
     setDescription(entry.description);
     setPlannedAmountMinor(entry.plannedAmountMinor);
+    setAmountMode(entryMode);
+    if (entryMode === "PERCENTAGE_OF_REVENUE" && entry.indexation) {
+      setPercentageText(
+        formatPercentageBpsBR(entry.indexation.percentageBps).replace("%", ""),
+      );
+      setIndexTargetType(entry.indexation.targetType);
+      setBaseEntryId(entry.indexation.baseEntryId ?? "");
+      setBaseRecurrenceRuleId(entry.indexation.baseRecurrenceRuleId ?? "");
+      setBaseCategoryId(entry.indexation.baseCategoryId ?? "");
+      setBaseSubcategoryId(entry.indexation.baseSubcategoryId ?? "");
+    } else {
+      setPercentageText("");
+      setIndexTargetType("RECURRENCE_RULE");
+      setBaseEntryId("");
+      setBaseRecurrenceRuleId("");
+      setBaseCategoryId("");
+      setBaseSubcategoryId("");
+    }
+    setIndexedPreview(null);
+    setFieldErrors({});
     setDueDate(entry.dueDate);
     setCategoryId(entry.categoryId);
     setSubcategoryId(entry.subcategoryId ?? "");
@@ -118,12 +159,16 @@ export function OccurrenceScopeEditModal({
     entry.status === "PARTIALLY_SETTLED" ||
     entry.status === "CANCELLED";
 
+  const isIndexedExpense =
+    entry.entryKind === "EXPENSE" && amountMode === "PERCENTAGE_OF_REVENUE";
+
   const activeAccounts = accounts.filter((a) => a.status === "ACTIVE");
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!entry) return;
     setErrorMsg(null);
+    setFieldErrors({});
 
     if (isImmutableStatus) {
       setErrorMsg(
@@ -135,10 +180,66 @@ export function OccurrenceScopeEditModal({
       setErrorMsg("Informe uma descrição válida.");
       return;
     }
-    if (plannedAmountMinor === null || plannedAmountMinor < 0) {
+
+    let resolvedIndexation: ExpenseIndexationInput | null = null;
+    if (isIndexedExpense) {
+      const parsedBps = safeParsePercentageBps(percentageText);
+      if (parsedBps === null) {
+        setFieldErrors({
+          percentage: "Informe um percentual válido entre 0,01% e 100,00%.",
+        });
+        return;
+      }
+      if (indexTargetType === "ENTRY") {
+        if (scope !== "ONLY_THIS") {
+          setFieldErrors({
+            indexTarget:
+              "Alterações em série aceitam apenas regra recorrente ou categoria de receita.",
+          });
+          return;
+        }
+        if (!baseEntryId) {
+          setFieldErrors({
+            indexTarget: "Selecione o lançamento de receita base.",
+          });
+          return;
+        }
+        resolvedIndexation = {
+          percentageBps: parsedBps,
+          targetType: "ENTRY",
+          baseEntryId,
+        };
+      } else if (indexTargetType === "RECURRENCE_RULE") {
+        if (!baseRecurrenceRuleId) {
+          setFieldErrors({
+            indexTarget: "Selecione a regra recorrente de receita base.",
+          });
+          return;
+        }
+        resolvedIndexation = {
+          percentageBps: parsedBps,
+          targetType: "RECURRENCE_RULE",
+          baseRecurrenceRuleId,
+        };
+      } else {
+        if (!baseCategoryId) {
+          setFieldErrors({
+            indexTarget: "Selecione a categoria de receita base.",
+          });
+          return;
+        }
+        resolvedIndexation = {
+          percentageBps: parsedBps,
+          targetType: "CATEGORY",
+          baseCategoryId,
+          baseSubcategoryId: baseSubcategoryId || null,
+        };
+      }
+    } else if (plannedAmountMinor === null || plannedAmountMinor < 0) {
       setErrorMsg("Informe um valor planejado válido.");
       return;
     }
+
     if (needsClosedReason && closedOverrideReason.trim().length < 5) {
       setErrorMsg(
         "Informe uma justificativa com pelo menos 5 caracteres para a intervenção em ciclo fechado.",
@@ -153,7 +254,19 @@ export function OccurrenceScopeEditModal({
         overwriteFutureManualOverrides:
           scope === "ONLY_THIS" ? false : overwriteOverrides,
         description: description.trim(),
-        plannedAmountMinor,
+        plannedAmountMinor: isIndexedExpense
+          ? undefined
+          : (plannedAmountMinor ?? 0),
+        amountMode: entry.entryKind === "EXPENSE"
+          ? (isIndexedExpense ? "PERCENTAGE_OF_REVENUE" : "FIXED")
+          : undefined,
+        indexation: entry.entryKind === "EXPENSE"
+          ? (isIndexedExpense
+            ? resolvedIndexation
+            : entry.amountMode === "PERCENTAGE_OF_REVENUE"
+            ? null
+            : undefined)
+          : undefined,
         dueDate: scope === "ONLY_THIS" ? dueDate : undefined,
         categoryId: categoryId || undefined,
         subcategoryId: subcategoryId || null,
@@ -364,16 +477,55 @@ export function OccurrenceScopeEditModal({
                 </div>
               )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <CurrencyInput
-                id="occ-edit-amount"
-                label="Novo valor planejado"
-                required
-                allowZero
+            {entry.entryKind === "EXPENSE" && (
+              <IndexedExpenseConfigFields
+                contextId={entry.contextId}
                 currencyCode={entry.currencyCode}
-                valueMinor={plannedAmountMinor}
-                onChangeMinor={setPlannedAmountMinor}
+                competenceDate={entry.competenceDate}
+                allowEntryTarget={scope === "ONLY_THIS"}
+                excludeEntryId={entry.id}
+                excludeRecurrenceRuleId={entry.recurrenceRuleId ?? undefined}
+                categories={categories}
+                amountMode={amountMode}
+                onChangeAmountMode={(nextMode) => {
+                  setAmountMode(nextMode);
+                  setFieldErrors({});
+                }}
+                percentageText={percentageText}
+                onChangePercentageText={setPercentageText}
+                targetType={indexTargetType}
+                onChangeTargetType={setIndexTargetType}
+                baseEntryId={baseEntryId}
+                onChangeBaseEntryId={setBaseEntryId}
+                baseRecurrenceRuleId={baseRecurrenceRuleId}
+                onChangeBaseRecurrenceRuleId={setBaseRecurrenceRuleId}
+                baseCategoryId={baseCategoryId}
+                onChangeBaseCategoryId={setBaseCategoryId}
+                baseSubcategoryId={baseSubcategoryId}
+                onChangeBaseSubcategoryId={setBaseSubcategoryId}
+                onPreviewChange={setIndexedPreview}
+                percentageError={fieldErrors.percentage}
+                targetError={fieldErrors.indexTarget}
+                idPrefix="occ-idx"
               />
+            )}
+
+            <div
+              className={`grid grid-cols-1 ${
+                isIndexedExpense ? "" : "sm:grid-cols-2"
+              } gap-3`}
+            >
+              {!isIndexedExpense && (
+                <CurrencyInput
+                  id="occ-edit-amount"
+                  label="Novo valor planejado"
+                  required
+                  allowZero
+                  currencyCode={entry.currencyCode}
+                  valueMinor={plannedAmountMinor}
+                  onChangeMinor={setPlannedAmountMinor}
+                />
+              )}
 
               <div>
                 <label

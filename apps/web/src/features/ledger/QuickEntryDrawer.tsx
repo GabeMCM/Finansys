@@ -10,10 +10,15 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import type {
+  AmountMode,
   AnnualCycleDto,
   CostCenterDto,
   EntryKind,
+  ExpenseIndexationInput,
   FinancialContextDto,
+  FinancialWarning,
+  IndexTargetType,
+  PreviewIndexedExpenseResponse,
   ReserveDto,
 } from "@finance/contracts";
 import { useAuth } from "@/app/providers/AuthProvider.tsx";
@@ -27,19 +32,24 @@ import {
   planningApi,
   reservesApi,
 } from "@/shared/api/services.ts";
-import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
+import {
+  humanizeUnknownError,
+  humanizeWarningText,
+} from "@/shared/errors/humanizeError.ts";
 import {
   convertMinorWithPairRate,
   formatCivilDateBR,
   formatMinor,
   formatRateBR,
   normalizeRateInput,
+  safeParsePercentageBps,
   todayCivilDate,
 } from "@/shared/money/moneyFormatters.ts";
 import { NeutralDreBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
+import { IndexedExpenseConfigFields } from "@/features/planning/IndexedExpenseConfigFields.tsx";
 
 type DrawerTab = "EXPENSE" | "INCOME" | "TRANSFER";
 
@@ -89,6 +99,20 @@ export function QuickEntryDrawer() {
   const [closedCycles, setClosedCycles] = useState<AnnualCycleDto[]>([]);
   const [closedOverrideReason, setClosedOverrideReason] = useState("");
   const [forceClosedReason, setForceClosedReason] = useState(false);
+
+  // Indexação a percentual sobre receita (Etapa 8 — padrão FIXED = zero atrito)
+  const [amountMode, setAmountMode] = useState<AmountMode>("FIXED");
+  const [percentageText, setPercentageText] = useState("");
+  const [indexTargetType, setIndexTargetType] =
+    useState<IndexTargetType>("CATEGORY");
+  const [baseEntryId, setBaseEntryId] = useState("");
+  const [baseRecurrenceRuleId, setBaseRecurrenceRuleId] = useState("");
+  const [baseCategoryId, setBaseCategoryId] = useState("");
+  const [baseSubcategoryId, setBaseSubcategoryId] = useState("");
+  const [indexedPreview, setIndexedPreview] =
+    useState<PreviewIndexedExpenseResponse | null>(null);
+  const [manualIndexedPayOverride, setManualIndexedPayOverride] =
+    useState(false);
 
   // Integração Etapa 4: Pagar despesa imediata utilizando reserva
   const [contextReserves, setContextReserves] = useState<ReserveDto[]>([]);
@@ -146,6 +170,16 @@ export function QuickEntryDrawer() {
     setUseReserve(false);
     setSelectedReserveId("");
     setReserveUseMinor(null);
+
+    setAmountMode("FIXED");
+    setPercentageText("");
+    setIndexTargetType("CATEGORY");
+    setBaseEntryId("");
+    setBaseRecurrenceRuleId("");
+    setBaseCategoryId("");
+    setBaseSubcategoryId("");
+    setIndexedPreview(null);
+    setManualIndexedPayOverride(false);
 
     // Transferência defaults
     const srcAcc = quickEntryPrefill?.sourceAccountId ??
@@ -427,12 +461,37 @@ export function QuickEntryDrawer() {
     transferRateStr,
   ]);
 
+  // Ao alterar a prévia percentual e se "Já pago" estiver marcado, pré-preenche valor a pagar (PD-04)
+  useEffect(() => {
+    if (
+      tab === "EXPENSE" &&
+      amountMode === "PERCENTAGE_OF_REVENUE" &&
+      settledNow &&
+      indexedPreview &&
+      !manualIndexedPayOverride
+    ) {
+      setAmountMinor(
+        indexedPreview.computedAmountMinor > 0
+          ? indexedPreview.computedAmountMinor
+          : null,
+      );
+    }
+  }, [
+    tab,
+    amountMode,
+    settledNow,
+    indexedPreview,
+    manualIndexedPayOverride,
+  ]);
+
+  const isIndexedExpense = tab === "EXPENSE" && amountMode === "PERCENTAGE_OF_REVENUE";
+
   async function handleSubmit(e?: FormEvent) {
     e?.preventDefault();
     setFormError(null);
     setFieldErrors({});
 
-    if (amountMinor === null || amountMinor <= 0) {
+    if (!isIndexedExpense && (amountMinor === null || amountMinor <= 0)) {
       setFieldErrors({
         amount: "Informe um valor maior que zero para continuar.",
       });
@@ -440,6 +499,12 @@ export function QuickEntryDrawer() {
     }
 
     if (tab === "TRANSFER") {
+      if (amountMinor === null || amountMinor <= 0) {
+        setFieldErrors({
+          amount: "Informe um valor maior que zero para continuar.",
+        });
+        return;
+      }
       if (!sourceAccountId || !targetAccountId) {
         setFormError("Selecione as contas de origem e destino.");
         return;
@@ -526,8 +591,66 @@ export function QuickEntryDrawer() {
       return;
     }
 
+    let resolvedIndexation: ExpenseIndexationInput | null = null;
+    if (isIndexedExpense) {
+      const parsedBps = safeParsePercentageBps(percentageText);
+      if (parsedBps === null) {
+        setFieldErrors({
+          percentage: "Informe um percentual válido entre 0,01% e 100,00%.",
+        });
+        return;
+      }
+      if (indexTargetType === "ENTRY" && !baseEntryId) {
+        setFieldErrors({
+          indexTarget: "Selecione o lançamento de receita base.",
+        });
+        return;
+      }
+      if (indexTargetType === "RECURRENCE_RULE" && !baseRecurrenceRuleId) {
+        setFieldErrors({
+          indexTarget: "Selecione a regra recorrente de receita base.",
+        });
+        return;
+      }
+      if (indexTargetType === "CATEGORY" && !baseCategoryId) {
+        setFieldErrors({
+          indexTarget: "Selecione a categoria de receita base.",
+        });
+        return;
+      }
+
+      resolvedIndexation =
+        indexTargetType === "ENTRY"
+          ? {
+            percentageBps: parsedBps,
+            targetType: "ENTRY",
+            baseEntryId,
+          }
+          : indexTargetType === "RECURRENCE_RULE"
+          ? {
+            percentageBps: parsedBps,
+            targetType: "RECURRENCE_RULE",
+            baseRecurrenceRuleId,
+          }
+          : {
+            percentageBps: parsedBps,
+            targetType: "CATEGORY",
+            baseCategoryId,
+            baseSubcategoryId: baseSubcategoryId || null,
+          };
+
+      if (settledNow && (amountMinor === null || amountMinor <= 0)) {
+        setFieldErrors({
+          amount:
+            "Informe o valor efetivamente pago para liquidar imediatamente (ou altere para A pagar).",
+        });
+        return;
+      }
+    }
+
     if (
       tab === "EXPENSE" &&
+      !isIndexedExpense &&
       settledNow &&
       useReserve &&
       selectedReserve
@@ -542,7 +665,7 @@ export function QuickEntryDrawer() {
         );
         return;
       }
-      if (amountMinor < reserveUseMinor) {
+      if ((amountMinor ?? 0) < reserveUseMinor) {
         setFormError(
           "O valor pago na conta deve ser maior ou igual ao valor retirado da reserva.",
         );
@@ -550,21 +673,25 @@ export function QuickEntryDrawer() {
       }
     }
 
-    const plannedToSend =
-      distinctPlannedMinor !== null && distinctPlannedMinor >= 0
-        ? distinctPlannedMinor
-        : amountMinor;
+    const plannedToSend = isIndexedExpense
+      ? (indexedPreview?.computedAmountMinor ?? 0)
+      : distinctPlannedMinor !== null && distinctPlannedMinor >= 0
+      ? distinctPlannedMinor
+      : (amountMinor ?? 0);
 
     setSubmitting(true);
     try {
       let createdEntryId: string;
+      let createdWarnings: FinancialWarning[] = [];
       if (
         tab === "EXPENSE" &&
+        !isIndexedExpense &&
         settledNow &&
         useReserve &&
         selectedReserve &&
         reserveUseMinor &&
-        accountId
+        accountId &&
+        amountMinor
       ) {
         const res = await reservesApi.utilizeForExpense(selectedReserve.id, {
           reserveAmountMinor: reserveUseMinor,
@@ -585,29 +712,36 @@ export function QuickEntryDrawer() {
         });
         createdEntryId = res.data.entry.id;
       } else {
-        const { data: created } = await ledgerApi.createEntry(targetContextId, {
-          entryKind: tab,
-          description: description.trim(),
-          plannedAmountMinor: plannedToSend,
-          currencyCode,
-          categoryId,
-          subcategoryId: subcategoryId || null,
-          costCenterId: costCenterId || null,
-          expectedAccountId: accountId || null,
-          competenceDate: competenceDate || actionDate,
-          dueDate: actionDate,
-          notes: notes.trim() || null,
-          initialStatus: settledNow ? "PENDING" : initialStatus,
-          closedCycleOverrideReason: closedOverrideReason.trim() || undefined,
-          immediateSettlement: settledNow && accountId
-            ? {
-              accountId,
-              settledAmountMinor: amountMinor,
-              settlementDate: actionDate,
-            }
-            : undefined,
-        });
+        const { data: created, warnings: entryWarnings } = await ledgerApi.createEntry(
+          targetContextId,
+          {
+            entryKind: tab,
+            description: description.trim(),
+            plannedAmountMinor: isIndexedExpense ? undefined : plannedToSend,
+            amountMode: isIndexedExpense ? "PERCENTAGE_OF_REVENUE" : "FIXED",
+            indexation: resolvedIndexation,
+            currencyCode,
+            categoryId,
+            subcategoryId: subcategoryId || null,
+            costCenterId: costCenterId || null,
+            expectedAccountId: accountId || null,
+            competenceDate: competenceDate || actionDate,
+            dueDate: actionDate,
+            notes: notes.trim() || null,
+            initialStatus: settledNow ? "PENDING" : initialStatus,
+            closedCycleOverrideReason: closedOverrideReason.trim() || undefined,
+            immediateSettlement:
+              settledNow && accountId && amountMinor && amountMinor > 0
+                ? {
+                  accountId,
+                  settledAmountMinor: amountMinor,
+                  settlementDate: actionDate,
+                }
+                : undefined,
+          },
+        );
         createdEntryId = created.id;
+        createdWarnings = entryWarnings ?? [];
       }
 
       if (attachmentFile) {
@@ -625,6 +759,18 @@ export function QuickEntryDrawer() {
       await refreshWorkspace();
       notifyDataChanged();
       closeQuickEntry();
+      for (const warn of createdWarnings) {
+        if (
+          warn.code === "INDEXED_EXPENSE_ZERO_BASE" ||
+          warn.code === "INDEXED_EXPENSE_POST_PAYMENT_DIVERGENCE" ||
+          warn.code === "FX_RATE_MISSING"
+        ) {
+          pushToast({
+            tone: "warning",
+            message: humanizeWarningText(warn),
+          });
+        }
+      }
       pushToast({
         tone: "success",
         title: tab === "INCOME"
@@ -778,36 +924,85 @@ export function QuickEntryDrawer() {
           </div>
         )}
 
+        {/* Seletor 1-clique Valor fixo vs % sobre receita (somente Despesa) */}
+        {tab === "EXPENSE" && targetContextId && (
+          <IndexedExpenseConfigFields
+            contextId={targetContextId}
+            currencyCode={currencyCode}
+            competenceDate={competenceDate || actionDate}
+            allowEntryTarget
+            categories={categoriesByContext[targetContextId] ?? []}
+            amountMode={amountMode}
+            onChangeAmountMode={(nextMode) => {
+              setAmountMode(nextMode);
+              setManualIndexedPayOverride(false);
+              setFieldErrors({});
+            }}
+            percentageText={percentageText}
+            onChangePercentageText={setPercentageText}
+            targetType={indexTargetType}
+            onChangeTargetType={setIndexTargetType}
+            baseEntryId={baseEntryId}
+            onChangeBaseEntryId={setBaseEntryId}
+            baseRecurrenceRuleId={baseRecurrenceRuleId}
+            onChangeBaseRecurrenceRuleId={setBaseRecurrenceRuleId}
+            baseCategoryId={baseCategoryId}
+            onChangeBaseCategoryId={setBaseCategoryId}
+            baseSubcategoryId={baseSubcategoryId}
+            onChangeBaseSubcategoryId={setBaseSubcategoryId}
+            onPreviewChange={setIndexedPreview}
+            percentageError={fieldErrors.percentage}
+            targetError={fieldErrors.indexTarget}
+            idPrefix="qe-idx"
+          />
+        )}
+
         {/* Valor + Atalho Conversor FX */}
-        <div>
-          <div className="flex items-end gap-2">
-            <div className="flex-1">
-              <CurrencyInput
-                id="qe-amount"
-                label={tab === "TRANSFER" ? "Valor a transferir" : "Valor"}
-                required
+        {(!isIndexedExpense || settledNow) && (
+          <div>
+            <div className="flex items-end gap-2">
+              <div className="flex-1">
+                <CurrencyInput
+                  id="qe-amount"
+                  label={
+                    tab === "TRANSFER"
+                      ? "Valor a transferir"
+                      : isIndexedExpense
+                      ? "Valor pago agora (ajustável se divergir)"
+                      : "Valor"
+                  }
+                  required
+                  size="lg"
+                  currencyCode={activeCurrencyForInput}
+                  valueMinor={amountMinor}
+                  onChangeMinor={(val) => {
+                    if (isIndexedExpense) setManualIndexedPayOverride(true);
+                    setAmountMinor(val);
+                  }}
+                  error={fieldErrors.amount}
+                  hint={
+                    isIndexedExpense
+                      ? "Pré-preenchido pela fórmula percentual; edite livremente se o pagamento real diferir."
+                      : undefined
+                  }
+                />
+              </div>
+              <Button
+                variant="subtle"
                 size="lg"
-                currencyCode={activeCurrencyForInput}
-                valueMinor={amountMinor}
-                onChangeMinor={setAmountMinor}
-                error={fieldErrors.amount}
-              />
+                onClick={() =>
+                  openFxConverter({
+                    amountMinor: amountMinor ?? undefined,
+                    fromCurrency: activeCurrencyForInput,
+                  })}
+                title="Abrir conversor interno de moedas"
+                aria-label="Abrir conversor interno de moedas"
+              >
+                FX
+              </Button>
             </div>
-            <Button
-              variant="subtle"
-              size="lg"
-              onClick={() =>
-                openFxConverter({
-                  amountMinor: amountMinor ?? undefined,
-                  fromCurrency: activeCurrencyForInput,
-                })}
-              title="Abrir conversor interno de moedas"
-              aria-label="Abrir conversor interno de moedas"
-            >
-              FX
-            </Button>
           </div>
-        </div>
+        )}
 
         {tab !== "TRANSFER" ? (
           <>
@@ -986,6 +1181,7 @@ export function QuickEntryDrawer() {
               </div>
 
               {tab === "EXPENSE" &&
+                !isIndexedExpense &&
                 settledNow &&
                 canManageReserves &&
                 eligibleReserves.length > 0 && (
@@ -1162,7 +1358,7 @@ export function QuickEntryDrawer() {
                     )}
                   </div>
 
-                  {settledNow && (
+                  {settledNow && !isIndexedExpense && (
                     <CurrencyInput
                       id="qe-planned-distinct"
                       label="Valor planejado original (opcional se diferente do pago)"

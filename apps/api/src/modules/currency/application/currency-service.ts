@@ -23,6 +23,7 @@ import { generateUuidV7 } from "../../../shared/domain/entity-id.ts";
 import { DomainInvariantError } from "../../../shared/domain/errors.ts";
 import type { AuditService } from "../../audit/application/audit-service.ts";
 import { organizations } from "../../identity/infrastructure/schema.ts";
+import type { RevenueIndexationCascadePort } from "../../planning/application/revenue-indexation-port.ts";
 import type { ExchangeRateProviderPort } from "../infrastructure/rate-providers.ts";
 import { currencies, exchangeRates } from "../infrastructure/schema.ts";
 
@@ -39,6 +40,8 @@ export interface ResolvedRate {
 }
 
 export class CurrencyService {
+  private revenueIndexationPort?: RevenueIndexationCascadePort;
+
   constructor(
     private readonly uow: UnitOfWork,
     private readonly authz: AuthorizationService,
@@ -46,6 +49,10 @@ export class CurrencyService {
     private readonly providers: readonly ExchangeRateProviderPort[],
     private readonly clock: ClockPort = new SystemClock(),
   ) {}
+
+  setRevenueIndexationPort(port: RevenueIndexationCascadePort): void {
+    this.revenueIndexationPort = port;
+  }
 
   private async resolveOrgTodayInTx(tx: TenantTransaction): Promise<string> {
     const rows = await tx.db
@@ -280,6 +287,13 @@ export class CurrencyService {
           rate: validatedRate.rateString,
         },
       });
+
+      if (this.revenueIndexationPort) {
+        await this.revenueIndexationPort.recalculateForCurrencyRateChangeInTx(
+          tx,
+          input.rateDate,
+        );
+      }
 
       return {
         id: savedId,

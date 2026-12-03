@@ -89,6 +89,99 @@ export type ReconciliationImpactMode = z.infer<
   typeof ReconciliationImpactModeSchema
 >;
 
+export const AmountModeSchema = z.enum(["FIXED", "PERCENTAGE_OF_REVENUE"]);
+export type AmountMode = z.infer<typeof AmountModeSchema>;
+
+export const IndexTargetTypeSchema = z.enum([
+  "ENTRY",
+  "RECURRENCE_RULE",
+  "CATEGORY",
+]);
+export type IndexTargetType = z.infer<typeof IndexTargetTypeSchema>;
+
+export const ExpenseIndexationInputBaseSchema = z.object({
+  percentageBps: z.number().int().min(1).max(10_000),
+  targetType: IndexTargetTypeSchema,
+  baseEntryId: UuidSchema.nullable().optional(),
+  baseRecurrenceRuleId: UuidSchema.nullable().optional(),
+  baseCategoryId: UuidSchema.nullable().optional(),
+  baseSubcategoryId: UuidSchema.nullable().optional(),
+});
+
+export function validateExpenseIndexationInput(
+  idx: z.infer<typeof ExpenseIndexationInputBaseSchema>,
+  ctx: z.RefinementCtx,
+): void {
+  if (idx.targetType === "ENTRY") {
+    if (!idx.baseEntryId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["baseEntryId"],
+        message: "Selecione o lançamento de receita base.",
+      });
+    }
+    if (
+      idx.baseRecurrenceRuleId || idx.baseCategoryId || idx.baseSubcategoryId
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["targetType"],
+        message:
+          "Vínculo por lançamento deve informar apenas o lançamento de receita.",
+      });
+    }
+  } else if (idx.targetType === "RECURRENCE_RULE") {
+    if (!idx.baseRecurrenceRuleId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["baseRecurrenceRuleId"],
+        message: "Selecione a regra de recorrência de receita base.",
+      });
+    }
+    if (idx.baseEntryId || idx.baseCategoryId || idx.baseSubcategoryId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["targetType"],
+        message:
+          "Vínculo por recorrência deve informar apenas a regra de recorrência.",
+      });
+    }
+  } else if (idx.targetType === "CATEGORY") {
+    if (!idx.baseCategoryId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["baseCategoryId"],
+        message: "Selecione a categoria de receita base.",
+      });
+    }
+    if (idx.baseEntryId || idx.baseRecurrenceRuleId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["targetType"],
+        message:
+          "Vínculo por categoria não pode combinar lançamento ou regra de recorrência.",
+      });
+    }
+  }
+}
+
+export const ExpenseIndexationInputSchema = ExpenseIndexationInputBaseSchema
+  .superRefine(validateExpenseIndexationInput);
+export type ExpenseIndexationInput = z.infer<
+  typeof ExpenseIndexationInputSchema
+>;
+
+export const ExpenseIndexationDtoSchema = ExpenseIndexationInputBaseSchema
+  .extend({
+    targetLabel: z.string(),
+    formulaLabelPT: z.string(),
+    lastComputedBaseMinor: NonNegativeAmountMinorSchema.nullable(),
+    lastComputedAt: IsoTimestampSchema.nullable(),
+    awaitingBaseRevenue: z.boolean(),
+    openDivergenceId: UuidSchema.nullable().optional(),
+  });
+export type ExpenseIndexationDto = z.infer<typeof ExpenseIndexationDtoSchema>;
+
 // Financial Accounts
 export const FinancialAccountDtoSchema = z.object({
   id: UuidSchema,
@@ -241,6 +334,8 @@ export const FinancialEntryDtoSchema = z.object({
   commitmentInstallmentNo: z.number().int().positive().nullable(),
   annualCycleId: UuidSchema.nullable().optional(),
   closedCycleOverrideReason: z.string().nullable().optional(),
+  amountMode: AmountModeSchema.default("FIXED"),
+  indexation: ExpenseIndexationDtoSchema.nullable().default(null),
   createdByUserId: UuidSchema,
   cancelledAt: IsoTimestampSchema.nullable(),
   cancellationReason: z.string().nullable(),
@@ -259,37 +354,99 @@ export type ImmediateSettlementInput = z.infer<
   typeof ImmediateSettlementInputSchema
 >;
 
-export const CreateEntryRequestSchema = z.object({
-  entryKind: EntryKindSchema,
-  description: z.string().trim().min(1).max(200),
-  plannedAmountMinor: NonNegativeAmountMinorSchema,
-  currencyCode: CurrencyCodeSchema,
-  categoryId: UuidSchema,
-  subcategoryId: UuidSchema.nullable().optional(),
-  costCenterId: UuidSchema.nullable().optional(),
-  expectedAccountId: UuidSchema.nullable().optional(),
-  competenceDate: CivilDateSchema,
-  dueDate: CivilDateSchema,
-  notes: z.string().trim().max(1000).nullable().optional(),
-  initialStatus: z.enum(["PLANNED", "PENDING"]).optional().default("PENDING"),
-  immediateSettlement: ImmediateSettlementInputSchema.optional(),
-  closedCycleOverrideReason: z.string().trim().min(5).max(500).optional(),
-});
+export const CreateEntryRequestSchema = z
+  .object({
+    entryKind: EntryKindSchema,
+    description: z.string().trim().min(1).max(200),
+    plannedAmountMinor: NonNegativeAmountMinorSchema.optional(),
+    amountMode: AmountModeSchema.optional().default("FIXED"),
+    indexation: ExpenseIndexationInputSchema.nullable().optional(),
+    currencyCode: CurrencyCodeSchema,
+    categoryId: UuidSchema,
+    subcategoryId: UuidSchema.nullable().optional(),
+    costCenterId: UuidSchema.nullable().optional(),
+    expectedAccountId: UuidSchema.nullable().optional(),
+    competenceDate: CivilDateSchema,
+    dueDate: CivilDateSchema,
+    notes: z.string().trim().max(1000).nullable().optional(),
+    initialStatus: z.enum(["PLANNED", "PENDING"]).optional().default(
+      "PENDING",
+    ),
+    immediateSettlement: ImmediateSettlementInputSchema.optional(),
+    closedCycleOverrideReason: z.string().trim().min(5).max(500).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.amountMode === "FIXED") {
+      if (data.plannedAmountMinor === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["plannedAmountMinor"],
+          message: "Informe o valor planejado do lançamento.",
+        });
+      }
+      if (data.indexation) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["indexation"],
+          message:
+            "Configuração percentual só deve ser enviada no modo percentual sobre receita.",
+        });
+      }
+    } else {
+      if (data.entryKind !== "EXPENSE") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["amountMode"],
+          message:
+            "Apenas despesas podem ser vinculadas a percentual sobre receita.",
+        });
+      }
+      if (!data.indexation) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["indexation"],
+          message: "Informe o percentual e a receita base vinculada.",
+        });
+      }
+    }
+  });
 export type CreateEntryRequest = z.infer<typeof CreateEntryRequestSchema>;
 
-export const UpdateEntryRequestSchema = z.object({
-  description: z.string().trim().min(1).max(200).optional(),
-  plannedAmountMinor: NonNegativeAmountMinorSchema.optional(),
-  categoryId: UuidSchema.optional(),
-  subcategoryId: UuidSchema.nullable().optional(),
-  costCenterId: UuidSchema.nullable().optional(),
-  expectedAccountId: UuidSchema.nullable().optional(),
-  competenceDate: CivilDateSchema.optional(),
-  dueDate: CivilDateSchema.optional(),
-  notes: z.string().trim().max(1000).nullable().optional(),
-  status: z.enum(["PLANNED", "PENDING"]).optional(),
-  closedCycleOverrideReason: z.string().trim().min(5).max(500).optional(),
-});
+export const UpdateEntryRequestSchema = z
+  .object({
+    description: z.string().trim().min(1).max(200).optional(),
+    plannedAmountMinor: NonNegativeAmountMinorSchema.optional(),
+    amountMode: AmountModeSchema.optional(),
+    indexation: ExpenseIndexationInputSchema.nullable().optional(),
+    categoryId: UuidSchema.optional(),
+    subcategoryId: UuidSchema.nullable().optional(),
+    costCenterId: UuidSchema.nullable().optional(),
+    expectedAccountId: UuidSchema.nullable().optional(),
+    competenceDate: CivilDateSchema.optional(),
+    dueDate: CivilDateSchema.optional(),
+    notes: z.string().trim().max(1000).nullable().optional(),
+    status: z.enum(["PLANNED", "PENDING"]).optional(),
+    closedCycleOverrideReason: z.string().trim().min(5).max(500).optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.amountMode === "FIXED" && data.indexation) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["indexation"],
+        message:
+          "Ao converter para valor fixo, não informe dados de indexação percentual.",
+      });
+    }
+    if (
+      data.amountMode === "PERCENTAGE_OF_REVENUE" && data.indexation === null
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["indexation"],
+        message: "Informe o percentual e a receita base vinculada.",
+      });
+    }
+  });
 export type UpdateEntryRequest = z.infer<typeof UpdateEntryRequestSchema>;
 
 export const ListEntriesQuerySchema = PaginationQuerySchema.extend({

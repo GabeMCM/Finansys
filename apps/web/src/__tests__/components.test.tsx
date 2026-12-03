@@ -565,6 +565,8 @@ describe("Componentes Críticos da UI Financeira", () => {
             recurrenceRuleId: null,
             commitmentId: null,
             commitmentInstallmentNo: null,
+            amountMode: "FIXED",
+            indexation: null,
             createdByUserId: "99999999-9999-4999-8999-999999999999",
             cancelledAt: null,
             cancellationReason: null,

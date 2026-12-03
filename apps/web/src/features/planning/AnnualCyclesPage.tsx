@@ -7,6 +7,7 @@ import {
   ChevronRight,
   GitCompare,
   Lock,
+  Percent,
   Plus,
   ShieldAlert,
 } from "lucide-react";
@@ -15,6 +16,7 @@ import type {
   AnnualCycleDetailDto,
   AnnualCycleDto,
   AnnualCycleMonthSummaryDto,
+  RecurrenceRuleDto,
 } from "@finance/contracts";
 import { useAuth } from "@/app/providers/AuthProvider.tsx";
 import { useFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
@@ -70,6 +72,9 @@ export function AnnualCyclesPage() {
   const [selectedYear, setSelectedYear] = useState<number | null>(null);
   const [detail, setDetail] = useState<AnnualCycleDetailDto | null>(null);
   const [budgetItems, setBudgetItems] = useState<AnnualBudgetItemDto[]>([]);
+  const [indexedRecurrences, setIndexedRecurrences] = useState<
+    RecurrenceRuleDto[]
+  >([]);
   const [viewMode, setViewMode] = useState<MatrixViewMode>("comparative");
   const [mobileMonthIdx, setMobileMonthIdx] = useState<number>(0);
 
@@ -125,15 +130,26 @@ export function AnnualCyclesPage() {
     if (!activeContext || selectedYear === null) {
       setDetail(null);
       setBudgetItems([]);
+      setIndexedRecurrences([]);
       return;
     }
     setLoadingDetail(true);
     try {
-      const { data } = await planningApi.getAnnualCycleDetail(
-        activeContext.id,
-        selectedYear,
+      const [detailRes, recRes] = await Promise.all([
+        planningApi.getAnnualCycleDetail(activeContext.id, selectedYear),
+        planningApi
+          .listRecurrences(activeContext.id, { status: "ACTIVE" })
+          .catch(() => ({ data: [] as RecurrenceRuleDto[] })),
+      ]);
+      setDetail(detailRes.data);
+      setIndexedRecurrences(
+        Array.isArray(recRes.data)
+          ? recRes.data.filter(
+            (r) =>
+              r.amountMode === "PERCENTAGE_OF_REVENUE" && Boolean(r.indexation),
+          )
+          : [],
       );
-      setDetail(data);
 
       // Tenta carregar itens orçamentários detalhados originados na revisão de (year - 1)
       try {
@@ -619,6 +635,41 @@ export function AnnualCyclesPage() {
                 )}
               </div>
 
+              {(groupedBudgetItems.expenses.some(
+                (i) => i.amountMode === "PERCENTAGE_OF_REVENUE",
+              ) ||
+                indexedRecurrences.length > 0) && (
+                <div className="bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                  <div className="flex items-center gap-2 text-[var(--text-secondary)]">
+                    <Percent
+                      className="w-3.5 h-3.5 text-[var(--accent-link)] shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Despesas vinculadas a percentual sobre receita acompanham
+                      automaticamente alterações nas receitas base deste ciclo.
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(groupedBudgetItems.expenses.some(
+                      (i) => i.amountMode === "PERCENTAGE_OF_REVENUE",
+                    )
+                      ? groupedBudgetItems.expenses.filter(
+                        (i) =>
+                          i.amountMode === "PERCENTAGE_OF_REVENUE" &&
+                          Boolean(i.indexation),
+                      )
+                      : indexedRecurrences
+                    ).map((entry) => (
+                      <ToneBadge key={entry.id} tone="accent">
+                        {"label" in entry ? entry.label : entry.description}:{" "}
+                        {entry.indexation?.formulaLabelPT}
+                      </ToneBadge>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Visão Mobile Focada por Mês (< 768px) */}
               <div className="md:hidden bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] p-4 space-y-3">
                 <div className="flex items-center justify-between">
@@ -767,12 +818,30 @@ export function AnnualCyclesPage() {
                             >
                               <th
                                 scope="row"
+                                title={item.suggestionExplanation}
                                 className="sticky left-0 bg-[var(--bg-surface)] py-2 px-4 pl-6 font-normal text-[var(--text-primary)] border-r border-[var(--border-hairline)]"
                               >
                                 <div>{item.label}</div>
                                 <div className="text-[10px] text-[var(--text-muted)]">
                                   {humanizeBudgetNature(item.accountNature)}
                                 </div>
+                                {item.amountMode === "PERCENTAGE_OF_REVENUE" &&
+                                  item.indexation && (
+                                  <div className="mt-1 flex flex-wrap items-center gap-1">
+                                    <ToneBadge tone="accent">
+                                      <Percent
+                                        className="w-2.5 h-2.5"
+                                        aria-hidden="true"
+                                      />
+                                      {item.indexation.formulaLabelPT}
+                                    </ToneBadge>
+                                    {item.reviewStatus === "ADJUSTED" && (
+                                      <ToneBadge tone="neutral">
+                                        Ajuste manual
+                                      </ToneBadge>
+                                    )}
+                                  </div>
+                                )}
                               </th>
                               {item.months.map((m) => (
                                 <td
@@ -840,12 +909,30 @@ export function AnnualCyclesPage() {
                             >
                               <th
                                 scope="row"
+                                title={item.suggestionExplanation}
                                 className="sticky left-0 bg-[var(--bg-surface)] py-2 px-4 pl-6 font-normal text-[var(--text-primary)] border-r border-[var(--border-hairline)]"
                               >
                                 <div>{item.label}</div>
                                 <div className="text-[10px] text-[var(--text-muted)]">
                                   {humanizeBudgetNature(item.accountNature)}
                                 </div>
+                                {item.amountMode === "PERCENTAGE_OF_REVENUE" &&
+                                  item.indexation && (
+                                  <div className="mt-1 flex flex-wrap items-center gap-1">
+                                    <ToneBadge tone="accent">
+                                      <Percent
+                                        className="w-2.5 h-2.5"
+                                        aria-hidden="true"
+                                      />
+                                      {item.indexation.formulaLabelPT}
+                                    </ToneBadge>
+                                    {item.reviewStatus === "ADJUSTED" && (
+                                      <ToneBadge tone="neutral">
+                                        Ajuste manual
+                                      </ToneBadge>
+                                    )}
+                                  </div>
+                                )}
                               </th>
                               {item.months.map((m) => (
                                 <td

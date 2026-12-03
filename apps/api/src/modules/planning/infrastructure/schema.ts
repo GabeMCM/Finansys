@@ -46,6 +46,12 @@ export const recurrenceRules = pgTable("recurrence_rules", {
   costCenterId: uuid("cost_center_id"),
   notes: text("notes"),
   status: text("status").notNull().default("ACTIVE"),
+  amountMode: text("amount_mode").notNull().default("FIXED"),
+  indexPercentageBps: integer("index_percentage_bps"),
+  indexTargetType: text("index_target_type"),
+  indexBaseRecurrenceRuleId: uuid("index_base_recurrence_rule_id"),
+  indexBaseCategoryId: uuid("index_base_category_id"),
+  indexBaseSubcategoryId: uuid("index_base_subcategory_id"),
   deviationDismissedUntil: date("deviation_dismissed_until", {
     mode: "string",
   }),
@@ -169,6 +175,12 @@ export const annualBudgetItems = pgTable("annual_budget_items", {
   suggestionExplanation: text("suggestion_explanation").notNull(),
   adjustmentJustification: text("adjustment_justification"),
   reviewStatus: text("review_status").notNull().default("PENDING_REVIEW"),
+  amountMode: text("amount_mode").notNull().default("FIXED"),
+  indexPercentageBps: integer("index_percentage_bps"),
+  indexTargetType: text("index_target_type"),
+  indexBaseRecurrenceRuleId: uuid("index_base_recurrence_rule_id"),
+  indexBaseCategoryId: uuid("index_base_category_id"),
+  indexBaseSubcategoryId: uuid("index_base_subcategory_id"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
     .notNull()
     .defaultNow(),
@@ -240,3 +252,39 @@ export const whatIfAdjustments = pgTable("what_if_adjustments", {
     .notNull()
     .defaultNow(),
 });
+
+export const indexedExpenseDivergences = pgTable(
+  "indexed_expense_divergences",
+  {
+    id: uuid("id").primaryKey(),
+    organizationId: uuid("organization_id").notNull(),
+    contextId: uuid("context_id").notNull(),
+    expenseEntryId: uuid("expense_entry_id").notNull(),
+    triggerEntryId: uuid("trigger_entry_id"),
+    currencyCode: char("currency_code", { length: 3 })
+      .notNull()
+      .references(() => currencies.code),
+    percentageBps: integer("percentage_bps").notNull(),
+    computedBaseMinor: bigint("computed_base_minor", { mode: "bigint" })
+      .notNull(),
+    paidAmountMinor: bigint("paid_amount_minor", { mode: "bigint" }).notNull(),
+    previousPlannedAmountMinor: bigint("previous_planned_amount_minor", {
+      mode: "bigint",
+    }).notNull(),
+    theoreticalAmountMinor: bigint("theoretical_amount_minor", {
+      mode: "bigint",
+    }).notNull(),
+    differenceMinor: bigint("difference_minor", { mode: "bigint" }).notNull(),
+    status: text("status").notNull().default("OPEN"),
+    complementaryEntryId: uuid("complementary_entry_id"),
+    resolutionNotes: text("resolution_notes"),
+    resolvedByUserId: uuid("resolved_by_user_id").references(() => users.id),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true, mode: "date" }),
+    detectedAt: timestamp("detected_at", { withTimezone: true, mode: "date" })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" })
+      .notNull()
+      .defaultNow(),
+  },
+);

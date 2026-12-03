@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Download,
   FileSpreadsheet,
+  Percent,
   Plus,
   RotateCcw,
   Scale,
@@ -34,6 +35,7 @@ import {
   InstallmentTagBadge,
   MovementTypeBadge,
   RecurrenceTagBadge,
+  ToneBadge,
 } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import { DataLedgerTable, type LedgerColumn } from "@/shared/ui/DataLedgerTable.tsx";
@@ -232,6 +234,13 @@ export function LedgerPage() {
     }
   }, [activeTab, loadEntries, loadStatement, dataRevision]);
 
+  useEffect(() => {
+    setSelectedEntry((prev) => {
+      if (!prev) return null;
+      return entries.find((e) => e.id === prev.id) ?? prev;
+    });
+  }, [entries]);
+
   const canCreate = activeContext
     ? hasPermission(activeContext.id, "entry:create")
     : false;
@@ -369,6 +378,17 @@ export function LedgerPage() {
               {row.entryKind === "INCOME" ? "Receita" : "Despesa"} ·{" "}
               {resolveCategoryName(row.categoryId)}
             </span>
+            {row.amountMode === "PERCENTAGE_OF_REVENUE" && row.indexation && (
+              <ToneBadge tone="accent">
+                <Percent className="w-2.5 h-2.5" aria-hidden="true" />
+                {row.indexation.formulaLabelPT}
+              </ToneBadge>
+            )}
+            {row.amountMode === "PERCENTAGE_OF_REVENUE" &&
+              row.indexation?.awaitingBaseRevenue &&
+              row.plannedAmountMinor === 0 && (
+              <ToneBadge tone="flow">Aguardando receita base</ToneBadge>
+            )}
             {row.recurrenceRuleId && (
               <RecurrenceTagBadge isOverride={row.isRecurrenceOverride} />
             )}
@@ -909,9 +929,25 @@ export function LedgerPage() {
             renderMobileRow={(row) => (
               <div className="space-y-1.5">
                 <div className="flex items-start justify-between gap-2">
-                  <span className="text-[13px] font-medium text-[var(--text-primary)]">
-                    {row.description}
-                  </span>
+                  <div className="min-w-0 space-y-1">
+                    <span className="block text-[13px] font-medium text-[var(--text-primary)]">
+                      {row.description}
+                    </span>
+                    {row.amountMode === "PERCENTAGE_OF_REVENUE" && row.indexation && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <ToneBadge tone="accent">
+                          <Percent className="w-2.5 h-2.5" aria-hidden="true" />
+                          {row.indexation.formulaLabelPT}
+                        </ToneBadge>
+                        {row.indexation.awaitingBaseRevenue &&
+                          row.plannedAmountMinor === 0 && (
+                          <ToneBadge tone="flow">
+                            Aguardando receita base
+                          </ToneBadge>
+                        )}
+                      </div>
+                    )}
+                  </div>
                   <span
                     className={`text-[13px] font-semibold tabular-nums shrink-0 ${
                       row.entryKind === "INCOME"
@@ -1138,6 +1174,12 @@ export function LedgerPage() {
         canReverse={canReverse}
         canCancel={canCancel}
         canAttach={canUpdate}
+        canCreateEntry={canCreate}
+        canUpdateEntry={canUpdate}
+        onDivergenceResolved={() => {
+          void refreshWorkspace();
+          notifyDataChanged();
+        }}
         onClose={() => setSelectedEntry(null)}
         onRequestSettle={(e) => {
           setSelectedEntry(null);

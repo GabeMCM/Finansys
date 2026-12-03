@@ -1575,6 +1575,7 @@ export class ReserveService {
                 reserve.contextId,
                 {
                   entryKind: "EXPENSE",
+                  amountMode: "FIXED",
                   description: newExp.description,
                   currencyCode: reserve.currencyCode.trim(),
                   plannedAmountMinor: totalSettlement,

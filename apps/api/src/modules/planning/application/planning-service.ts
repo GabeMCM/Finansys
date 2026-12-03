@@ -9,15 +9,17 @@ import { ClosedCycleGuard } from "./closed-cycle-guard.ts";
 import { CommitmentService } from "./commitment-service.ts";
 import { OperationalWindowService } from "./operational-window-job.ts";
 import { RecurrenceService } from "./recurrence-service.ts";
+import { RevenueIndexationService } from "./revenue-indexation-service.ts";
 import { SimulationService } from "./simulation-service.ts";
 
 /**
- * Unified facade composing all Stage 3 Planning application services
- * (Recurrences, Operational Window, Annual Cycles, Limited Commitments,
- * Projections & What-If Simulations, and ClosedCycleGuard).
+ * Unified facade composing all Stage 3 & Stage 8 Planning application services
+ * (Recurrences, Revenue Indexation, Operational Window, Annual Cycles,
+ * Limited Commitments, Projections & What-If Simulations, and ClosedCycleGuard).
  */
 export class PlanningService {
   readonly closedCycleGuard: ClosedCycleGuard;
+  readonly revenueIndexations: RevenueIndexationService;
   readonly recurrences: RecurrenceService;
   readonly annualCycles: AnnualCycleService;
   readonly commitments: CommitmentService;
@@ -34,12 +36,22 @@ export class PlanningService {
   }) {
     const clock = deps.clock ?? new SystemClock();
     this.closedCycleGuard = new ClosedCycleGuard(deps.authz, deps.audit);
+    this.revenueIndexations = new RevenueIndexationService(
+      deps.uow,
+      deps.authz,
+      deps.audit,
+      deps.currencyService,
+      this.closedCycleGuard,
+      clock,
+    );
+    deps.currencyService.setRevenueIndexationPort(this.revenueIndexations);
     this.recurrences = new RecurrenceService(
       deps.uow,
       deps.authz,
       deps.audit,
       this.closedCycleGuard,
       clock,
+      this.revenueIndexations,
     );
     this.annualCycles = new AnnualCycleService(
       deps.uow,
@@ -47,6 +59,7 @@ export class PlanningService {
       deps.audit,
       this.recurrences,
       clock,
+      this.revenueIndexations,
     );
     this.commitments = new CommitmentService(
       deps.uow,
@@ -55,6 +68,7 @@ export class PlanningService {
       deps.currencyService,
       this.closedCycleGuard,
       clock,
+      this.revenueIndexations,
     );
     this.simulations = new SimulationService(
       deps.uow,
@@ -65,6 +79,7 @@ export class PlanningService {
       this.closedCycleGuard,
       deps.creditCardProjectionPort,
       clock,
+      this.revenueIndexations,
     );
     this.operationalWindow = new OperationalWindowService(
       deps.uow,

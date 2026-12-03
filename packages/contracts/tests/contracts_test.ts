@@ -8,9 +8,11 @@ import {
   CreateCustomExchangeRateRequestSchema,
   CreateEntryRequestSchema,
   createPaginatedEnvelopeSchema,
+  CreateRecurrenceRequestSchema,
   createSuccessEnvelopeSchema,
   CreateTransferRequestSchema,
   PERMISSION_CODES,
+  PreviewIndexedExpenseRequestSchema,
   RegisterRequestSchema,
   ROLE_PERMISSION_TEMPLATES,
   SettleEntryRequestSchema,
@@ -168,5 +170,87 @@ Deno.test("Envelope, pagination, error response and permission templates validat
   assertEquals(
     ROLE_PERMISSION_TEMPLATES.OPERATOR.includes("entry:settle"),
     true,
+  );
+});
+
+Deno.test("TASK-007 indexed expense schemas enforce INCOME-only expense indexation and single target", () => {
+  const validIndexedEntry = CreateEntryRequestSchema.parse({
+    entryKind: "EXPENSE",
+    description: "Comissão Vendedor",
+    amountMode: "PERCENTAGE_OF_REVENUE",
+    indexation: {
+      percentageBps: 1000,
+      targetType: "ENTRY",
+      baseEntryId: VALID_UUID_2,
+    },
+    currencyCode: "BRL",
+    categoryId: VALID_UUID_1,
+    competenceDate: "2026-12-10",
+    dueDate: "2026-12-15",
+  });
+  assertEquals(validIndexedEntry.amountMode, "PERCENTAGE_OF_REVENUE");
+
+  // INCOME cannot be percentage-indexed
+  assertThrows(() =>
+    CreateEntryRequestSchema.parse({
+      entryKind: "INCOME",
+      description: "Receita inválida",
+      amountMode: "PERCENTAGE_OF_REVENUE",
+      indexation: {
+        percentageBps: 1000,
+        targetType: "CATEGORY",
+        baseCategoryId: VALID_UUID_2,
+      },
+      currencyCode: "BRL",
+      categoryId: VALID_UUID_1,
+      competenceDate: "2026-12-10",
+      dueDate: "2026-12-15",
+    })
+  );
+
+  // FIXED entry requires plannedAmountMinor
+  assertThrows(() =>
+    CreateEntryRequestSchema.parse({
+      entryKind: "EXPENSE",
+      description: "Sem valor",
+      amountMode: "FIXED",
+      currencyCode: "BRL",
+      categoryId: VALID_UUID_1,
+      competenceDate: "2026-12-10",
+      dueDate: "2026-12-15",
+    })
+  );
+
+  // Recurrence percentage mode
+  const validRec = CreateRecurrenceRequestSchema.parse({
+    description: "Pensão",
+    entryKind: "EXPENSE",
+    accountNature: "CONTINUOUS_VARIABLE",
+    amountMode: "PERCENTAGE_OF_REVENUE",
+    indexation: {
+      percentageBps: 3000,
+      targetType: "RECURRENCE_RULE",
+      baseRecurrenceRuleId: VALID_UUID_2,
+    },
+    currencyCode: "BRL",
+    frequency: "MONTHLY",
+    nominalDay: 5,
+    startDate: "2026-01-05",
+    categoryId: VALID_UUID_1,
+  });
+  assertEquals(validRec.amountMode, "PERCENTAGE_OF_REVENUE");
+
+  // Preview validates target exclusivity
+  assertThrows(() =>
+    PreviewIndexedExpenseRequestSchema.parse({
+      currencyCode: "BRL",
+      competenceDate: "2026-12-01",
+      indexation: {
+        percentageBps: 1500,
+        targetType: "ENTRY",
+        baseEntryId: VALID_UUID_1,
+        baseCategoryId: VALID_UUID_2,
+      },
+    })
   );
 });

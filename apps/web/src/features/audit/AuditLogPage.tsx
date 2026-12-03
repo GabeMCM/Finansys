@@ -13,6 +13,7 @@ import {
   formatCivilDateBR,
   formatDateTimeBR,
   formatMinor,
+  formatPercentageBpsBR,
   formatRateBR,
 } from "@/shared/money/moneyFormatters.ts";
 import { ToneBadge } from "@/shared/ui/Badge.tsx";
@@ -136,6 +137,19 @@ const STATE_KEY_LABELS: Record<string, string> = {
   totalCount: "Total de códigos",
   issueSource: "Origem da emissão",
   expiresAt: "Validade até",
+  // Despesas Indexadas a Percentual sobre Receita (Etapa 8)
+  amountMode: "Formato do valor",
+  percentageBps: "Percentual aplicado",
+  indexPercentageBps: "Percentual aplicado",
+  targetType: "Tipo de receita base",
+  indexTargetType: "Tipo de receita base",
+  formulaLabelPT: "Fórmula vinculada",
+  computedBaseMinor: "Base de receita apurada",
+  lastComputedBaseMinor: "Última base apurada",
+  previousPlannedAmountMinor: "Planejado anterior",
+  theoreticalAmountMinor: "Novo valor calculado",
+  differenceMinor: "Diferença apurada",
+  resolutionNotes: "Observação da resolução",
 };
 
 const ENUM_VALUE_LABELS: Record<string, string> = {
@@ -269,6 +283,15 @@ const ENUM_VALUE_LABELS: Record<string, string> = {
   LOCAL_CLI: "Comando local de emergência no servidor",
   INVITATION_LINK_REQUIRED: "Link único de convite (conta já existente)",
   DIRECT_CREATED: "Acesso direto com senha temporária",
+  FIXED: "Valor fixo",
+  PERCENTAGE_OF_REVENUE: "% sobre receita",
+  ENTRY: "Lançamento específico",
+  RECURRENCE_RULE: "Regra recorrente de receita",
+  CATEGORY: "Categoria de receita",
+  COMPLEMENT_CREATED: "Complemento lançado",
+  DISMISSED: "Dispensada",
+  AUTO_RESOLVED: "Resolvida automaticamente",
+  REVENUE_INDEXED_FORMULA: "Calculado por regra percentual sobre receita",
 };
 
 function formatAuditValue(
@@ -281,6 +304,14 @@ function formatAuditValue(
 
   if (key.endsWith("Minor") && typeof val === "number") {
     return formatMinor(val, currencyCode);
+  }
+  if (
+    (key === "percentageBps" || key === "indexPercentageBps") &&
+    typeof val === "number" &&
+    val >= 1 &&
+    val <= 10_000
+  ) {
+    return formatPercentageBpsBR(val);
   }
   if (key === "sizeBytes" && typeof val === "number") {
     return `${Math.max(1, Math.round(val / 1024))} KB`;
@@ -483,6 +514,9 @@ export function AuditLogPage() {
           >
             <option value="">Todas as áreas</option>
             <option value="financial_entry">Lançamentos</option>
+            <option value="indexed_expense_divergence">
+              Divergências de despesas percentuais
+            </option>
             <option value="recurrence_rule">Regras de recorrência</option>
             <option value="annual_cycle">Ciclos anuais</option>
             <option value="financial_commitment">Compromissos limitados</option>

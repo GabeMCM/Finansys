@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { FinancialWarningSchema } from "./common/envelope.ts";
 import {
   AmountMinorSchema,
   CivilDateSchema,
@@ -8,7 +9,13 @@ import {
   PositiveAmountMinorSchema,
   UuidSchema,
 } from "./common/primitives.ts";
-import { EntryKindSchema, FinancialEntryDtoSchema } from "./ledger.ts";
+import {
+  AmountModeSchema,
+  EntryKindSchema,
+  EntryStatusSchema,
+  ExpenseIndexationInputSchema,
+  FinancialEntryDtoSchema,
+} from "./ledger.ts";
 
 // ============================================================================
 // Enums (Etapa 3)
@@ -154,6 +161,78 @@ export const YearMonthSchema = z
   .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Expected year-month format YYYY-MM");
 export type YearMonth = z.infer<typeof YearMonthSchema>;
 
+export const RecurrenceIndexTargetTypeSchema = z.enum([
+  "RECURRENCE_RULE",
+  "CATEGORY",
+]);
+export type RecurrenceIndexTargetType = z.infer<
+  typeof RecurrenceIndexTargetTypeSchema
+>;
+
+export const RecurrenceIndexationInputBaseSchema = z.object({
+  percentageBps: z.number().int().min(1).max(10_000),
+  targetType: RecurrenceIndexTargetTypeSchema,
+  baseRecurrenceRuleId: UuidSchema.nullable().optional(),
+  baseCategoryId: UuidSchema.nullable().optional(),
+  baseSubcategoryId: UuidSchema.nullable().optional(),
+});
+
+export function validateRecurrenceIndexationInput(
+  idx: z.infer<typeof RecurrenceIndexationInputBaseSchema>,
+  ctx: z.RefinementCtx,
+): void {
+  if (idx.targetType === "RECURRENCE_RULE") {
+    if (!idx.baseRecurrenceRuleId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["baseRecurrenceRuleId"],
+        message: "Selecione a regra de recorrência de receita base.",
+      });
+    }
+    if (idx.baseCategoryId || idx.baseSubcategoryId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["targetType"],
+        message:
+          "Vínculo por recorrência deve informar apenas a regra de recorrência.",
+      });
+    }
+  } else if (idx.targetType === "CATEGORY") {
+    if (!idx.baseCategoryId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["baseCategoryId"],
+        message: "Selecione a categoria de receita base.",
+      });
+    }
+    if (idx.baseRecurrenceRuleId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["targetType"],
+        message:
+          "Vínculo por categoria não pode combinar regra de recorrência.",
+      });
+    }
+  }
+}
+
+export const RecurrenceIndexationInputSchema =
+  RecurrenceIndexationInputBaseSchema.superRefine(
+    validateRecurrenceIndexationInput,
+  );
+export type RecurrenceIndexationInput = z.infer<
+  typeof RecurrenceIndexationInputSchema
+>;
+
+export const RecurrenceIndexationDtoSchema = RecurrenceIndexationInputBaseSchema
+  .extend({
+    targetLabel: z.string(),
+    formulaLabelPT: z.string(),
+  });
+export type RecurrenceIndexationDto = z.infer<
+  typeof RecurrenceIndexationDtoSchema
+>;
+
 // ============================================================================
 // Recurrences & Occurrences (RF-022 .. RF-026)
 // ============================================================================
@@ -197,6 +276,8 @@ export const RecurrenceRuleDtoSchema = z.object({
   costCenterId: UuidSchema.nullable().optional(),
   notes: z.string().nullable(),
   status: RecurrenceStatusSchema,
+  amountMode: AmountModeSchema.default("FIXED"),
+  indexation: RecurrenceIndexationDtoSchema.nullable().default(null),
   deviationDismissedUntil: CivilDateSchema.nullable(),
   pendingDeviation: PendingDeviationDtoSchema.nullable().optional(),
   createdByUserId: UuidSchema,
@@ -216,7 +297,9 @@ export const CreateRecurrenceRequestSchema = z
     description: z.string().trim().min(1).max(200),
     entryKind: RecurrenceEntryKindSchema,
     accountNature: AccountNatureSchema,
-    defaultAmountMinor: NonNegativeAmountMinorSchema,
+    defaultAmountMinor: NonNegativeAmountMinorSchema.optional(),
+    amountMode: AmountModeSchema.optional().default("FIXED"),
+    indexation: RecurrenceIndexationInputSchema.nullable().optional(),
     currencyCode: CurrencyCodeSchema,
     frequency: RecurrenceFrequencySchema,
     customIntervalUnit: CustomIntervalUnitSchema.nullable().optional(),
@@ -261,25 +344,80 @@ export const CreateRecurrenceRequestSchema = z
         "Frequência personalizada exige unidade (dia/semana/mês) e intervalo >= 1.",
       path: ["customIntervalValue"],
     },
-  );
+  )
+  .superRefine((d, ctx) => {
+    if (d.amountMode === "FIXED") {
+      if (d.defaultAmountMinor === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["defaultAmountMinor"],
+          message: "Informe o valor padrão da recorrência.",
+        });
+      }
+      if (d.indexation) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["indexation"],
+          message:
+            "Configuração percentual só deve ser enviada no modo percentual sobre receita.",
+        });
+      }
+    } else {
+      if (d.entryKind !== "EXPENSE") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["amountMode"],
+          message:
+            "Apenas recorrências de despesa podem ser vinculadas a percentual sobre receita.",
+        });
+      }
+      if (!d.indexation) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["indexation"],
+          message: "Informe o percentual e a receita base vinculada.",
+        });
+      }
+    }
+  });
 export type CreateRecurrenceRequest = z.infer<
   typeof CreateRecurrenceRequestSchema
 >;
 
-export const UpdateRecurrenceRequestSchema = z.object({
-  description: z.string().trim().min(1).max(200).optional(),
-  accountNature: AccountNatureSchema.optional(),
-  defaultAmountMinor: NonNegativeAmountMinorSchema.optional(),
-  expectedAccountId: UuidSchema.nullable().optional(),
-  categoryId: UuidSchema.optional(),
-  subcategoryId: UuidSchema.nullable().optional(),
-  costCenterId: UuidSchema.nullable().optional(),
-  shortMonthPolicy: ShortMonthPolicySchema.optional(),
-  weekendPolicy: WeekendPolicySchema.optional(),
-  endDate: CivilDateSchema.nullable().optional(),
-  notes: z.string().trim().max(1000).nullable().optional(),
-  overwriteFutureManualOverrides: z.boolean().optional().default(false),
-});
+export const UpdateRecurrenceRequestSchema = z
+  .object({
+    description: z.string().trim().min(1).max(200).optional(),
+    accountNature: AccountNatureSchema.optional(),
+    defaultAmountMinor: NonNegativeAmountMinorSchema.optional(),
+    amountMode: AmountModeSchema.optional(),
+    indexation: RecurrenceIndexationInputSchema.nullable().optional(),
+    expectedAccountId: UuidSchema.nullable().optional(),
+    categoryId: UuidSchema.optional(),
+    subcategoryId: UuidSchema.nullable().optional(),
+    costCenterId: UuidSchema.nullable().optional(),
+    shortMonthPolicy: ShortMonthPolicySchema.optional(),
+    weekendPolicy: WeekendPolicySchema.optional(),
+    endDate: CivilDateSchema.nullable().optional(),
+    notes: z.string().trim().max(1000).nullable().optional(),
+    overwriteFutureManualOverrides: z.boolean().optional().default(false),
+  })
+  .superRefine((d, ctx) => {
+    if (d.amountMode === "FIXED" && d.indexation) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["indexation"],
+        message:
+          "Ao converter para valor fixo, não informe dados de indexação percentual.",
+      });
+    }
+    if (d.amountMode === "PERCENTAGE_OF_REVENUE" && d.indexation === null) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["indexation"],
+        message: "Informe o percentual e a receita base vinculada.",
+      });
+    }
+  });
 export type UpdateRecurrenceRequest = z.infer<
   typeof UpdateRecurrenceRequestSchema
 >;
@@ -318,6 +456,8 @@ export const EditOccurrenceInScopeRequestSchema = z.object({
   overwriteFutureManualOverrides: z.boolean().optional().default(false),
   description: z.string().trim().min(1).max(200).optional(),
   plannedAmountMinor: NonNegativeAmountMinorSchema.optional(),
+  amountMode: AmountModeSchema.optional(),
+  indexation: ExpenseIndexationInputSchema.nullable().optional(),
   dueDate: CivilDateSchema.optional(),
   categoryId: UuidSchema.optional(),
   subcategoryId: UuidSchema.nullable().optional(),
@@ -462,6 +602,8 @@ export const AnnualBudgetItemDtoSchema = z.object({
   suggestionExplanation: z.string(),
   adjustmentJustification: z.string().nullable(),
   reviewStatus: BudgetReviewStatusSchema,
+  amountMode: AmountModeSchema.default("FIXED"),
+  indexation: RecurrenceIndexationDtoSchema.nullable().default(null),
   months: z.array(AnnualBudgetItemMonthDtoSchema),
 });
 export type AnnualBudgetItemDto = z.infer<typeof AnnualBudgetItemDtoSchema>;
@@ -823,4 +965,116 @@ export const PromoteSimulationRequestSchema = z.object({
 });
 export type PromoteSimulationRequest = z.infer<
   typeof PromoteSimulationRequestSchema
+>;
+
+// ============================================================================
+// Revenue-Indexed Variable Expenses (Etapa 8 — TASK-007)
+// ============================================================================
+
+export const IndexedExpenseDivergenceStatusSchema = z.enum([
+  "OPEN",
+  "COMPLEMENT_CREATED",
+  "DISMISSED",
+  "AUTO_RESOLVED",
+]);
+export type IndexedExpenseDivergenceStatus = z.infer<
+  typeof IndexedExpenseDivergenceStatusSchema
+>;
+
+export const PreviewIndexedExpenseRequestSchema = z.object({
+  currencyCode: CurrencyCodeSchema,
+  competenceDate: CivilDateSchema,
+  indexation: ExpenseIndexationInputSchema,
+});
+export type PreviewIndexedExpenseRequest = z.infer<
+  typeof PreviewIndexedExpenseRequestSchema
+>;
+
+export const PreviewIndexedExpenseContributorDtoSchema = z.object({
+  entryId: UuidSchema,
+  description: z.string(),
+  status: EntryStatusSchema,
+  competenceDate: CivilDateSchema,
+  originalMinor: NonNegativeAmountMinorSchema,
+  originalCurrencyCode: CurrencyCodeSchema,
+  contributionInExpenseCurrencyMinor: NonNegativeAmountMinorSchema,
+});
+export type PreviewIndexedExpenseContributorDto = z.infer<
+  typeof PreviewIndexedExpenseContributorDtoSchema
+>;
+
+export const PreviewIndexedExpenseResponseSchema = z.object({
+  percentageBps: z.number().int().min(1).max(10_000),
+  baseAmountMinor: NonNegativeAmountMinorSchema,
+  computedAmountMinor: NonNegativeAmountMinorSchema,
+  targetLabel: z.string(),
+  formulaLabelPT: z.string(),
+  awaitingBaseRevenue: z.boolean(),
+  contributors: z.array(PreviewIndexedExpenseContributorDtoSchema),
+  warnings: z.array(FinancialWarningSchema).default([]),
+});
+export type PreviewIndexedExpenseResponse = z.infer<
+  typeof PreviewIndexedExpenseResponseSchema
+>;
+
+export const ListIndexedDivergencesQuerySchema = z.object({
+  status: z.enum(["OPEN", "ALL"]).optional().default("OPEN"),
+});
+export type ListIndexedDivergencesQuery = z.infer<
+  typeof ListIndexedDivergencesQuerySchema
+>;
+
+export const IndexedExpenseDivergenceDtoSchema = z.object({
+  id: UuidSchema,
+  organizationId: UuidSchema,
+  contextId: UuidSchema,
+  expenseEntryId: UuidSchema,
+  expenseDescription: z.string(),
+  expenseStatus: EntryStatusSchema,
+  expenseCompetenceDate: CivilDateSchema,
+  expenseSettlementDate: CivilDateSchema.nullable(),
+  triggerEntryId: UuidSchema.nullable(),
+  currencyCode: CurrencyCodeSchema,
+  percentageBps: z.number().int().min(1).max(10_000),
+  formulaLabelPT: z.string(),
+  computedBaseMinor: NonNegativeAmountMinorSchema,
+  paidAmountMinor: NonNegativeAmountMinorSchema,
+  previousPlannedAmountMinor: NonNegativeAmountMinorSchema,
+  theoreticalAmountMinor: NonNegativeAmountMinorSchema,
+  differenceMinor: AmountMinorSchema,
+  status: IndexedExpenseDivergenceStatusSchema,
+  complementaryEntryId: UuidSchema.nullable(),
+  resolutionNotes: z.string().nullable(),
+  resolvedByUserId: UuidSchema.nullable(),
+  resolvedAt: IsoTimestampSchema.nullable(),
+  detectedAt: IsoTimestampSchema,
+  updatedAt: IsoTimestampSchema,
+});
+export type IndexedExpenseDivergenceDto = z.infer<
+  typeof IndexedExpenseDivergenceDtoSchema
+>;
+
+export const CreateComplementFromDivergenceRequestSchema = z.object({
+  description: z.string().trim().min(1).max(200).optional(),
+  dueDate: CivilDateSchema.optional(),
+  competenceDate: CivilDateSchema.optional(),
+  notes: z.string().trim().max(1000).nullable().optional(),
+});
+export type CreateComplementFromDivergenceRequest = z.infer<
+  typeof CreateComplementFromDivergenceRequestSchema
+>;
+
+export const CreateComplementFromDivergenceResponseSchema = z.object({
+  divergence: IndexedExpenseDivergenceDtoSchema,
+  complementaryEntry: FinancialEntryDtoSchema,
+});
+export type CreateComplementFromDivergenceResponse = z.infer<
+  typeof CreateComplementFromDivergenceResponseSchema
+>;
+
+export const DismissIndexedDivergenceRequestSchema = z.object({
+  resolutionNotes: z.string().trim().max(500).nullable().optional(),
+});
+export type DismissIndexedDivergenceRequest = z.infer<
+  typeof DismissIndexedDivergenceRequestSchema
 >;

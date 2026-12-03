@@ -30,6 +30,12 @@ function severityBadgeLabel(alert: ProactiveAlertDto): string {
   if (alert.code === "ENTRY_OVERDUE") return "Conta atrasada";
   if (alert.code === "ENTRY_DUE_SOON") return "Vencimento próximo";
   if (
+    alert.code === "INDEXED_EXPENSE_DIVERGENCE" ||
+    alert.code === "INDEXED_EXPENSE_POST_PAYMENT_DIVERGENCE"
+  ) {
+    return "Divergência pós-pagamento";
+  }
+  if (
     alert.code === "UNCOVERED_RESERVE_ACCOUNT" ||
     alert.code === "UNCOVERED_RESERVE_CONTEXT"
   ) {
@@ -42,8 +48,19 @@ function severityBadgeLabel(alert: ProactiveAlertDto): string {
     : "Informativo";
 }
 
-function formatAlertPercent(bps: number | null | undefined): string | null {
+function formatAlertPercent(alert: ProactiveAlertDto): string | null {
+  const bps = alert.usagePercentBps;
   if (bps === null || bps === undefined) return null;
+  if (
+    alert.code === "INDEXED_EXPENSE_DIVERGENCE" ||
+    alert.code === "INDEXED_EXPENSE_POST_PAYMENT_DIVERGENCE"
+  ) {
+    const pct = (bps / 100).toLocaleString("pt-BR", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    return `${pct}% sobre receita`;
+  }
   const pct = (bps / 100).toLocaleString("pt-BR", {
     minimumFractionDigits: 0,
     maximumFractionDigits: 1,
@@ -120,7 +137,7 @@ export function BudgetAlertsPanel({
               alert.message,
               "Verifique o consumo orçamentário ou o saldo projetado deste item.",
             );
-            const usageLabel = formatAlertPercent(alert.usagePercentBps);
+            const usageLabel = formatAlertPercent(alert);
             const amountLabel =
               alert.amountMinor !== null &&
                 alert.amountMinor !== undefined &&

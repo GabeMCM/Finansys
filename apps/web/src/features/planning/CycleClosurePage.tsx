@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Lock,
+  Percent,
   Plus,
   RefreshCw,
   Trash2,
@@ -219,12 +220,26 @@ function BudgetItemReviewRow({
             >
               {humanizeBudgetReviewStatus(item.reviewStatus)}
             </ToneBadge>
+
+            {item.amountMode === "PERCENTAGE_OF_REVENUE" && item.indexation && (
+              <ToneBadge tone="accent">
+                <Percent className="w-3 h-3" aria-hidden="true" />
+                {item.indexation.formulaLabelPT}
+              </ToneBadge>
+            )}
           </div>
 
           {/* Explicação em português sempre visível (Cenário 05) */}
           <p className="text-[12px] text-[var(--text-secondary)] pl-5 leading-relaxed">
             {item.suggestionExplanation}
           </p>
+
+          {item.amountMode === "PERCENTAGE_OF_REVENUE" &&
+            item.reviewStatus === "ADJUSTED" && (
+            <p className="text-[11px] text-[var(--text-muted)] pl-5">
+              Ajuste manual ativo: valores confirmados manualmente são preservados mesmo que a projeção de receita seja alterada.
+            </p>
+          )}
 
           {item.adjustmentJustification && (
             <p className="text-[11px] text-[var(--accent-link)] pl-5">
@@ -914,6 +929,18 @@ export function CycleClosurePage({ year }: { year: number }) {
               </Button>
             </div>
           </div>
+
+          {review.items.some((i) => i.amountMode === "PERCENTAGE_OF_REVENUE") && (
+            <div className="p-3 rounded-[var(--radius-md)] bg-[var(--accent-primary-subtle)]/55 border border-[var(--border-hairline)] flex items-center gap-2 text-[12px] text-[var(--text-primary)]">
+              <Percent
+                className="w-4 h-4 text-[var(--accent-link)] shrink-0"
+                aria-hidden="true"
+              />
+              <span>
+                Despesas com regra percentual sobre receita recalculam sua sugestão automaticamente sempre que você altera a projeção da receita base nesta revisão (itens ajustados manualmente permanecem preservados).
+              </span>
+            </div>
+          )}
 
           <div className="space-y-2.5">
             {review.items.map((item) => (

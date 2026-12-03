@@ -158,13 +158,13 @@ export function createLedgerRoutes(ledgerService: LedgerService): Hono<AppEnv> {
     const auth = requireAuth(c);
     const entryId = parseUuidParam(c, "entryId");
     const body = await parseJsonBody(c, UpdateEntryRequestSchema);
-    const updated = await ledgerService.updateEntry(
+    const res = await ledgerService.updateEntry(
       auth.organizationId,
       auth.userId,
       entryId,
       body,
     );
-    return jsonSuccess(c, updated);
+    return jsonSuccess(c, res.entry, 200, res.warnings);
   });
 
   router.post("/entries/:entryId/settle", async (c) => {
@@ -209,13 +209,13 @@ export function createLedgerRoutes(ledgerService: LedgerService): Hono<AppEnv> {
     const auth = requireAuth(c);
     const entryId = parseUuidParam(c, "entryId");
     const body = await parseJsonBody(c, CancelEntryRequestSchema);
-    const updated = await ledgerService.cancelEntry(
+    const res = await ledgerService.cancelEntry(
       auth.organizationId,
       auth.userId,
       entryId,
       body,
     );
-    return jsonSuccess(c, updated);
+    return jsonSuccess(c, res.entry, 200, res.warnings);
   });
 
   router.get("/entries/:entryId/attachments", async (c) => {

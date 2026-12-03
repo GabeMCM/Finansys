@@ -24,6 +24,7 @@ import {
   annualBudgetItemMonths,
   annualBudgetItems,
   annualCycles,
+  indexedExpenseDivergences,
   recurrenceRules,
 } from "../../planning/infrastructure/schema.ts";
 import {
@@ -40,6 +41,7 @@ import type {
   ReportingRawCardInvoiceRow,
   ReportingRawCardItemRow,
   ReportingRawEntryRow,
+  ReportingRawIndexedDivergenceRow,
   ReportingRawMovementRow,
   ReportingRawRecurrenceRow,
   ReportingRawReserveScheduleRow,
@@ -452,6 +454,15 @@ export class ReportingRepository implements ReportingRepositoryPort {
         defaultAmountMinor: r.defaultAmountMinor,
         currencyCode: r.currencyCode.trim(),
         categoryId: r.categoryId ?? null,
+        subcategoryId: r.subcategoryId ?? null,
+        amountMode: (r.amountMode as "FIXED" | "PERCENTAGE_OF_REVENUE") ??
+          "FIXED",
+        indexPercentageBps: r.indexPercentageBps ?? null,
+        indexTargetType:
+          (r.indexTargetType as "RECURRENCE_RULE" | "CATEGORY" | null) ?? null,
+        indexBaseRecurrenceRuleId: r.indexBaseRecurrenceRuleId ?? null,
+        indexBaseCategoryId: r.indexBaseCategoryId ?? null,
+        indexBaseSubcategoryId: r.indexBaseSubcategoryId ?? null,
         frequency: r.frequency as RecurrenceCalendarSpec["frequency"],
         customIntervalUnit: r.customIntervalUnit as
           | "DAY"
@@ -692,5 +703,44 @@ export class ReportingRepository implements ReportingRepositoryPort {
       }),
       existingScheduleKeys,
     };
+  }
+
+  async listOpenIndexedDivergencesInTx(
+    tx: TenantTransaction,
+    contextIds: readonly string[],
+  ): Promise<ReportingRawIndexedDivergenceRow[]> {
+    if (contextIds.length === 0) return [];
+    const rows = await tx.db
+      .select({
+        id: indexedExpenseDivergences.id,
+        contextId: indexedExpenseDivergences.contextId,
+        expenseEntryId: indexedExpenseDivergences.expenseEntryId,
+        expenseDescription: financialEntries.description,
+        competenceDate: financialEntries.competenceDate,
+        currencyCode: indexedExpenseDivergences.currencyCode,
+        percentageBps: indexedExpenseDivergences.percentageBps,
+        paidAmountMinor: indexedExpenseDivergences.paidAmountMinor,
+        theoreticalAmountMinor:
+          indexedExpenseDivergences.theoreticalAmountMinor,
+        differenceMinor: indexedExpenseDivergences.differenceMinor,
+        detectedAt: indexedExpenseDivergences.detectedAt,
+      })
+      .from(indexedExpenseDivergences)
+      .innerJoin(
+        financialEntries,
+        eq(financialEntries.id, indexedExpenseDivergences.expenseEntryId),
+      )
+      .where(
+        and(
+          eq(indexedExpenseDivergences.organizationId, tx.organizationId),
+          inArray(indexedExpenseDivergences.contextId, [...contextIds]),
+          eq(indexedExpenseDivergences.status, "OPEN"),
+        ),
+      );
+
+    return rows.map((r) => ({
+      ...r,
+      currencyCode: r.currencyCode.trim(),
+    }));
   }
 }

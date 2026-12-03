@@ -7,17 +7,21 @@ import {
   ConfirmCloseCycleRequestSchema,
   CreateAnnualCycleRequestSchema,
   CreateCommitmentRequestSchema,
+  CreateComplementFromDivergenceRequestSchema,
   CreateManualBudgetItemRequestSchema,
   CreateRecurrenceRequestSchema,
   CreateSimulationRequestSchema,
   DismissDeviationRequestSchema,
+  DismissIndexedDivergenceRequestSchema,
   EarlyPayoffCommitmentRequestSchema,
   EditOccurrenceInScopeRequestSchema,
   EndRecurrenceRequestSchema,
   GenerateOccurrencesRequestSchema,
+  ListIndexedDivergencesQuerySchema,
   ListRecurrencesQuerySchema,
   PauseRecurrenceRequestSchema,
   PrepareClosureRequestSchema,
+  PreviewIndexedExpenseRequestSchema,
   ProjectionsQuerySchema,
   PromoteSimulationRequestSchema,
   PromoteWindowRequestSchema,
@@ -650,6 +654,75 @@ export function createPlanningRoutes(
     );
     return c.body(null, 204);
   });
+
+  // =========================================================================
+  // Revenue-Indexed Variable Expenses (Etapa 8 — TASK-007)
+  // =========================================================================
+
+  router.post("/contexts/:contextId/indexed-expenses/preview", async (c) => {
+    const auth = requireAuth(c);
+    const contextId = parseUuidParam(c, "contextId");
+    const body = await parseJsonBody(c, PreviewIndexedExpenseRequestSchema);
+    const preview = await planning.revenueIndexations.previewIndexedExpense(
+      auth.organizationId,
+      auth.userId,
+      contextId,
+      body,
+    );
+    return jsonSuccess(c, preview, 200, preview.warnings);
+  });
+
+  router.get("/contexts/:contextId/indexed-expenses/divergences", async (c) => {
+    const auth = requireAuth(c);
+    const contextId = parseUuidParam(c, "contextId");
+    const query = parseQuery(c, ListIndexedDivergencesQuerySchema);
+    const items = await planning.revenueIndexations.listDivergences(
+      auth.organizationId,
+      auth.userId,
+      contextId,
+      query,
+    );
+    return jsonSuccess(c, items);
+  });
+
+  router.post(
+    "/indexed-expenses/divergences/:divergenceId/create-complement",
+    async (c) => {
+      const auth = requireAuth(c);
+      const divergenceId = parseUuidParam(c, "divergenceId");
+      const body = await parseOptionalJsonBody(
+        c,
+        CreateComplementFromDivergenceRequestSchema,
+      );
+      const res = await planning.revenueIndexations
+        .createComplementFromDivergence(
+          auth.organizationId,
+          auth.userId,
+          divergenceId,
+          body,
+        );
+      return jsonSuccess(c, res, 201);
+    },
+  );
+
+  router.post(
+    "/indexed-expenses/divergences/:divergenceId/dismiss",
+    async (c) => {
+      const auth = requireAuth(c);
+      const divergenceId = parseUuidParam(c, "divergenceId");
+      const body = await parseOptionalJsonBody(
+        c,
+        DismissIndexedDivergenceRequestSchema,
+      );
+      const updated = await planning.revenueIndexations.dismissDivergence(
+        auth.organizationId,
+        auth.userId,
+        divergenceId,
+        body,
+      );
+      return jsonSuccess(c, updated);
+    },
+  );
 
   return router;
 }

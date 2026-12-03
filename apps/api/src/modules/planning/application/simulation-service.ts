@@ -67,6 +67,11 @@ import {
 } from "../infrastructure/schema.ts";
 import type { ClosedCycleGuard } from "./closed-cycle-guard.ts";
 import type { RecurrenceService } from "./recurrence-service.ts";
+import {
+  extractAffectedScopeFromEntry,
+  type RevenueAffectedScope,
+  type RevenueIndexationCascadePort,
+} from "./revenue-indexation-port.ts";
 
 function toSimulationDto(
   row: typeof whatIfSimulations.$inferSelect,
@@ -128,6 +133,7 @@ export class SimulationService {
     private readonly closedCycleGuard: ClosedCycleGuard,
     private readonly creditCardProjectionPort?: CreditCardProjectionPort,
     private readonly clock: ClockPort = new SystemClock(),
+    private readonly revenueIndexationPort?: RevenueIndexationCascadePort,
   ) {}
 
   async getProjections(
@@ -529,6 +535,8 @@ export class SimulationService {
           | "NEXT_30_DAYS",
       );
 
+      const promotedIncomeScopes: RevenueAffectedScope[] = [];
+
       for (const adj of adjs) {
         const compStart = `${adj.startYearMonth}-01`;
         await this.closedCycleGuard.assertPeriodWritable(tx, {
@@ -545,24 +553,30 @@ export class SimulationService {
 
         if (adj.adjustmentType === "ADD_ONE_OFF" && adj.amountMinor && catId) {
           const due = CivilDate.parse(`${adj.startYearMonth}-10`);
-          await tx.db.insert(financialEntries).values({
-            id: generateUuidV7(),
-            organizationId: tx.organizationId,
-            contextId: sim.contextId,
-            entryKind: kind,
-            originType: "MANUAL",
-            description: adj.label,
-            currencyCode: adj.currencyCode.trim(),
-            plannedAmountMinor: adj.amountMinor,
-            settledAmountMinor: 0n,
-            categoryId: catId,
-            competenceDate: compStart,
-            dueDate: due.toString(),
-            status: due.isOnOrBefore(windowEnd) ? "PENDING" : "PLANNED",
-            dreEligible: true,
-            annualCycleId: sim.baseAnnualCycleId,
-            createdByUserId: tx.userId,
-          });
+          const [insOneOff] = await tx.db
+            .insert(financialEntries)
+            .values({
+              id: generateUuidV7(),
+              organizationId: tx.organizationId,
+              contextId: sim.contextId,
+              entryKind: kind,
+              originType: "MANUAL",
+              description: adj.label,
+              currencyCode: adj.currencyCode.trim(),
+              plannedAmountMinor: adj.amountMinor,
+              settledAmountMinor: 0n,
+              categoryId: catId,
+              competenceDate: compStart,
+              dueDate: due.toString(),
+              status: due.isOnOrBefore(windowEnd) ? "PENDING" : "PLANNED",
+              dreEligible: true,
+              annualCycleId: sim.baseAnnualCycleId,
+              createdByUserId: tx.userId,
+            })
+            .returning();
+          if (kind === "INCOME" && insOneOff) {
+            promotedIncomeScopes.push(extractAffectedScopeFromEntry(insOneOff));
+          }
         } else if (
           adj.adjustmentType === "ADD_RECURRENCE" &&
           adj.amountMinor !== null &&
@@ -603,12 +617,13 @@ export class SimulationService {
           adj.targetRecurrenceRuleId &&
           adj.amountMinor !== null
         ) {
-          await tx.db
+          const [updRule] = await tx.db
             .update(recurrenceRules)
             .set({ defaultAmountMinor: adj.amountMinor, updatedAt: new Date() })
-            .where(eq(recurrenceRules.id, adj.targetRecurrenceRuleId));
+            .where(eq(recurrenceRules.id, adj.targetRecurrenceRuleId))
+            .returning();
 
-          await tx.db
+          const updRecEntries = await tx.db
             .update(financialEntries)
             .set({ plannedAmountMinor: adj.amountMinor, updatedAt: new Date() })
             .where(
@@ -622,21 +637,28 @@ export class SimulationService {
                 eq(financialEntries.isRecurrenceOverride, false),
                 gte(financialEntries.competenceDate, compStart),
               ),
-            );
+            )
+            .returning();
+          if (updRule?.entryKind === "INCOME") {
+            for (const u of updRecEntries) {
+              promotedIncomeScopes.push(extractAffectedScopeFromEntry(u));
+            }
+          }
         } else if (
           adj.adjustmentType === "SUSPEND_RECURRENCE" &&
           adj.targetRecurrenceRuleId
         ) {
-          await tx.db
+          const [pausedRule] = await tx.db
             .update(recurrenceRules)
             .set({
               status: "PAUSED",
               pausedAt: new Date(),
               updatedAt: new Date(),
             })
-            .where(eq(recurrenceRules.id, adj.targetRecurrenceRuleId));
+            .where(eq(recurrenceRules.id, adj.targetRecurrenceRuleId))
+            .returning();
 
-          await tx.db
+          const cancelledRecEntries = await tx.db
             .update(financialEntries)
             .set({
               status: "CANCELLED",
@@ -656,7 +678,13 @@ export class SimulationService {
                 inArray(financialEntries.status, ["PLANNED", "PENDING"]),
                 gte(financialEntries.competenceDate, compStart),
               ),
-            );
+            )
+            .returning();
+          if (pausedRule?.entryKind === "INCOME") {
+            for (const c of cancelledRecEntries) {
+              promotedIncomeScopes.push(extractAffectedScopeFromEntry(c));
+            }
+          }
         } else if (
           adj.adjustmentType === "ADD_COMMITMENT" &&
           adj.amountMinor &&
@@ -700,30 +728,38 @@ export class SimulationService {
           });
 
           const total = schedule.installments.length;
-          await tx.db.insert(financialEntries).values(
-            schedule.installments.map((inst) => ({
-              id: generateUuidV7(),
-              organizationId: tx.organizationId,
-              contextId: sim.contextId,
-              entryKind: kind,
-              originType: "COMMITMENT",
-              description: `${adj.label} (${inst.installmentNo}/${total})`,
-              currencyCode: adj.currencyCode.trim(),
-              plannedAmountMinor: inst.amountMinor,
-              settledAmountMinor: 0n,
-              categoryId: catId,
-              competenceDate: inst.competenceDate,
-              dueDate: inst.dueDate,
-              status: CivilDate.parse(inst.dueDate).isOnOrBefore(windowEnd)
-                ? "PENDING"
-                : "PLANNED",
-              dreEligible: true,
-              commitmentId,
-              commitmentScheduleVersion: 1,
-              commitmentInstallmentNo: inst.installmentNo,
-              createdByUserId: tx.userId,
-            })),
-          );
+          const insCommEntries = await tx.db
+            .insert(financialEntries)
+            .values(
+              schedule.installments.map((inst) => ({
+                id: generateUuidV7(),
+                organizationId: tx.organizationId,
+                contextId: sim.contextId,
+                entryKind: kind,
+                originType: "COMMITMENT",
+                description: `${adj.label} (${inst.installmentNo}/${total})`,
+                currencyCode: adj.currencyCode.trim(),
+                plannedAmountMinor: inst.amountMinor,
+                settledAmountMinor: 0n,
+                categoryId: catId,
+                competenceDate: inst.competenceDate,
+                dueDate: inst.dueDate,
+                status: CivilDate.parse(inst.dueDate).isOnOrBefore(windowEnd)
+                  ? "PENDING"
+                  : "PLANNED",
+                dreEligible: true,
+                commitmentId,
+                commitmentScheduleVersion: 1,
+                commitmentInstallmentNo: inst.installmentNo,
+                createdByUserId: tx.userId,
+              })),
+            )
+            .returning();
+          if (kind === "INCOME") {
+            for (const c of insCommEntries) {
+              promotedIncomeScopes.push(extractAffectedScopeFromEntry(c));
+            }
+          }
         } else if (
           adj.adjustmentType === "CATEGORY_DELTA" &&
           adj.targetCategoryId &&
@@ -748,10 +784,16 @@ export class SimulationService {
             );
             const nextAmt = e.plannedAmountMinor + delta;
             if (nextAmt >= 0n) {
-              await tx.db
+              const [updCat] = await tx.db
                 .update(financialEntries)
                 .set({ plannedAmountMinor: nextAmt, updatedAt: new Date() })
-                .where(eq(financialEntries.id, e.id));
+                .where(eq(financialEntries.id, e.id))
+                .returning();
+              if (e.entryKind === "INCOME" && updCat) {
+                promotedIncomeScopes.push(
+                  extractAffectedScopeFromEntry(updCat),
+                );
+              }
             }
           }
         } else if (
@@ -779,6 +821,13 @@ export class SimulationService {
             createdByUserId: tx.userId,
           });
         }
+      }
+
+      if (promotedIncomeScopes.length > 0 && this.revenueIndexationPort) {
+        await this.revenueIndexationPort.recalculateForRevenueMutationInTx(
+          tx,
+          promotedIncomeScopes,
+        );
       }
 
       const [promoted] = await tx.db
@@ -958,6 +1007,7 @@ export class SimulationService {
         e.lastSettlementDate ?? e.competenceDate,
       );
       entryRecords.push({
+        entryId: e.id,
         entryKind: e.entryKind as "INCOME" | "EXPENSE",
         originType: e.originType,
         status: e.status,
@@ -965,9 +1015,20 @@ export class SimulationService {
         settledAmountMinor: settled.amountMinor,
         competenceDate: e.competenceDate,
         categoryId: e.categoryId,
+        subcategoryId: e.subcategoryId ?? null,
         recurrenceRuleId: e.recurrenceRuleId,
         commitmentId: e.commitmentId,
         dreEligible: e.dreEligible,
+        amountMode: (e.amountMode as ProjectionEntryRecord["amountMode"]) ??
+          "FIXED",
+        indexPercentageBps: e.indexPercentageBps ?? null,
+        indexTargetType:
+          (e.indexTargetType as ProjectionEntryRecord["indexTargetType"]) ??
+            null,
+        indexBaseEntryId: e.indexBaseEntryId ?? null,
+        indexBaseRecurrenceRuleId: e.indexBaseRecurrenceRuleId ?? null,
+        indexBaseCategoryId: e.indexBaseCategoryId ?? null,
+        indexBaseSubcategoryId: e.indexBaseSubcategoryId ?? null,
       });
     }
 

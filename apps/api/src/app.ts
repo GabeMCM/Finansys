@@ -140,6 +140,7 @@ export function createApp(deps: AppDependencies): ComposedApp {
     balanceSummaryService,
     balanceSummaryService,
     clock,
+    planningService.revenueIndexations,
   );
   const reserveService = new ReserveService(
     uow,
@@ -283,6 +284,8 @@ export function createApp(deps: AppDependencies): ComposedApp {
       "/commitments/*",
       "/recurrences",
       "/recurrences/*",
+      "/indexed-expenses",
+      "/indexed-expenses/*",
       "/simulations",
       "/simulations/*",
       "/planning",

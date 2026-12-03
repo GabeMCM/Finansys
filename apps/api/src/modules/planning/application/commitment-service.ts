@@ -47,6 +47,11 @@ import {
   financialCommitments,
 } from "../infrastructure/schema.ts";
 import type { ClosedCycleGuard } from "./closed-cycle-guard.ts";
+import {
+  extractAffectedScopeFromEntry,
+  type RevenueAffectedScope,
+  type RevenueIndexationCascadePort,
+} from "./revenue-indexation-port.ts";
 
 function entryStatusLabelPt(status: string): string {
   switch (status) {
@@ -148,6 +153,8 @@ function toEntryDto(
     commitmentInstallmentNo: row.commitmentInstallmentNo,
     annualCycleId: row.annualCycleId,
     closedCycleOverrideReason: row.closedCycleOverrideReason,
+    amountMode: (row.amountMode as FinancialEntryDto["amountMode"]) ?? "FIXED",
+    indexation: null,
     createdByUserId: row.createdByUserId,
     cancelledAt: row.cancelledAt ? row.cancelledAt.toISOString() : null,
     cancellationReason: row.cancellationReason,
@@ -164,7 +171,26 @@ export class CommitmentService {
     private readonly currencyService: CurrencyService,
     private readonly closedCycleGuard?: ClosedCycleGuard,
     private readonly clock: ClockPort = new SystemClock(),
+    private readonly revenueIndexationPort?: RevenueIndexationCascadePort,
   ) {}
+
+  private async enrichEntryDtosInTx(
+    tx: TenantTransaction,
+    rows: readonly (typeof financialEntries.$inferSelect)[],
+    today: string,
+  ): Promise<FinancialEntryDto[]> {
+    if (
+      this.revenueIndexationPort &&
+      rows.some((r) => r.amountMode === "PERCENTAGE_OF_REVENUE")
+    ) {
+      return await this.revenueIndexationPort.enrichEntryDtosInTx(
+        tx,
+        rows,
+        today,
+      );
+    }
+    return rows.map((r) => toEntryDto(r, today));
+  }
 
   async listCommitments(
     organizationId: string,
@@ -320,6 +346,17 @@ export class CommitmentService {
         installments: schedule.installments,
       });
 
+      if (
+        created.direction === "RECEIVABLE" &&
+        insertedEntries.length > 0 &&
+        this.revenueIndexationPort
+      ) {
+        await this.revenueIndexationPort.recalculateForRevenueMutationInTx(
+          tx,
+          insertedEntries.map(extractAffectedScopeFromEntry),
+        );
+      }
+
       const today = await this.getContextTodayInTx(tx, contextId);
 
       await this.audit.log(tx, {
@@ -341,7 +378,11 @@ export class CommitmentService {
           openInstallmentsCount: insertedEntries.length,
           remainingAmountMinor: Number(created.totalAmountMinor),
         }),
-        installments: insertedEntries.map((e) => toEntryDto(e, today)),
+        installments: await this.enrichEntryDtosInTx(
+          tx,
+          insertedEntries,
+          today,
+        ),
       };
     });
   }
@@ -399,7 +440,7 @@ export class CommitmentService {
           openInstallmentsCount: open,
           remainingAmountMinor: Number(remaining),
         }),
-        installments: rows.map((e) => toEntryDto(e, today)),
+        installments: await this.enrichEntryDtosInTx(tx, rows, today),
       };
     });
   }
@@ -454,6 +495,7 @@ export class CommitmentService {
       }
 
       const settlementYm = input.settlementDate.slice(0, 7);
+      const affectedScopes: RevenueAffectedScope[] = [];
 
       for (const entry of entries) {
         if (entry.status === "PARTIALLY_SETTLED") {
@@ -506,7 +548,7 @@ export class CommitmentService {
             : "Antecipação de parcela",
         });
 
-        await tx.db
+        const [updatedEntry] = await tx.db
           .update(financialEntries)
           .set({
             settledAmountMinor: payMinor,
@@ -518,7 +560,26 @@ export class CommitmentService {
               : {}),
             updatedAt: new Date(),
           })
-          .where(eq(financialEntries.id, entry.id));
+          .where(eq(financialEntries.id, entry.id))
+          .returning();
+
+        if (commitment.direction === "RECEIVABLE") {
+          affectedScopes.push(extractAffectedScopeFromEntry(entry));
+          if (updatedEntry) {
+            affectedScopes.push(extractAffectedScopeFromEntry(updatedEntry));
+          }
+        }
+      }
+
+      if (
+        commitment.direction === "RECEIVABLE" &&
+        affectedScopes.length > 0 &&
+        this.revenueIndexationPort
+      ) {
+        await this.revenueIndexationPort.recalculateForRevenueMutationInTx(
+          tx,
+          affectedScopes,
+        );
       }
 
       await this.refreshCommitmentSettledStatusInTx(tx, commitment.id);
@@ -694,6 +755,20 @@ export class CommitmentService {
         .set({ status: "SETTLED", updatedAt: new Date() })
         .where(eq(financialCommitments.id, commitmentId));
 
+      if (
+        commitment.direction === "RECEIVABLE" &&
+        this.revenueIndexationPort
+      ) {
+        await this.revenueIndexationPort.recalculateForRevenueMutationInTx(
+          tx,
+          [
+            ...openEntries.map(extractAffectedScopeFromEntry),
+            extractAffectedScopeFromEntry(payoffEntry),
+          ],
+          { triggerEntryId: payoffEntry.id },
+        );
+      }
+
       await this.audit.log(tx, {
         contextId: commitment.contextId,
         action: "COMMITMENT_EARLY_PAYOFF",
@@ -825,13 +900,32 @@ export class CommitmentService {
       const entryKind = commitment.direction === "RECEIVABLE"
         ? "INCOME"
         : "EXPENSE";
-      await this.insertInstallmentEntriesInTx(tx, {
-        commitment: updatedCommitment,
-        entryKind,
-        scheduleVersion: nextVersion,
-        installments: schedule.installments,
-        closedCycleOverrideReason: closedOverride,
-      });
+      const newInstallmentEntries = await this.insertInstallmentEntriesInTx(
+        tx,
+        {
+          commitment: updatedCommitment,
+          entryKind,
+          scheduleVersion: nextVersion,
+          installments: schedule.installments,
+          closedCycleOverrideReason: closedOverride,
+        },
+      );
+
+      if (
+        commitment.direction === "RECEIVABLE" &&
+        this.revenueIndexationPort
+      ) {
+        const scopes = [
+          ...openEntries.map(extractAffectedScopeFromEntry),
+          ...newInstallmentEntries.map(extractAffectedScopeFromEntry),
+        ];
+        if (scopes.length > 0) {
+          await this.revenueIndexationPort.recalculateForRevenueMutationInTx(
+            tx,
+            scopes,
+          );
+        }
+      }
 
       await this.audit.log(tx, {
         contextId: commitment.contextId,
@@ -920,6 +1014,17 @@ export class CommitmentService {
         .update(financialCommitments)
         .set({ status: "CANCELLED", updatedAt: new Date() })
         .where(eq(financialCommitments.id, commitmentId));
+
+      if (
+        commitment.direction === "RECEIVABLE" &&
+        openEntries.length > 0 &&
+        this.revenueIndexationPort
+      ) {
+        await this.revenueIndexationPort.recalculateForRevenueMutationInTx(
+          tx,
+          openEntries.map(extractAffectedScopeFromEntry),
+        );
+      }
 
       await this.audit.log(tx, {
         contextId: commitment.contextId,
@@ -1161,7 +1266,7 @@ export class CommitmentService {
         openInstallmentsCount: open,
         remainingAmountMinor: Number(remaining),
       }),
-      installments: rows.map((e) => toEntryDto(e, today)),
+      installments: await this.enrichEntryDtosInTx(tx, rows, today),
     };
   }
 

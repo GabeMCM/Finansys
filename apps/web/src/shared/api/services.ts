@@ -56,6 +56,8 @@ import type {
   CreateCardPurchaseResponse,
   CreateCategoryRequest,
   CreateCommitmentRequest,
+  CreateComplementFromDivergenceRequest,
+  CreateComplementFromDivergenceResponse,
   CreateCostCenterRequest,
   CreateCreditCardRequest,
   CreateCustomExchangeRateRequest,
@@ -80,6 +82,7 @@ import type {
   DirectCreateMemberRequest,
   DirectCreateMemberResponse,
   DismissDeviationRequest,
+  DismissIndexedDivergenceRequest,
   DreDrillDownDto,
   DreDrillDownQuery,
   DreQuery,
@@ -95,8 +98,12 @@ import type {
   ExportPdfSnapshotRequest,
   FirstAccessChallengeResponse,
   FirstAccessCompleteResponse,
+  IndexedExpenseDivergenceDto,
   IssueMemberResetLinkResponse,
   ListCostCentersQuery,
+  ListIndexedDivergencesQuery,
+  PreviewIndexedExpenseRequest,
+  PreviewIndexedExpenseResponse,
   PrintReportSnapshotDto,
   ProjectedCashFlowDto,
   ProjectedCashFlowQuery,
@@ -1595,4 +1602,48 @@ export const reportingApi = {
       method: "POST",
       body: payload,
     }),
+};
+
+export const indexedExpensesApi = {
+  preview: (contextId: string, payload: PreviewIndexedExpenseRequest) =>
+    apiRequest<PreviewIndexedExpenseResponse>(
+      `/contexts/${encodeURIComponent(contextId)}/indexed-expenses/preview`,
+      {
+        method: "POST",
+        body: payload,
+      },
+    ),
+
+  listDivergences: (
+    contextId: string,
+    query?: Partial<ListIndexedDivergencesQuery>,
+  ) =>
+    apiRequest<IndexedExpenseDivergenceDto[]>(
+      `/contexts/${encodeURIComponent(contextId)}/indexed-expenses/divergences`,
+      { query },
+    ),
+
+  createComplement: (
+    divergenceId: string,
+    payload: CreateComplementFromDivergenceRequest = {},
+  ) =>
+    apiRequest<CreateComplementFromDivergenceResponse>(
+      `/indexed-expenses/divergences/${encodeURIComponent(divergenceId)}/create-complement`,
+      {
+        method: "POST",
+        body: payload,
+      },
+    ),
+
+  dismissDivergence: (
+    divergenceId: string,
+    payload: DismissIndexedDivergenceRequest = {},
+  ) =>
+    apiRequest<IndexedExpenseDivergenceDto>(
+      `/indexed-expenses/divergences/${encodeURIComponent(divergenceId)}/dismiss`,
+      {
+        method: "POST",
+        body: payload,
+      },
+    ),
 };

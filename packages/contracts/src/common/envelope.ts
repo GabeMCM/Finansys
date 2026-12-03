@@ -15,6 +15,9 @@ export const FinancialWarningCodeSchema = z.enum([
   "RECURRENCE_DEVIATION_DETECTED",
   "RESERVE_REVERSAL_LINKED_ENTRY",
   "CREDIT_CARD_LIMIT_EXCEEDED",
+  "INDEXED_EXPENSE_POST_PAYMENT_DIVERGENCE",
+  "INDEXED_EXPENSE_ZERO_BASE",
+  "INDEXED_RECURRENCE_UPDATED",
 ]);
 export type FinancialWarningCode = z.infer<typeof FinancialWarningCodeSchema>;
 

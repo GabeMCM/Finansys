@@ -79,6 +79,18 @@ export const financialEntries = pgTable("financial_entries", {
   commitmentInstallmentNo: integer("commitment_installment_no"),
   annualCycleId: uuid("annual_cycle_id"),
   closedCycleOverrideReason: text("closed_cycle_override_reason"),
+  amountMode: text("amount_mode").notNull().default("FIXED"),
+  indexPercentageBps: integer("index_percentage_bps"),
+  indexTargetType: text("index_target_type"),
+  indexBaseEntryId: uuid("index_base_entry_id"),
+  indexBaseRecurrenceRuleId: uuid("index_base_recurrence_rule_id"),
+  indexBaseCategoryId: uuid("index_base_category_id"),
+  indexBaseSubcategoryId: uuid("index_base_subcategory_id"),
+  lastComputedBaseMinor: bigint("last_computed_base_minor", { mode: "bigint" }),
+  lastComputedAt: timestamp("last_computed_at", {
+    withTimezone: true,
+    mode: "date",
+  }),
   createdByUserId: uuid("created_by_user_id")
     .notNull()
     .references(() => users.id),

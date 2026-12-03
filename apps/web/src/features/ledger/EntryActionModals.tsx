@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useState } from "react";
-import { PiggyBank, ShieldCheck } from "lucide-react";
+import { Percent, PiggyBank, ShieldCheck } from "lucide-react";
 import type {
   FinancialAccountDto,
   FinancialEntryDto,
@@ -242,10 +242,29 @@ export function SettleEntryModal({
       }
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+        {entry.amountMode === "PERCENTAGE_OF_REVENUE" && entry.indexation && (
+          <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--accent-primary-subtle)]/60 border border-[var(--border-hairline)] text-[12px] text-[var(--text-primary)] flex items-start gap-2">
+            <Percent
+              className="w-4 h-4 mt-0.5 shrink-0 text-[var(--accent-link)]"
+              aria-hidden="true"
+            />
+            <div>
+              <strong>{entry.indexation.formulaLabelPT}</strong>
+              <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                {entry.indexation.awaitingBaseRevenue
+                  ? "Ainda aguardando receita base na competência. Você pode confirmar qualquer valor pago livremente."
+                  : "Valor sugerido pela regra percentual atual; caso pague outro valor, ambos permanecem visíveis."}
+              </p>
+            </div>
+          </div>
+        )}
+
         <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] grid grid-cols-3 gap-2 text-[12px]">
           <div>
             <span className="block text-[var(--text-muted)]">
-              Planejado (fixo)
+              {entry.amountMode === "PERCENTAGE_OF_REVENUE"
+                ? "Calculado (%)"
+                : "Planejado (fixo)"}
             </span>
             <strong className="tabular-nums text-[var(--text-primary)]">
               {formatMinor(entry.plannedAmountMinor, entry.currencyCode)}

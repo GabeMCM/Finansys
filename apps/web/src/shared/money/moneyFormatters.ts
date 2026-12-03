@@ -1,9 +1,12 @@
 import {
   CivilDate,
+  computeIndexedAmountMinor,
   convertMoney,
   CurrencyRegistry,
   ExchangeRate,
+  formatPercentageBpsBR,
   Money,
+  parsePercentageBps,
 } from "@finance/money";
 
 const MONTH_NAMES_PT = [
@@ -259,4 +262,22 @@ export function getCurrencyNamePT(currencyCode: string): string {
     KWD: "Dinar Kuwaitiano",
   };
   return names[currencyCode] ?? currencyCode;
+}
+
+export {
+  computeIndexedAmountMinor,
+  formatPercentageBpsBR,
+  parsePercentageBps,
+};
+
+/**
+ * Converte string de percentual PT-BR ("30", "30,5", "33,33%") para basis points [1..10000].
+ * Retorna null quando vazio ou inválido sem lançar exceção em digitação parcial.
+ */
+export function safeParsePercentageBps(raw: string): number | null {
+  try {
+    return parsePercentageBps(raw);
+  } catch {
+    return null;
+  }
 }

@@ -4,6 +4,7 @@ import {
   CalendarCheck,
   Check,
   PauseCircle,
+  Percent,
   PlayCircle,
   Plus,
   RefreshCw,
@@ -518,6 +519,14 @@ export function RecurrencesPage() {
             {humanizeRecurrenceKind(row.entryKind)} ·{" "}
             {resolveCategoryLabel(row.categoryId)}
           </div>
+          {row.amountMode === "PERCENTAGE_OF_REVENUE" && row.indexation && (
+            <div className="mt-1">
+              <ToneBadge tone="accent">
+                <Percent className="w-2.5 h-2.5" aria-hidden="true" />
+                {row.indexation.formulaLabelPT}
+              </ToneBadge>
+            </div>
+          )}
         </div>
       ),
     },
@@ -562,6 +571,11 @@ export function RecurrencesPage() {
             {row.entryKind === "INCOME" ? "+" : ""}
             {formatMinor(row.defaultAmountMinor, row.currencyCode)}
           </span>
+          {row.amountMode === "PERCENTAGE_OF_REVENUE" && (
+            <div className="text-[10px] text-[var(--text-muted)]">
+              {row.defaultAmountMinor === 0 ? "Aguardando base" : "Calculado (%)"}
+            </div>
+          )}
           {row.pendingDeviation && (
             <div className="mt-1 flex justify-end">
               <button
@@ -863,6 +877,14 @@ export function RecurrencesPage() {
                 <div className="text-[11px] text-[var(--text-secondary)]">
                   {humanizeFrequencyLabel(row.frequency, row)}
                 </div>
+                {row.amountMode === "PERCENTAGE_OF_REVENUE" && row.indexation && (
+                  <div className="mt-1">
+                    <ToneBadge tone="accent">
+                      <Percent className="w-2.5 h-2.5" aria-hidden="true" />
+                      {row.indexation.formulaLabelPT}
+                    </ToneBadge>
+                  </div>
+                )}
               </div>
               <span className="text-[13px] font-semibold tabular-nums shrink-0 text-[var(--text-primary)]">
                 {formatMinor(row.defaultAmountMinor, row.currencyCode)}
@@ -932,11 +954,14 @@ export function RecurrencesPage() {
         title={ruleDetail?.rule.description ?? "Ocorrências da recorrência"}
         subtitle={
           ruleDetail
-            ? `${humanizeFrequencyLabel(ruleDetail.rule.frequency, ruleDetail.rule)} · Padrão ${
-              formatMinor(
-                ruleDetail.rule.defaultAmountMinor,
-                ruleDetail.rule.currencyCode,
-              )
+            ? `${humanizeFrequencyLabel(ruleDetail.rule.frequency, ruleDetail.rule)} · ${
+              ruleDetail.rule.amountMode === "PERCENTAGE_OF_REVENUE" &&
+                ruleDetail.rule.indexation
+                ? ruleDetail.rule.indexation.formulaLabelPT
+                : `Padrão ${formatMinor(
+                  ruleDetail.rule.defaultAmountMinor,
+                  ruleDetail.rule.currencyCode,
+                )}`
             }`
             : undefined
         }
@@ -1009,6 +1034,20 @@ export function RecurrencesPage() {
                           />
                           {occ.isRecurrenceOverride && (
                             <RecurrenceTagBadge isOverride />
+                          )}
+                          {occ.amountMode === "PERCENTAGE_OF_REVENUE" &&
+                            occ.indexation && (
+                            <ToneBadge tone="accent">
+                              <Percent className="w-2.5 h-2.5" aria-hidden="true" />
+                              {occ.indexation.formulaLabelPT}
+                            </ToneBadge>
+                          )}
+                          {occ.amountMode === "PERCENTAGE_OF_REVENUE" &&
+                            occ.indexation?.awaitingBaseRevenue &&
+                            occ.plannedAmountMinor === 0 && (
+                            <ToneBadge tone="flow">
+                              Aguardando receita base
+                            </ToneBadge>
                           )}
                         </div>
                         <div className="text-[11px] text-[var(--text-muted)]">

@@ -7,26 +7,36 @@ import {
 } from "@finance/money";
 import type {
   AccountNature,
+  AmountMode,
   CategoryDto,
   CustomIntervalUnit,
   FinancialAccountDto,
   FinancialContextDto,
+  IndexTargetType,
+  PreviewIndexedExpenseResponse,
   RecurrenceEntryKind,
   RecurrenceFrequency,
+  RecurrenceIndexationInput,
   RecurrenceRuleDto,
   ShortMonthPolicy,
   WeekendPolicy,
 } from "@finance/contracts";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
 import { planningApi } from "@/shared/api/services.ts";
-import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
+import {
+  humanizeUnknownError,
+  humanizeWarningText,
+} from "@/shared/errors/humanizeError.ts";
 import {
   formatCivilDateBR,
+  formatPercentageBpsBR,
+  safeParsePercentageBps,
   todayCivilDate,
 } from "@/shared/money/moneyFormatters.ts";
 import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
+import { IndexedExpenseConfigFields } from "./IndexedExpenseConfigFields.tsx";
 import {
   ACCOUNT_NATURE_OPTIONS,
   WEEKDAY_PT,
@@ -74,6 +84,16 @@ export function RecurrenceRuleDrawer({
   const [defaultAmountMinor, setDefaultAmountMinor] = useState<number | null>(
     null,
   );
+  const [amountMode, setAmountMode] = useState<AmountMode>("FIXED");
+  const [percentageText, setPercentageText] = useState("");
+  const [indexTargetType, setIndexTargetType] =
+    useState<IndexTargetType>("RECURRENCE_RULE");
+  const [baseEntryId, setBaseEntryId] = useState("");
+  const [baseRecurrenceRuleId, setBaseRecurrenceRuleId] = useState("");
+  const [baseCategoryId, setBaseCategoryId] = useState("");
+  const [baseSubcategoryId, setBaseSubcategoryId] = useState("");
+  const [indexedPreview, setIndexedPreview] =
+    useState<PreviewIndexedExpenseResponse | null>(null);
   const [categoryId, setCategoryId] = useState("");
   const [subcategoryId, setSubcategoryId] = useState("");
   const [expectedAccountId, setExpectedAccountId] = useState("");
@@ -106,10 +126,37 @@ export function RecurrenceRuleDrawer({
   useEffect(() => {
     if (!open) return;
     if (editingRule) {
+      const ruleMode: AmountMode = editingRule.entryKind === "EXPENSE"
+        ? editingRule.amountMode
+        : "FIXED";
       setEntryKind(editingRule.entryKind);
       setDescription(editingRule.description);
       setAccountNature(editingRule.accountNature);
       setDefaultAmountMinor(editingRule.defaultAmountMinor);
+      setAmountMode(ruleMode);
+      if (ruleMode === "PERCENTAGE_OF_REVENUE" && editingRule.indexation) {
+        setPercentageText(
+          formatPercentageBpsBR(editingRule.indexation.percentageBps).replace(
+            "%",
+            "",
+          ),
+        );
+        setIndexTargetType(editingRule.indexation.targetType);
+        setBaseEntryId("");
+        setBaseRecurrenceRuleId(
+          editingRule.indexation.baseRecurrenceRuleId ?? "",
+        );
+        setBaseCategoryId(editingRule.indexation.baseCategoryId ?? "");
+        setBaseSubcategoryId(editingRule.indexation.baseSubcategoryId ?? "");
+      } else {
+        setPercentageText("");
+        setIndexTargetType("RECURRENCE_RULE");
+        setBaseEntryId("");
+        setBaseRecurrenceRuleId("");
+        setBaseCategoryId("");
+        setBaseSubcategoryId("");
+      }
+      setIndexedPreview(null);
       setCategoryId(editingRule.categoryId ?? "");
       setSubcategoryId(editingRule.subcategoryId ?? "");
       setExpectedAccountId(editingRule.expectedAccountId ?? "");
@@ -139,6 +186,14 @@ export function RecurrenceRuleDrawer({
       setDescription("");
       setAccountNature("FIXED_CONTRACT");
       setDefaultAmountMinor(null);
+      setAmountMode("FIXED");
+      setPercentageText("");
+      setIndexTargetType("RECURRENCE_RULE");
+      setBaseEntryId("");
+      setBaseRecurrenceRuleId("");
+      setBaseCategoryId("");
+      setBaseSubcategoryId("");
+      setIndexedPreview(null);
       setCategoryId("");
       setSubcategoryId("");
       setExpectedAccountId("");
@@ -282,6 +337,9 @@ export function RecurrenceRuleDrawer({
     ],
   );
 
+  const isIndexedExpense =
+    entryKind === "EXPENSE" && amountMode === "PERCENTAGE_OF_REVENUE";
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
@@ -293,12 +351,49 @@ export function RecurrenceRuleDrawer({
       });
       return;
     }
-    if (defaultAmountMinor === null || defaultAmountMinor < 0) {
+
+    let resolvedIndexation: RecurrenceIndexationInput | null = null;
+    if (isIndexedExpense) {
+      const parsedBps = safeParsePercentageBps(percentageText);
+      if (parsedBps === null) {
+        setFieldErrors({
+          percentage: "Informe um percentual válido entre 0,01% e 100,00%.",
+        });
+        return;
+      }
+      if (indexTargetType === "RECURRENCE_RULE") {
+        if (!baseRecurrenceRuleId) {
+          setFieldErrors({
+            indexTarget: "Selecione a regra recorrente de receita base.",
+          });
+          return;
+        }
+        resolvedIndexation = {
+          percentageBps: parsedBps,
+          targetType: "RECURRENCE_RULE",
+          baseRecurrenceRuleId,
+        };
+      } else {
+        if (!baseCategoryId) {
+          setFieldErrors({
+            indexTarget: "Selecione a categoria de receita base.",
+          });
+          return;
+        }
+        resolvedIndexation = {
+          percentageBps: parsedBps,
+          targetType: "CATEGORY",
+          baseCategoryId,
+          baseSubcategoryId: baseSubcategoryId || null,
+        };
+      }
+    } else if (defaultAmountMinor === null || defaultAmountMinor < 0) {
       setFieldErrors({
         defaultAmountMinor: "Informe o valor padrão da recorrência.",
       });
       return;
     }
+
     if (entryKind !== "PLANNED_RESERVE" && !categoryId) {
       setFieldErrors({
         categoryId: "Selecione uma categoria para classificar o orçamento.",
@@ -315,54 +410,94 @@ export function RecurrenceRuleDrawer({
     setSubmitting(true);
     try {
       if (editingRule) {
-        const { data } = await planningApi.updateRecurrence(editingRule.id, {
-          description: description.trim(),
-          accountNature,
-          defaultAmountMinor,
-          expectedAccountId: expectedAccountId || null,
-          categoryId: categoryId || undefined,
-          subcategoryId: subcategoryId || null,
-          shortMonthPolicy,
-          weekendPolicy,
-          endDate: endDate || null,
-          notes: notes.trim() || null,
-          overwriteFutureManualOverrides: overwriteOverrides,
-        });
+        const { data, warnings: ruleWarnings } = await planningApi.updateRecurrence(
+          editingRule.id,
+          {
+            description: description.trim(),
+            accountNature,
+            defaultAmountMinor: isIndexedExpense
+              ? undefined
+              : (defaultAmountMinor ?? 0),
+            amountMode: editingRule.entryKind === "EXPENSE"
+              ? (isIndexedExpense ? "PERCENTAGE_OF_REVENUE" : "FIXED")
+              : undefined,
+            indexation: editingRule.entryKind === "EXPENSE"
+              ? (isIndexedExpense ? resolvedIndexation : null)
+              : undefined,
+            expectedAccountId: expectedAccountId || null,
+            categoryId: categoryId || undefined,
+            subcategoryId: subcategoryId || null,
+            shortMonthPolicy,
+            weekendPolicy,
+            endDate: endDate || null,
+            notes: notes.trim() || null,
+            overwriteFutureManualOverrides: overwriteOverrides,
+          },
+        );
         const skippedMsg = data.skippedManualOverridesCount > 0
           ? ` ${data.skippedManualOverridesCount} ajuste(s) manual(is) futuro(s) preservados.`
           : "";
+        for (const warn of ruleWarnings ?? []) {
+          if (
+            warn.code === "INDEXED_EXPENSE_ZERO_BASE" ||
+            warn.code === "FX_RATE_MISSING"
+          ) {
+            pushToast({
+              tone: "warning",
+              message: humanizeWarningText(warn),
+            });
+          }
+        }
         pushToast({
           tone: "success",
           title: "Regra recorrente atualizada",
           message: `${data.updatedCount} ocorrência(s) em aberto atualizadas.${skippedMsg}`,
         });
       } else {
-        await planningApi.createRecurrence(context.id, {
-          description: description.trim(),
-          entryKind,
-          accountNature,
-          defaultAmountMinor,
-          currencyCode: context.defaultCurrencyCode,
-          frequency: effectiveFrequency,
-          customIntervalUnit:
-            effectiveFrequency === "CUSTOM" ? customIntervalUnit : null,
-          customIntervalValue:
-            effectiveFrequency === "CUSTOM" ? customIntervalValue : null,
-          nominalDay: usesNominalDay ? nominalDay : null,
-          semiMonthlySecondDay: effectiveFrequency === "SEMI_MONTHLY"
-            ? semiMonthlySecondDay
-            : null,
-          weekday: effectiveFrequency === "WEEKLY" ? weekday : null,
-          shortMonthPolicy,
-          weekendPolicy,
-          startDate,
-          endDate: endDate || null,
-          expectedAccountId: expectedAccountId || null,
-          categoryId: categoryId || null,
-          subcategoryId: subcategoryId || null,
-          notes: notes.trim() || null,
-          generateForActiveCycles: true,
-        });
+        const { warnings: ruleWarnings } = await planningApi.createRecurrence(
+          context.id,
+          {
+            description: description.trim(),
+            entryKind,
+            accountNature,
+            defaultAmountMinor: isIndexedExpense
+              ? (indexedPreview?.computedAmountMinor ?? undefined)
+              : (defaultAmountMinor ?? 0),
+            amountMode: isIndexedExpense ? "PERCENTAGE_OF_REVENUE" : "FIXED",
+            indexation: isIndexedExpense ? resolvedIndexation : null,
+            currencyCode: context.defaultCurrencyCode,
+            frequency: effectiveFrequency,
+            customIntervalUnit:
+              effectiveFrequency === "CUSTOM" ? customIntervalUnit : null,
+            customIntervalValue:
+              effectiveFrequency === "CUSTOM" ? customIntervalValue : null,
+            nominalDay: usesNominalDay ? nominalDay : null,
+            semiMonthlySecondDay: effectiveFrequency === "SEMI_MONTHLY"
+              ? semiMonthlySecondDay
+              : null,
+            weekday: effectiveFrequency === "WEEKLY" ? weekday : null,
+            shortMonthPolicy,
+            weekendPolicy,
+            startDate,
+            endDate: endDate || null,
+            expectedAccountId: expectedAccountId || null,
+            categoryId: categoryId || null,
+            subcategoryId: subcategoryId || null,
+            notes: notes.trim() || null,
+            generateForActiveCycles: true,
+          },
+        );
+        for (const warn of ruleWarnings ?? []) {
+          if (
+            warn.code === "INDEXED_EXPENSE_ZERO_BASE" ||
+            warn.code === "FX_RATE_MISSING"
+          ) {
+            pushToast({
+              tone: "warning",
+              message: humanizeWarningText(warn),
+            });
+          }
+        }
         pushToast({
           tone: "success",
           title: "Recorrência cadastrada",
@@ -428,7 +563,13 @@ export function RecurrenceRuleDrawer({
                   type="button"
                   role="radio"
                   aria-checked={entryKind === opt.id}
-                  onClick={() => setEntryKind(opt.id)}
+                  onClick={() => {
+                    setEntryKind(opt.id);
+                    if (opt.id !== "EXPENSE") {
+                      setAmountMode("FIXED");
+                    }
+                    setFieldErrors({});
+                  }}
                   className={`py-1.5 px-2 text-[12px] font-medium rounded-[4px] cursor-pointer transition-colors ${
                     entryKind === opt.id
                       ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
@@ -471,17 +612,55 @@ export function RecurrenceRuleDrawer({
             )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <CurrencyInput
-              id="rec-amount"
-              label="Valor padrão"
-              required
-              allowZero
+          {entryKind === "EXPENSE" && (
+            <IndexedExpenseConfigFields
+              contextId={context.id}
               currencyCode={editingRule?.currencyCode ?? context.defaultCurrencyCode}
-              valueMinor={defaultAmountMinor}
-              onChangeMinor={setDefaultAmountMinor}
-              error={fieldErrors.defaultAmountMinor}
+              competenceDate={startDate}
+              allowEntryTarget={false}
+              excludeRecurrenceRuleId={editingRule?.id}
+              categories={categories}
+              amountMode={amountMode}
+              onChangeAmountMode={(nextMode) => {
+                setAmountMode(nextMode);
+                setFieldErrors({});
+              }}
+              percentageText={percentageText}
+              onChangePercentageText={setPercentageText}
+              targetType={indexTargetType}
+              onChangeTargetType={setIndexTargetType}
+              baseEntryId={baseEntryId}
+              onChangeBaseEntryId={setBaseEntryId}
+              baseRecurrenceRuleId={baseRecurrenceRuleId}
+              onChangeBaseRecurrenceRuleId={setBaseRecurrenceRuleId}
+              baseCategoryId={baseCategoryId}
+              onChangeBaseCategoryId={setBaseCategoryId}
+              baseSubcategoryId={baseSubcategoryId}
+              onChangeBaseSubcategoryId={setBaseSubcategoryId}
+              onPreviewChange={setIndexedPreview}
+              percentageError={fieldErrors.percentage}
+              targetError={fieldErrors.indexTarget}
+              idPrefix="rec-idx"
             />
+          )}
+
+          <div
+            className={`grid grid-cols-1 ${
+              isIndexedExpense ? "" : "sm:grid-cols-2"
+            } gap-3`}
+          >
+            {!isIndexedExpense && (
+              <CurrencyInput
+                id="rec-amount"
+                label="Valor padrão"
+                required
+                allowZero
+                currencyCode={editingRule?.currencyCode ?? context.defaultCurrencyCode}
+                valueMinor={defaultAmountMinor}
+                onChangeMinor={setDefaultAmountMinor}
+                error={fieldErrors.defaultAmountMinor}
+              />
+            )}
 
             <div>
               <label

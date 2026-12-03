@@ -14,9 +14,11 @@ import type {
 } from "@finance/contracts";
 import {
   CivilDate,
+  computeIndexedAmountMinor,
   computeOperationalWindowEnd,
   CurrencyRegistry,
   daysInMonth,
+  generateRecurrenceSlots,
   InstallmentSplitter,
 } from "@finance/money";
 import { and, asc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
@@ -56,6 +58,7 @@ import {
   type CycleEntryInput,
   type CycleRuleInput,
 } from "../domain/cycle-suggestion-engine.ts";
+import { formatIndexedCycleExplanationPT } from "../domain/revenue-indexation-engine.ts";
 import {
   annualBudgetItemMonths,
   annualBudgetItems,
@@ -67,6 +70,11 @@ import {
   type RecurrenceService,
   ruleRowToCalendarSpec,
 } from "./recurrence-service.ts";
+import {
+  extractAffectedScopeFromEntry,
+  type RevenueAffectedScope,
+  type RevenueIndexationCascadePort,
+} from "./revenue-indexation-port.ts";
 
 function toCycleDto(
   row: typeof annualCycles.$inferSelect,
@@ -117,6 +125,7 @@ function toEntryDto(
     remainingAmountMinor: Number(remaining),
     categoryId: row.categoryId,
     subcategoryId: row.subcategoryId,
+    costCenterId: row.costCenterId ?? null,
     expectedAccountId: row.expectedAccountId,
     competenceDate: row.competenceDate,
     dueDate: row.dueDate,
@@ -131,6 +140,8 @@ function toEntryDto(
     commitmentInstallmentNo: row.commitmentInstallmentNo,
     annualCycleId: row.annualCycleId,
     closedCycleOverrideReason: row.closedCycleOverrideReason,
+    amountMode: (row.amountMode as FinancialEntryDto["amountMode"]) ?? "FIXED",
+    indexation: null,
     createdByUserId: row.createdByUserId,
     cancelledAt: row.cancelledAt ? row.cancelledAt.toISOString() : null,
     cancellationReason: row.cancellationReason,
@@ -146,6 +157,7 @@ export class AnnualCycleService {
     private readonly audit: AuditService,
     private readonly recurrenceService: RecurrenceService,
     private readonly clock: ClockPort = new SystemClock(),
+    private readonly revenueIndexationPort?: RevenueIndexationCascadePort,
   ) {}
 
   async listAnnualCycles(
@@ -292,7 +304,17 @@ export class AnnualCycleService {
             ),
           );
 
-        for (const rule of activeRules) {
+        const orderedRules = [...activeRules].sort((a, b) => {
+          const rank = (r: typeof recurrenceRules.$inferSelect) =>
+            r.entryKind === "INCOME"
+              ? 0
+              : r.amountMode === "PERCENTAGE_OF_REVENUE"
+              ? 2
+              : 1;
+          return rank(a) - rank(b);
+        });
+
+        for (const rule of orderedRules) {
           if (rule.entryKind !== "PLANNED_RESERVE") {
             await this.recurrenceService.generateForRangeInTx(
               tx,
@@ -452,6 +474,13 @@ export class AnnualCycleService {
             ),
         ]);
 
+      const ruleTargetLabels = this.revenueIndexationPort
+        ? await this.revenueIndexationPort.resolveRecurrenceTargetLabelsMapInTx(
+          tx,
+          rules,
+        )
+        : new Map<string, string>();
+
       const ruleInputs: CycleRuleInput[] = rules.map((r) => {
         const settledForRule = closingEntries
           .filter((e) => e.recurrenceRuleId === r.id && e.status === "SETTLED")
@@ -477,6 +506,14 @@ export class AnnualCycleService {
           subcategoryId: r.subcategoryId,
           calendarSpec: ruleRowToCalendarSpec(r),
           updatedAfterLastSettlement,
+          amountMode: (r.amountMode as CycleRuleInput["amountMode"]) ?? "FIXED",
+          indexPercentageBps: r.indexPercentageBps,
+          indexTargetType: r
+            .indexTargetType as CycleRuleInput["indexTargetType"],
+          indexBaseRecurrenceRuleId: r.indexBaseRecurrenceRuleId,
+          indexBaseCategoryId: r.indexBaseCategoryId,
+          indexBaseSubcategoryId: r.indexBaseSubcategoryId,
+          indexTargetLabel: ruleTargetLabels.get(r.id) ?? null,
         };
       });
 
@@ -541,6 +578,12 @@ export class AnnualCycleService {
           suggestionReasonCode: plan.suggestionReasonCode,
           suggestionExplanation: plan.suggestionExplanation,
           reviewStatus: plan.reviewStatus,
+          amountMode: plan.amountMode ?? "FIXED",
+          indexPercentageBps: plan.indexPercentageBps ?? null,
+          indexTargetType: plan.indexTargetType ?? null,
+          indexBaseRecurrenceRuleId: plan.indexBaseRecurrenceRuleId ?? null,
+          indexBaseCategoryId: plan.indexBaseCategoryId ?? null,
+          indexBaseSubcategoryId: plan.indexBaseSubcategoryId ?? null,
         });
 
         await tx.db.insert(annualBudgetItemMonths).values(
@@ -899,6 +942,14 @@ export class AnnualCycleService {
           );
       }
 
+      if (item.itemKind === "INCOME") {
+        await this.recalculateDependentIndexedBudgetItemsInTx(
+          tx,
+          nextCycle.id,
+          nextCycle.year,
+        );
+      }
+
       return await this.loadSingleBudgetItemDtoInTx(tx, itemId);
     });
   }
@@ -995,6 +1046,14 @@ export class AnnualCycleService {
         })),
       );
 
+      if (input.itemKind === "INCOME") {
+        await this.recalculateDependentIndexedBudgetItemsInTx(
+          tx,
+          nextCycle.id,
+          nextCycle.year,
+        );
+      }
+
       return await this.loadSingleBudgetItemDtoInTx(tx, itemId);
     });
   }
@@ -1055,6 +1114,14 @@ export class AnnualCycleService {
       await tx.db
         .delete(annualBudgetItems)
         .where(eq(annualBudgetItems.id, itemId));
+
+      if (item.itemKind === "INCOME") {
+        await this.recalculateDependentIndexedBudgetItemsInTx(
+          tx,
+          nextCycle.id,
+          nextCycle.year,
+        );
+      }
     });
   }
 
@@ -1182,7 +1249,18 @@ export class AnnualCycleService {
       let generatedEntriesCount = 0;
       let linkedCommitmentsCount = 0;
 
-      for (const item of reviewItems) {
+      const orderedReviewItems = [...reviewItems].sort((a, b) => {
+        const rank = (it: AnnualBudgetItemDto) =>
+          it.itemKind === "INCOME"
+            ? 0
+            : it.amountMode === "PERCENTAGE_OF_REVENUE"
+            ? 2
+            : 1;
+        return rank(a) - rank(b);
+      });
+      const incomeScopesForCascade: RevenueAffectedScope[] = [];
+
+      for (const item of orderedReviewItems) {
         if (item.reviewStatus === "EXCLUDED") continue;
 
         if (
@@ -1204,55 +1282,69 @@ export class AnnualCycleService {
             );
             generatedEntriesCount += gen.generatedCount;
 
-            // Apply per-month overrides confirmed during review without multiplying multi-occurrence rules
-            for (const m of item.months) {
-              const confirmedTotal = BigInt(m.confirmedAmountMinor);
-              const monthPrefix = `${year + 1}-${
-                String(m.monthNumber).padStart(2, "0")
-              }`;
-              const lastDay = daysInMonth(year + 1, m.monthNumber);
-              const monthEnd = `${monthPrefix}-${
-                String(lastDay).padStart(2, "0")
-              }`;
+            const shouldApplyMonthlyOverrides = !(
+              rule.entryKind === "EXPENSE" &&
+              rule.amountMode === "PERCENTAGE_OF_REVENUE" &&
+              item.reviewStatus !== "ADJUSTED"
+            );
 
-              const monthOccurrences = await tx.db
-                .select()
-                .from(financialEntries)
-                .where(
-                  and(
-                    eq(financialEntries.organizationId, tx.organizationId),
-                    eq(financialEntries.recurrenceRuleId, rule.id),
-                    inArray(financialEntries.status, ["PLANNED", "PENDING"]),
-                    gte(financialEntries.competenceDate, `${monthPrefix}-01`),
-                    lte(financialEntries.competenceDate, monthEnd),
-                  ),
-                )
-                .orderBy(
-                  asc(financialEntries.dueDate),
-                  asc(financialEntries.id),
-                );
+            if (shouldApplyMonthlyOverrides) {
+              // Apply per-month overrides confirmed during review without multiplying multi-occurrence rules
+              for (const m of item.months) {
+                const confirmedTotal = BigInt(m.confirmedAmountMinor);
+                const monthPrefix = `${year + 1}-${
+                  String(m.monthNumber).padStart(2, "0")
+                }`;
+                const lastDay = daysInMonth(year + 1, m.monthNumber);
+                const monthEnd = `${monthPrefix}-${
+                  String(lastDay).padStart(2, "0")
+                }`;
 
-              if (monthOccurrences.length === 0) continue;
+                const monthOccurrences = await tx.db
+                  .select()
+                  .from(financialEntries)
+                  .where(
+                    and(
+                      eq(financialEntries.organizationId, tx.organizationId),
+                      eq(financialEntries.recurrenceRuleId, rule.id),
+                      inArray(financialEntries.status, ["PLANNED", "PENDING"]),
+                      gte(financialEntries.competenceDate, `${monthPrefix}-01`),
+                      lte(financialEntries.competenceDate, monthEnd),
+                    ),
+                  )
+                  .orderBy(
+                    asc(financialEntries.dueDate),
+                    asc(financialEntries.id),
+                  );
 
-              const quotas = monthOccurrences.length === 1
-                ? [confirmedTotal]
-                : InstallmentSplitter.splitMinor(
-                  confirmedTotal,
-                  monthOccurrences.length,
-                );
+                if (monthOccurrences.length === 0) continue;
 
-              for (let i = 0; i < monthOccurrences.length; i++) {
-                const occ = monthOccurrences[i];
-                const quota = quotas[i];
-                if (occ.plannedAmountMinor !== quota) {
-                  await tx.db
-                    .update(financialEntries)
-                    .set({
-                      plannedAmountMinor: quota,
-                      isRecurrenceOverride: quota !== rule.defaultAmountMinor,
-                      updatedAt: new Date(),
-                    })
-                    .where(eq(financialEntries.id, occ.id));
+                const quotas = monthOccurrences.length === 1
+                  ? [confirmedTotal]
+                  : InstallmentSplitter.splitMinor(
+                    confirmedTotal,
+                    monthOccurrences.length,
+                  );
+
+                for (let i = 0; i < monthOccurrences.length; i++) {
+                  const occ = monthOccurrences[i];
+                  const quota = quotas[i];
+                  if (occ.plannedAmountMinor !== quota) {
+                    const [updOcc] = await tx.db
+                      .update(financialEntries)
+                      .set({
+                        plannedAmountMinor: quota,
+                        isRecurrenceOverride: quota !== rule.defaultAmountMinor,
+                        updatedAt: new Date(),
+                      })
+                      .where(eq(financialEntries.id, occ.id))
+                      .returning();
+                    if (rule.entryKind === "INCOME" && updOcc) {
+                      incomeScopesForCascade.push(
+                        extractAffectedScopeFromEntry(updOcc),
+                      );
+                    }
+                  }
                 }
               }
             }
@@ -1312,11 +1404,26 @@ export class AnnualCycleService {
             });
           }
           if (manualValues.length > 0) {
-            await tx.db.insert(financialEntries).values(manualValues);
-            generatedEntriesCount += manualValues.length;
+            const insertedManual = await tx.db
+              .insert(financialEntries)
+              .values(manualValues)
+              .returning();
+            generatedEntriesCount += insertedManual.length;
+            if (entryKind === "INCOME") {
+              for (const ins of insertedManual) {
+                incomeScopesForCascade.push(extractAffectedScopeFromEntry(ins));
+              }
+            }
           }
         }
         // PLANNED_RESERVE items stay purely in annual_budget_items (never create EXPENSE entries — PD-04!)
+      }
+
+      if (incomeScopesForCascade.length > 0 && this.revenueIndexationPort) {
+        await this.revenueIndexationPort.recalculateForRevenueMutationInTx(
+          tx,
+          incomeScopesForCascade,
+        );
       }
 
       await this.audit.log(tx, {
@@ -1460,10 +1567,19 @@ export class AnnualCycleService {
       }
     }
 
+    const enrichedOpenObligations = this.revenueIndexationPort &&
+        openObligations.some((o) => o.amountMode === "PERCENTAGE_OF_REVENUE")
+      ? await this.revenueIndexationPort.enrichEntryDtosInTx(
+        tx,
+        openObligations,
+        today,
+      )
+      : openObligations.map((o) => toEntryDto(o, today));
+
     return {
       closingCycle: toCycleDto(closingCycle),
       nextCycle: toCycleDto(nextCycle),
-      openObligations: openObligations.map((o) => toEntryDto(o, today)),
+      openObligations: enrichedOpenObligations,
       items,
       summary: {
         projectedIncomeMinor: projectedIncome,
@@ -1473,6 +1589,175 @@ export class AnnualCycleService {
         projectedAnnualResultMinor: projectedIncome - projectedExpense,
       },
     };
+  }
+
+  private async recalculateDependentIndexedBudgetItemsInTx(
+    tx: TenantTransaction,
+    cycleId: string,
+    cycleYear: number,
+  ): Promise<void> {
+    const items = await tx.db
+      .select()
+      .from(annualBudgetItems)
+      .where(
+        and(
+          eq(annualBudgetItems.organizationId, tx.organizationId),
+          eq(annualBudgetItems.annualCycleId, cycleId),
+        ),
+      );
+    if (items.length === 0) return;
+
+    const dependentItems = items.filter((it) =>
+      it.amountMode === "PERCENTAGE_OF_REVENUE" &&
+      (it.reviewStatus === "PENDING_REVIEW" ||
+        it.reviewStatus === "ACCEPTED") &&
+      it.indexPercentageBps &&
+      it.indexTargetType
+    );
+    if (dependentItems.length === 0) return;
+
+    const allMonths = await tx.db
+      .select()
+      .from(annualBudgetItemMonths)
+      .where(
+        and(
+          eq(annualBudgetItemMonths.organizationId, tx.organizationId),
+          inArray(
+            annualBudgetItemMonths.budgetItemId,
+            items.map((i) => i.id),
+          ),
+        ),
+      );
+    const monthsByItem = new Map<
+      string,
+      Map<number, typeof annualBudgetItemMonths.$inferSelect>
+    >();
+    for (const m of allMonths) {
+      let map = monthsByItem.get(m.budgetItemId);
+      if (!map) {
+        map = new Map();
+        monthsByItem.set(m.budgetItemId, map);
+      }
+      map.set(m.monthNumber, m);
+    }
+
+    const ruleIds = [
+      ...new Set(
+        dependentItems
+          .map((d) => d.recurrenceRuleId)
+          .filter((v): v is string => Boolean(v)),
+      ),
+    ];
+    const ruleMap = new Map<string, typeof recurrenceRules.$inferSelect>();
+    if (ruleIds.length > 0) {
+      const rRows = await tx.db
+        .select()
+        .from(recurrenceRules)
+        .where(
+          and(
+            eq(recurrenceRules.organizationId, tx.organizationId),
+            inArray(recurrenceRules.id, ruleIds),
+          ),
+        );
+      for (const r of rRows) ruleMap.set(r.id, r);
+    }
+
+    const labelMap = this.revenueIndexationPort
+      ? await this.revenueIndexationPort.resolveRecurrenceTargetLabelsMapInTx(
+        tx,
+        dependentItems,
+      )
+      : new Map<string, string>();
+
+    const incomeItems = items.filter((it) =>
+      it.itemKind === "INCOME" && it.reviewStatus !== "EXCLUDED"
+    );
+    const yearStart = CivilDate.fromParts(cycleYear, 1, 1);
+    const yearEnd = CivilDate.fromParts(cycleYear, 12, 31);
+    const now = new Date();
+
+    for (const dep of dependentItems) {
+      const bps = dep.indexPercentageBps!;
+      const depRule = dep.recurrenceRuleId
+        ? ruleMap.get(dep.recurrenceRuleId)
+        : undefined;
+      const activeMonths = depRule
+        ? new Set(
+          generateRecurrenceSlots(
+            ruleRowToCalendarSpec(depRule),
+            yearStart,
+            yearEnd,
+          ).map((s) => s.competenceDate.month),
+        )
+        : new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+
+      const depCur = dep.currencyCode.trim();
+      const baseByMonth = new Map<number, bigint>();
+      const computedByMonth = new Map<number, bigint>();
+
+      for (let monthNum = 1; monthNum <= 12; monthNum++) {
+        if (!activeMonths.has(monthNum)) {
+          baseByMonth.set(monthNum, 0n);
+          computedByMonth.set(monthNum, 0n);
+          continue;
+        }
+        let baseMinor = 0n;
+        for (const inc of incomeItems) {
+          if (inc.currencyCode.trim() !== depCur) continue;
+          const matches = dep.indexTargetType === "RECURRENCE_RULE"
+            ? inc.recurrenceRuleId === dep.indexBaseRecurrenceRuleId
+            : inc.categoryId === dep.indexBaseCategoryId &&
+              (!dep.indexBaseSubcategoryId ||
+                inc.subcategoryId === dep.indexBaseSubcategoryId);
+          if (!matches) continue;
+          const mRow = monthsByItem.get(inc.id)?.get(monthNum);
+          baseMinor += mRow?.confirmedAmountMinor ?? 0n;
+        }
+        baseByMonth.set(monthNum, baseMinor);
+        computedByMonth.set(
+          monthNum,
+          computeIndexedAmountMinor(baseMinor, bps),
+        );
+      }
+
+      const depMonths = monthsByItem.get(dep.id);
+      for (let monthNum = 1; monthNum <= 12; monthNum++) {
+        const nextVal = computedByMonth.get(monthNum) ?? 0n;
+        const mRow = depMonths?.get(monthNum);
+        if (mRow) {
+          await tx.db
+            .update(annualBudgetItemMonths)
+            .set({
+              suggestedAmountMinor: nextVal,
+              confirmedAmountMinor: nextVal,
+            })
+            .where(eq(annualBudgetItemMonths.id, mRow.id));
+        }
+      }
+
+      let repMonth = 1;
+      for (let monthNum = 1; monthNum <= 12; monthNum++) {
+        if (activeMonths.has(monthNum)) {
+          repMonth = monthNum;
+          if ((baseByMonth.get(monthNum) ?? 0n) > 0n) break;
+        }
+      }
+      const explanation = formatIndexedCycleExplanationPT({
+        percentageBps: bps,
+        targetLabel: labelMap.get(dep.id) ?? "receita vinculada",
+        projectedBaseMinor: baseByMonth.get(repMonth) ?? 0n,
+        computedMonthlyMinor: computedByMonth.get(repMonth) ?? 0n,
+        currencyCode: depCur,
+      });
+
+      await tx.db
+        .update(annualBudgetItems)
+        .set({
+          suggestionExplanation: explanation,
+          updatedAt: now,
+        })
+        .where(eq(annualBudgetItems.id, dep.id));
+    }
   }
 
   private async findOpenObligationsInCycleInTx(
@@ -1525,6 +1810,14 @@ export class AnnualCycleService {
       )
       .orderBy(asc(annualBudgetItemMonths.monthNumber));
 
+    const labelMap = this.revenueIndexationPort &&
+        items.some((i) => i.amountMode === "PERCENTAGE_OF_REVENUE")
+      ? await this.revenueIndexationPort.resolveRecurrenceTargetLabelsMapInTx(
+        tx,
+        items,
+      )
+      : new Map<string, string>();
+
     return items.map((item) => ({
       id: item.id,
       organizationId: item.organizationId,
@@ -1548,6 +1841,14 @@ export class AnnualCycleService {
       suggestionExplanation: item.suggestionExplanation,
       adjustmentJustification: item.adjustmentJustification,
       reviewStatus: item.reviewStatus as AnnualBudgetItemDto["reviewStatus"],
+      amountMode: (item.amountMode as AnnualBudgetItemDto["amountMode"]) ??
+        "FIXED",
+      indexation: this.revenueIndexationPort
+        ? this.revenueIndexationPort.buildRecurrenceIndexationDto(
+          item,
+          labelMap,
+        )
+        : null,
       months: months
         .filter((m) => m.budgetItemId === item.id)
         .map((m) => ({
@@ -1574,6 +1875,14 @@ export class AnnualCycleService {
       .where(eq(annualBudgetItemMonths.budgetItemId, itemId))
       .orderBy(asc(annualBudgetItemMonths.monthNumber));
 
+    const labelMap = this.revenueIndexationPort &&
+        item.amountMode === "PERCENTAGE_OF_REVENUE"
+      ? await this.revenueIndexationPort.resolveRecurrenceTargetLabelsMapInTx(
+        tx,
+        [item],
+      )
+      : new Map<string, string>();
+
     return {
       id: item.id,
       organizationId: item.organizationId,
@@ -1597,6 +1906,14 @@ export class AnnualCycleService {
       suggestionExplanation: item.suggestionExplanation,
       adjustmentJustification: item.adjustmentJustification,
       reviewStatus: item.reviewStatus as AnnualBudgetItemDto["reviewStatus"],
+      amountMode: (item.amountMode as AnnualBudgetItemDto["amountMode"]) ??
+        "FIXED",
+      indexation: this.revenueIndexationPort
+        ? this.revenueIndexationPort.buildRecurrenceIndexationDto(
+          item,
+          labelMap,
+        )
+        : null,
       months: months.map((m) => ({
         id: m.id,
         monthNumber: m.monthNumber,

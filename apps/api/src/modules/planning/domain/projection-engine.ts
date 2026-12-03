@@ -2,9 +2,15 @@ import type {
   MonthlyProjectionPointDto,
   WhatIfAdjustmentDto,
 } from "@finance/contracts";
-import { divideBigIntRoundHalfUp, InstallmentSplitter } from "@finance/money";
+import {
+  computeIndexedAmountMinor,
+  divideBigIntRoundHalfUp,
+  InstallmentSplitter,
+} from "@finance/money";
+import { resolveRevenueEntryBaseContributionMinor } from "./revenue-indexation-engine.ts";
 
 export interface ProjectionEntryRecord {
+  readonly entryId?: string;
   readonly entryKind: "INCOME" | "EXPENSE";
   readonly originType: string;
   readonly status: string;
@@ -12,9 +18,17 @@ export interface ProjectionEntryRecord {
   readonly settledAmountMinor: bigint;
   readonly competenceDate: string; // YYYY-MM-DD
   readonly categoryId: string;
+  readonly subcategoryId?: string | null;
   readonly recurrenceRuleId: string | null;
   readonly commitmentId: string | null;
   readonly dreEligible: boolean;
+  readonly amountMode?: "FIXED" | "PERCENTAGE_OF_REVENUE";
+  readonly indexPercentageBps?: number | null;
+  readonly indexTargetType?: "ENTRY" | "RECURRENCE_RULE" | "CATEGORY" | null;
+  readonly indexBaseEntryId?: string | null;
+  readonly indexBaseRecurrenceRuleId?: string | null;
+  readonly indexBaseCategoryId?: string | null;
+  readonly indexBaseSubcategoryId?: string | null;
 }
 
 export interface ProjectionReserveBudgetRecord {
@@ -80,9 +94,21 @@ export function buildMonthlyProjections(params: {
     byRecurrenceSettled: Set<string>;
     byCategoryIncome: Map<string, bigint>;
     byCategoryExpense: Map<string, bigint>;
+    incomeBaseByRecurrence: Map<string, bigint>;
+    incomeBaseByCategory: Map<string, bigint>;
+    incomeBaseBySubcategory: Map<string, bigint>;
+    incomeEntries: ProjectionEntryRecord[];
+    recurrenceMetaByRuleId: Map<
+      string,
+      { categoryId: string; subcategoryId: string | null }
+    >;
+    indexedOpenExpenses: ProjectionEntryRecord[];
+    overriddenExpenseRuleIds: Set<string>;
+    overriddenExpenseCategoryIds: Set<string>;
   }
 
   const buckets = new Map<string, Bucket>();
+  const globalIncomeBaseByEntry = new Map<string, bigint>();
   for (const ym of monthsList) {
     buckets.set(ym, {
       realizedIncome: 0n,
@@ -99,6 +125,14 @@ export function buildMonthlyProjections(params: {
       byRecurrenceSettled: new Set(),
       byCategoryIncome: new Map(),
       byCategoryExpense: new Map(),
+      incomeBaseByRecurrence: new Map(),
+      incomeBaseByCategory: new Map(),
+      incomeBaseBySubcategory: new Map(),
+      incomeEntries: [],
+      recurrenceMetaByRuleId: new Map(),
+      indexedOpenExpenses: [],
+      overriddenExpenseRuleIds: new Set(),
+      overriddenExpenseCategoryIds: new Set(),
     });
   }
 
@@ -125,6 +159,10 @@ export function buildMonthlyProjections(params: {
           : e.plannedAmountMinor;
       }
       if (e.recurrenceRuleId) {
+        b.recurrenceMetaByRuleId.set(e.recurrenceRuleId, {
+          categoryId: e.categoryId,
+          subcategoryId: e.subcategoryId ?? null,
+        });
         if (e.status === "SETTLED") {
           b.byRecurrenceSettled.add(e.recurrenceRuleId);
         } else {
@@ -139,12 +177,43 @@ export function buildMonthlyProjections(params: {
         (b.byCategoryIncome.get(e.categoryId) ?? 0n) +
           (e.settledAmountMinor + remaining),
       );
+
+      const baseContrib = resolveRevenueEntryBaseContributionMinor(e);
+      b.incomeEntries.push(e);
+      if (e.entryId) {
+        globalIncomeBaseByEntry.set(e.entryId, baseContrib);
+      }
+      if (e.recurrenceRuleId) {
+        b.incomeBaseByRecurrence.set(
+          e.recurrenceRuleId,
+          (b.incomeBaseByRecurrence.get(e.recurrenceRuleId) ?? 0n) +
+            baseContrib,
+        );
+      }
+      b.incomeBaseByCategory.set(
+        e.categoryId,
+        (b.incomeBaseByCategory.get(e.categoryId) ?? 0n) + baseContrib,
+      );
+      if (e.subcategoryId) {
+        b.incomeBaseBySubcategory.set(
+          e.subcategoryId,
+          (b.incomeBaseBySubcategory.get(e.subcategoryId) ?? 0n) + baseContrib,
+        );
+      }
     } else {
       b.realizedExpense += e.settledAmountMinor;
       if (e.status === "PENDING" || e.status === "PARTIALLY_SETTLED") {
         b.committedExpense += remaining;
       } else if (e.status === "PLANNED") {
         b.plannedExpense += remaining;
+      }
+      if (
+        e.amountMode === "PERCENTAGE_OF_REVENUE" &&
+        e.indexPercentageBps &&
+        e.indexTargetType &&
+        (e.status === "PLANNED" || e.status === "PENDING")
+      ) {
+        b.indexedOpenExpenses.push(e);
       }
       if (e.originType === "COMMITMENT") {
         b.commitmentsExpense += e.status === "SETTLED"
@@ -199,24 +268,58 @@ export function buildMonthlyProjections(params: {
   }
 
   // Apply isolated What-If adjustments in memory
-  for (const adj of params.adjustments ?? []) {
+  const adjustmentsList = params.adjustments ?? [];
+  for (const adj of adjustmentsList) {
     const adjStart = adj.startYearMonth;
     const adjEnd = adj.endYearMonth ?? params.toYearMonth;
+    const payloadSubcatId = typeof adj.payload?.subcategoryId === "string"
+      ? adj.payload.subcategoryId
+      : null;
 
     if (adj.adjustmentType === "ADD_ONE_OFF") {
       const b = buckets.get(adjStart);
       if (b && adj.amountMinor !== null) {
         const amt = BigInt(adj.amountMinor);
-        if (adj.entryKind === "INCOME") b.plannedIncome += amt;
-        else b.plannedExpense += amt;
+        if (adj.entryKind === "INCOME") {
+          b.plannedIncome += amt;
+          if (adj.targetCategoryId) {
+            b.incomeBaseByCategory.set(
+              adj.targetCategoryId,
+              (b.incomeBaseByCategory.get(adj.targetCategoryId) ?? 0n) + amt,
+            );
+          }
+          if (payloadSubcatId) {
+            b.incomeBaseBySubcategory.set(
+              payloadSubcatId,
+              (b.incomeBaseBySubcategory.get(payloadSubcatId) ?? 0n) + amt,
+            );
+          }
+        } else {
+          b.plannedExpense += amt;
+        }
       }
     } else if (adj.adjustmentType === "ADD_RECURRENCE") {
       const amt = BigInt(adj.amountMinor ?? 0);
       for (const ym of monthsList) {
         if (ym < adjStart || ym > adjEnd) continue;
         const b = buckets.get(ym)!;
-        if (adj.entryKind === "INCOME") b.plannedIncome += amt;
-        else b.plannedExpense += amt;
+        if (adj.entryKind === "INCOME") {
+          b.plannedIncome += amt;
+          if (adj.targetCategoryId) {
+            b.incomeBaseByCategory.set(
+              adj.targetCategoryId,
+              (b.incomeBaseByCategory.get(adj.targetCategoryId) ?? 0n) + amt,
+            );
+          }
+          if (payloadSubcatId) {
+            b.incomeBaseBySubcategory.set(
+              payloadSubcatId,
+              (b.incomeBaseBySubcategory.get(payloadSubcatId) ?? 0n) + amt,
+            );
+          }
+        } else {
+          b.plannedExpense += amt;
+        }
       }
     } else if (adj.adjustmentType === "ADD_COMMITMENT") {
       const total = BigInt(adj.amountMinor ?? 0);
@@ -237,6 +340,20 @@ export function buildMonthlyProjections(params: {
           if (adj.entryKind === "INCOME") {
             b.plannedIncome += parts[i];
             b.commitmentsIncome += parts[i];
+            if (adj.targetCategoryId) {
+              b.incomeBaseByCategory.set(
+                adj.targetCategoryId,
+                (b.incomeBaseByCategory.get(adj.targetCategoryId) ?? 0n) +
+                  parts[i],
+              );
+            }
+            if (payloadSubcatId) {
+              b.incomeBaseBySubcategory.set(
+                payloadSubcatId,
+                (b.incomeBaseBySubcategory.get(payloadSubcatId) ?? 0n) +
+                  parts[i],
+              );
+            }
           } else {
             b.plannedExpense += parts[i];
             b.commitmentsExpense += parts[i];
@@ -253,6 +370,27 @@ export function buildMonthlyProjections(params: {
         const exp = b.byRecurrenceExpense.get(adj.targetRecurrenceRuleId) ?? 0n;
         b.plannedIncome -= inc;
         b.plannedExpense -= exp;
+        b.overriddenExpenseRuleIds.add(adj.targetRecurrenceRuleId);
+        if (inc !== 0n) {
+          b.incomeBaseByRecurrence.set(
+            adj.targetRecurrenceRuleId,
+            (b.incomeBaseByRecurrence.get(adj.targetRecurrenceRuleId) ?? 0n) -
+              inc,
+          );
+          const meta = b.recurrenceMetaByRuleId.get(adj.targetRecurrenceRuleId);
+          if (meta) {
+            b.incomeBaseByCategory.set(
+              meta.categoryId,
+              (b.incomeBaseByCategory.get(meta.categoryId) ?? 0n) - inc,
+            );
+            if (meta.subcategoryId) {
+              b.incomeBaseBySubcategory.set(
+                meta.subcategoryId,
+                (b.incomeBaseBySubcategory.get(meta.subcategoryId) ?? 0n) - inc,
+              );
+            }
+          }
+        }
       }
     } else if (
       adj.adjustmentType === "MODIFY_RECURRENCE" &&
@@ -265,14 +403,51 @@ export function buildMonthlyProjections(params: {
         const b = buckets.get(ym)!;
         if (b.byRecurrenceIncome.has(adj.targetRecurrenceRuleId)) {
           const prev = b.byRecurrenceIncome.get(adj.targetRecurrenceRuleId)!;
-          b.plannedIncome += newAmt - prev;
+          const delta = newAmt - prev;
+          b.plannedIncome += delta;
+          b.incomeBaseByRecurrence.set(
+            adj.targetRecurrenceRuleId,
+            (b.incomeBaseByRecurrence.get(adj.targetRecurrenceRuleId) ?? 0n) +
+              delta,
+          );
+          const meta = b.recurrenceMetaByRuleId.get(adj.targetRecurrenceRuleId);
+          if (meta) {
+            b.incomeBaseByCategory.set(
+              meta.categoryId,
+              (b.incomeBaseByCategory.get(meta.categoryId) ?? 0n) + delta,
+            );
+            if (meta.subcategoryId) {
+              b.incomeBaseBySubcategory.set(
+                meta.subcategoryId,
+                (b.incomeBaseBySubcategory.get(meta.subcategoryId) ?? 0n) +
+                  delta,
+              );
+            }
+          }
         } else if (b.byRecurrenceExpense.has(adj.targetRecurrenceRuleId)) {
           const prev = b.byRecurrenceExpense.get(adj.targetRecurrenceRuleId)!;
           b.plannedExpense += newAmt - prev;
+          b.overriddenExpenseRuleIds.add(adj.targetRecurrenceRuleId);
         } else if (!b.byRecurrenceSettled.has(adj.targetRecurrenceRuleId)) {
           // Only add projected amount if the rule has no settled occurrences already covering this month
-          if (adj.entryKind === "INCOME") b.plannedIncome += newAmt;
-          else b.plannedExpense += newAmt;
+          if (adj.entryKind === "INCOME") {
+            b.plannedIncome += newAmt;
+            b.incomeBaseByRecurrence.set(
+              adj.targetRecurrenceRuleId,
+              (b.incomeBaseByRecurrence.get(adj.targetRecurrenceRuleId) ??
+                0n) + newAmt,
+            );
+            if (adj.targetCategoryId) {
+              b.incomeBaseByCategory.set(
+                adj.targetCategoryId,
+                (b.incomeBaseByCategory.get(adj.targetCategoryId) ?? 0n) +
+                  newAmt,
+              );
+            }
+          } else {
+            b.plannedExpense += newAmt;
+            b.overriddenExpenseRuleIds.add(adj.targetRecurrenceRuleId);
+          }
         }
       }
     } else if (
@@ -287,10 +462,41 @@ export function buildMonthlyProjections(params: {
         const incBase = b.byCategoryIncome.get(adj.targetCategoryId) ?? 0n;
         const expBase = b.byCategoryExpense.get(adj.targetCategoryId) ?? 0n;
         if (incBase !== 0n) {
-          b.plannedIncome += divideBigIntRoundHalfUp(incBase * bps, 10_000n);
+          const deltaInc = divideBigIntRoundHalfUp(incBase * bps, 10_000n);
+          b.plannedIncome += deltaInc;
+          b.incomeBaseByCategory.set(
+            adj.targetCategoryId,
+            (b.incomeBaseByCategory.get(adj.targetCategoryId) ?? 0n) + deltaInc,
+          );
+          for (const e of b.incomeEntries) {
+            if (e.categoryId !== adj.targetCategoryId) continue;
+            const contrib = resolveRevenueEntryBaseContributionMinor(e);
+            if (contrib === 0n) continue;
+            const eDelta = divideBigIntRoundHalfUp(contrib * bps, 10_000n);
+            if (e.entryId) {
+              globalIncomeBaseByEntry.set(
+                e.entryId,
+                (globalIncomeBaseByEntry.get(e.entryId) ?? 0n) + eDelta,
+              );
+            }
+            if (e.recurrenceRuleId) {
+              b.incomeBaseByRecurrence.set(
+                e.recurrenceRuleId,
+                (b.incomeBaseByRecurrence.get(e.recurrenceRuleId) ?? 0n) +
+                  eDelta,
+              );
+            }
+            if (e.subcategoryId) {
+              b.incomeBaseBySubcategory.set(
+                e.subcategoryId,
+                (b.incomeBaseBySubcategory.get(e.subcategoryId) ?? 0n) + eDelta,
+              );
+            }
+          }
         }
         if (expBase !== 0n) {
           b.plannedExpense += divideBigIntRoundHalfUp(expBase * bps, 10_000n);
+          b.overriddenExpenseCategoryIds.add(adj.targetCategoryId);
         }
       }
     } else if (adj.adjustmentType === "ADD_PLANNED_RESERVE") {
@@ -299,6 +505,54 @@ export function buildMonthlyProjections(params: {
         if (ym < adjStart || ym > adjEnd) continue;
         const b = buckets.get(ym)!;
         b.plannedReserves += amt;
+      }
+    }
+  }
+
+  // Propagate simulated revenue changes to open revenue-indexed expenses (ADR-031, Cenário 08)
+  if (adjustmentsList.length > 0) {
+    for (const ym of monthsList) {
+      const b = buckets.get(ym)!;
+      for (const exp of b.indexedOpenExpenses) {
+        if (
+          exp.recurrenceRuleId &&
+          b.overriddenExpenseRuleIds.has(exp.recurrenceRuleId)
+        ) {
+          continue;
+        }
+        if (b.overriddenExpenseCategoryIds.has(exp.categoryId)) {
+          continue;
+        }
+
+        let simBase = 0n;
+        if (exp.indexTargetType === "ENTRY" && exp.indexBaseEntryId) {
+          simBase = globalIncomeBaseByEntry.get(exp.indexBaseEntryId) ?? 0n;
+        } else if (
+          exp.indexTargetType === "RECURRENCE_RULE" &&
+          exp.indexBaseRecurrenceRuleId
+        ) {
+          simBase =
+            b.incomeBaseByRecurrence.get(exp.indexBaseRecurrenceRuleId) ?? 0n;
+        } else if (
+          exp.indexTargetType === "CATEGORY" && exp.indexBaseCategoryId
+        ) {
+          simBase = exp.indexBaseSubcategoryId
+            ? (b.incomeBaseBySubcategory.get(exp.indexBaseSubcategoryId) ?? 0n)
+            : (b.incomeBaseByCategory.get(exp.indexBaseCategoryId) ?? 0n);
+        }
+
+        const simAmt = computeIndexedAmountMinor(
+          simBase,
+          exp.indexPercentageBps!,
+        );
+        const diff = simAmt - exp.plannedAmountMinor;
+        if (diff !== 0n) {
+          if (exp.status === "PENDING" || exp.status === "PARTIALLY_SETTLED") {
+            b.committedExpense += diff;
+          } else {
+            b.plannedExpense += diff;
+          }
+        }
       }
     }
   }
