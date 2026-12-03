@@ -1,0 +1,190 @@
+@import "tailwindcss";
+@import "./tokens.css";
+
+@layer base {
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 20px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+    border-color: var(--border-hairline);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--accent-link);
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.font-mono-ledger {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums lining-nums zero;
+}
+
+.ledger-input {
+  width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-input);
+  border-radius: var(--radius-sm);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 14px;
+  line-height: 20px;
+  transition: border-color var(--duration-fast) var(--ease-precision),
+    background-color var(--duration-fast) var(--ease-precision);
+}
+
+.ledger-input:hover:not(:disabled) {
+  border-color: var(--text-secondary);
+}
+
+.ledger-input:disabled,
+.ledger-input[readonly] {
+  background-color: var(--bg-surface-subtle);
+  color: var(--text-secondary);
+  cursor: default;
+}
+
+.ledger-input::placeholder {
+  color: var(--text-muted);
+}
+
+@keyframes drawer-slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes sheet-slide-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes row-highlight-fade {
+  0% {
+    background-color: var(--accent-primary-subtle);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+.animate-drawer-right {
+  animation: drawer-slide-in-right var(--duration-base) var(--ease-precision) both;
+}
+
+.animate-sheet-up {
+  animation: sheet-slide-in-up var(--duration-base) var(--ease-precision) both;
+}
+
+.animate-row-settled {
+  animation: row-highlight-fade 600ms var(--ease-precision);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+
+  html,
+  body {
+    background-color: #ffffff !important;
+    color: #0f172a !important;
+    font-size: 11px !important;
+    line-height: 1.45 !important;
+  }
+
+  [data-no-print="true"] {
+    display: none !important;
+  }
+
+  body.is-printing-report > #root {
+    display: none !important;
+  }
+
+  body.is-printing-report > .print-dialog-shell {
+    position: static !important;
+    display: block !important;
+  }
+
+  .print-only-block {
+    display: block !important;
+  }
+
+  .print-scroll-reset {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+
+  .print-dialog-shell {
+    position: static !important;
+    inset: auto !important;
+    padding: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .print-paper-surface {
+    border: none !important;
+    box-shadow: none !important;
+    max-width: none !important;
+    width: 100% !important;
+    max-height: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+
+  table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+  }
+
+  thead {
+    display: table-header-group !important;
+  }
+
+  tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+}

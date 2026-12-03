@@ -1,0 +1,133 @@
+:root {
+  color-scheme: light;
+
+  /* Surfaces (Light Mode - Ledger Paper) */
+  --bg-canvas: #f7f7f5;
+  --bg-surface: #ffffff;
+  --bg-surface-subtle: #f0f1ee;
+  --bg-surface-active: #e7e8e4;
+
+  /* Hairlines & Structural Borders */
+  --border-hairline: #e2e3de;
+  --border-strong: #c7c9c2;
+  --border-input: #828980;
+
+  /* Typography Ink */
+  --text-primary: #14171a;
+  --text-secondary: #4a525d;
+  --text-muted: #5d6672;
+
+  /* Institutional Brand Accent (Prussian Petrol) */
+  --accent-primary: #164e63;
+  --accent-primary-hover: #0f3a4a;
+  --accent-primary-subtle: #e6f0f3;
+  --accent-link: #164e63;
+  --accent-on-primary: #ffffff;
+
+  /* Financial Semantic Colors */
+  --semantic-income: #15693f;
+  --semantic-income-bg: #eaf4ee;
+  --semantic-income-border: #b9dec8;
+
+  --semantic-expense: #b42318;
+  --semantic-expense-bg: #fef2f2;
+  --semantic-expense-border: #f5c2c0;
+
+  --semantic-warning: #854000;
+  --semantic-warning-bg: #fff8eb;
+  --semantic-warning-border: #e8ba74;
+  --semantic-warning-accent: #b45309;
+
+  --flow-neutral: #334866;
+  --flow-neutral-bg: #edf1f7;
+  --flow-neutral-border: #c8d4e6;
+
+  /* What-If Simulation Surface (Etapa 3 - Verificado WCAG AA+) */
+  --sim-surface: #f4f6fa;
+  --sim-ink: #334866;
+  --sim-border: #5c7394;
+
+  /* Context Codification Tokens (Anti-Patrimonial Mix) */
+  --ctx-personal: #2b5b84;
+  --ctx-family: #246353;
+  --ctx-business: #544280;
+  --ctx-freelance: #854b14;
+  --ctx-other: #4a525d;
+  --ctx-consolidated: #14171a;
+
+  /* Elevation (Strict containment) */
+  --shadow-popover: 0 2px 6px rgba(20, 23, 26, 0.06), 0 0 0 1px var(--border-hairline);
+  --shadow-drawer: -8px 0 24px rgba(20, 23, 26, 0.10);
+  --shadow-modal: 0 12px 32px rgba(20, 23, 26, 0.14);
+  --overlay-backdrop: rgba(20, 23, 26, 0.28);
+
+  /* Radii */
+  --radius-xs: 3px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+
+  /* Typography */
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Motion */
+  --ease-precision: cubic-bezier(0.16, 1, 0.3, 1);
+  --duration-fast: 150ms;
+  --duration-base: 220ms;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  --bg-canvas: #0e1114;
+  --bg-surface: #15191e;
+  --bg-surface-subtle: #1c2128;
+  --bg-surface-active: #252b34;
+
+  --border-hairline: #282f38;
+  --border-strong: #39424f;
+  --border-input: #646f7c;
+
+  --text-primary: #eceff4;
+  --text-secondary: #a7b1be;
+  --text-muted: #8c96a5;
+
+  --accent-primary: #1b6a85;
+  --accent-primary-hover: #227e9d;
+  --accent-primary-subtle: #132d38;
+  --accent-link: #5bb5cf;
+  --accent-on-primary: #ffffff;
+
+  --semantic-income: #57c48b;
+  --semantic-income-bg: #13261d;
+  --semantic-income-border: #234735;
+
+  --semantic-expense: #f2746b;
+  --semantic-expense-bg: #2b1617;
+  --semantic-expense-border: #522729;
+
+  --semantic-warning: #f2b256;
+  --semantic-warning-bg: #291f12;
+  --semantic-warning-border: #594121;
+  --semantic-warning-accent: #d9821f;
+
+  --flow-neutral: #8ca8cc;
+  --flow-neutral-bg: #19222e;
+  --flow-neutral-border: #2c3b4f;
+
+  --sim-surface: #151c26;
+  --sim-ink: #8ca8cc;
+  --sim-border: #597294;
+
+  --ctx-personal: #6ba3d6;
+  --ctx-family: #57b599;
+  --ctx-business: #9d8cd6;
+  --ctx-freelance: #db9a58;
+  --ctx-other: #a7b1be;
+  --ctx-consolidated: #eceff4;
+
+  --shadow-popover: 0 4px 14px rgba(0, 0, 0, 0.36), 0 0 0 1px var(--border-hairline);
+  --shadow-drawer: -8px 0 28px rgba(0, 0, 0, 0.45);
+  --shadow-modal: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --overlay-backdrop: rgba(0, 0, 0, 0.52);
+}

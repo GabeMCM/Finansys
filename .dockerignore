@@ -1,0 +1,20 @@
+# Version control & governance
+.git
+.tasks
+docs
+
+# Dependencies & build artifacts (evita sobrescrever node_modules musl do Alpine com binários do host)
+**/node_modules
+apps/web/dist
+coverage
+
+# Environment & secrets
+.env
+.env.*
+
+# Runtime storage, backups & test temporaries
+apps/api/storage
+deploy/certs
+tmp
+*.log
+.DS_Store

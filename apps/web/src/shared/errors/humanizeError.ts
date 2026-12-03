@@ -1,0 +1,442 @@
+import type {
+  ApiErrorResponse,
+  ErrorCode,
+  FinancialWarning,
+} from "@finance/contracts";
+import { formatMinor } from "@/shared/money/moneyFormatters.ts";
+
+export interface HumanizedError {
+  message: string;
+  fieldErrors: Record<string, string>;
+}
+
+const ERROR_MESSAGES: Record<ErrorCode, string> = {
+  VALIDATION_ERROR:
+    "Revise os campos destacados antes de continuar.",
+  UNAUTHORIZED:
+    "Suas credenciais não conferem ou sua sessão foi encerrada. Entre novamente.",
+  TOKEN_EXPIRED:
+    "Sua sessão expirou por segurança. Entre novamente para continuar.",
+  FORBIDDEN:
+    "Você não possui permissão para realizar esta ação neste contexto financeiro.",
+  NOT_FOUND:
+    "O registro solicitado não está disponível neste ambiente ou não foi encontrado.",
+  CONFLICT:
+    "Já existe um cadastro com estas informações. Verifique os dados e tente novamente.",
+  CONFLICTING_STATE:
+    "Esta movimentação mudou de estado recentemente. Atualize os dados e tente novamente.",
+  BUSINESS_RULE_VIOLATION:
+    "Não foi possível concluir a operação pelas regras financeiras deste contexto.",
+  INTERCONTEXT_DESCRIPTION_REQUIRED:
+    "Transferências entre contextos diferentes exigem descrição ou motivo para manter a rastreabilidade patrimonial.",
+  ACCOUNT_ARCHIVED:
+    "Esta conta está arquivada e não aceita novos lançamentos. Selecione uma conta ativa.",
+  CONTEXT_ARCHIVED:
+    "Este contexto financeiro está arquivado. Reative-o nas configurações ou escolha outro contexto.",
+  IMMUTABLE_SETTLED_ENTRY:
+    "Lançamentos já liquidados não podem ser excluídos ou alterados diretamente. Utilize Estorno ou Conciliação.",
+  NEGATIVE_OR_ZERO_AMOUNT:
+    "Informe um valor maior que zero para concluir esta operação.",
+  CURRENCY_MISMATCH:
+    "A moeda selecionada não corresponde à moeda da conta. Ajuste a moeda ou informe a conversão.",
+  EXCHANGE_RATE_NOT_FOUND:
+    "Não encontramos cotação automática para esta data. Informe manualmente a taxa negociada para continuar.",
+  SYSTEM_CATEGORY_IMMUTABLE:
+    "Esta é uma categoria padrão do sistema e não pode ser removida ou desativada.",
+  OWNER_ROLE_IMMUTABLE:
+    "O perfil do proprietário principal da organização não pode ser rebaixado.",
+  CLOSED_CYCLE_MODIFICATION_DENIED:
+    "O ciclo anual desta competência está fechado. Para preservar o histórico, novos lançamentos ou alterações exigem permissão administrativa elevada.",
+  CLOSED_CYCLE_JUSTIFICATION_REQUIRED:
+    "Esta competência pertence a um ciclo anual fechado. Informe o motivo da intervenção excepcional (mínimo de 5 caracteres) para registrar na auditoria.",
+  ANNUAL_CYCLE_ALREADY_EXISTS:
+    "Já existe um ciclo anual cadastrado para este ano neste contexto financeiro.",
+  ANNUAL_CYCLE_NOT_CLOSABLE:
+    "Este ciclo anual ainda não pode ser encerrado ou já foi fechado anteriormente. Atualize os dados e tente novamente.",
+  RECURRENCE_IMMUTABLE_HISTORY:
+    "Ocorrências já liquidadas ou canceladas não podem ser alteradas por edição em série. Edite apenas as ocorrências futuras ou faça um estorno no extrato.",
+  COMMITMENT_ALREADY_SETTLED:
+    "Este compromisso já foi quitado ou encerrado e não aceita novas alterações ou renegociações.",
+  SIMULATION_ALREADY_PROMOTED:
+    "Esta simulação já foi efetivada no planejamento oficial. Crie um novo cenário caso deseje testar outras hipóteses.",
+  RESERVE_INSUFFICIENT_BALANCE:
+    "Saldo insuficiente nesta reserva financeira para completar o resgate ou utilização solicitada.",
+  RESERVE_NON_ZERO_BALANCE:
+    "Esta reserva ainda possui saldo acumulado. Devolva o saldo restante ao Saldo Livre antes de concluí-la ou cancelá-la.",
+  RESERVE_IMMUTABLE_STATE:
+    "Esta reserva já foi concluída ou cancelada e não aceita novas movimentações ou alterações.",
+  RESERVE_ACCOUNT_CURRENCY_MISMATCH:
+    "A moeda da reserva vinculada deve ser exatamente a mesma da conta bancária selecionada.",
+  RESERVE_CONTEXT_MISMATCH:
+    "A conta ou lançamento selecionado não pertence ao mesmo contexto financeiro desta reserva.",
+  ACCOUNT_HAS_ACTIVE_RESERVES:
+    "Não é possível arquivar esta conta enquanto houver reservas financeiras ativas vinculadas a ela. Reatribua ou encerre as reservas primeiro.",
+  CREDIT_CARD_BLOCKED_OR_CANCELLED:
+    "Este cartão está bloqueado ou cancelado e não aceita novas compras. Desbloqueie o cartão ou selecione outro cartão ativo; faturas já existentes continuam liberadas para pagamento.",
+  INVOICE_IMMUTABLE_STATE:
+    "Esta fatura já foi fechada, paga ou rolada e não permite alterações diretas. Para compras retroativas, reabra a fatura fechada ainda não paga ou utilize Estorno / Crédito na fatura aberta atual.",
+  INVOICE_PAYMENT_EXCEEDS_DUE:
+    "O valor informado para pagamento é maior do que o saldo pendente desta fatura. Ajuste o valor antes de confirmar.",
+  INVOICE_ALREADY_ROLLED_OVER:
+    "O saldo restante desta fatura já foi transferido para a fatura seguinte.",
+  INVOICE_CANNOT_REOPEN:
+    "Não é possível reabrir uma fatura que já recebeu pagamentos ou rolagem. Caso precise ajustar valores, estorne o pagamento primeiro ou lance o ajuste na fatura aberta atual.",
+  INSTALLMENT_NOT_ANTICIPATABLE:
+    "Apenas parcelas futuras pertencentes a faturas ainda abertas podem ser antecipadas.",
+  PAYLOAD_TOO_LARGE:
+    "O conteúdo ou arquivo enviado ultrapassa o limite máximo permitido.",
+  PASSWORD_CHANGE_REQUIRED:
+    "Por segurança, defina sua senha definitiva de primeiro acesso antes de continuar.",
+  INVALID_RECOVERY_CODE:
+    "Código pessoal de recuperação inválido, já utilizado ou incorreto. Verifique os caracteres e tente novamente.",
+  RATE_LIMITED:
+    "Muitas tentativas em sequência. Aguarde alguns instantes antes de tentar novamente.",
+  INTERNAL_ERROR:
+    "Não foi possível completar sua solicitação agora. Tente novamente em instantes.",
+};
+
+const FIELD_REASON_PT: Record<string, string> = {
+  required: "Preenchimento obrigatório.",
+  invalid_type: "Formato inválido neste campo.",
+  too_small: "O valor informado é menor que o permitido.",
+  too_big: "O valor informado ultrapassa o limite permitido.",
+  invalid_string: "Verifique o texto informado neste campo.",
+  invalid_date: "Informe uma data válida.",
+};
+
+const TECHNICAL_PATTERN =
+  /(\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b(?:4\d{2}|5\d{2})\b|ERR_[A-Z0-9_]+|ECONNREFUSED|ENOTFOUND|TypeError|SyntaxError|ReferenceError|ZodError|stacktrace|Failed to fetch|NetworkError|JSON\.parse|UNPROCESSABLE|INTERNAL_SERVER|SQLSTATE|\b(?:PARTIALLY_SETTLED|BIWEEKLY_14D|SEMI_MONTHLY|CONTINUOUS_VARIABLE|FIXED_CONTRACT|ANNUAL_PERIODIC|PLANNED_RESERVE|ONLY_THIS|THIS_AND_FUTURE|ENTIRE_RULE|LIMITED_COMMITMENT|COMMITMENT_CARRYOVER|LAST_CALENDAR_DAY|LAST_BUSINESS_DAY|PREVIOUS_FRIDAY|NEXT_MONDAY|RETURN_TO_FREE|EXPENSE_UTILIZATION|INVOICE_UTILIZATION|INVOICE_PAYMENT|UNCOVERED_RESERVE_ACCOUNT|UNCOVERED_RESERVE_CONTEXT|RESERVE_REVERSAL_LINKED_ENTRY|RESERVE_INSUFFICIENT_BALANCE|RESERVE_NON_ZERO_BALANCE|RESERVE_IMMUTABLE_STATE|RESERVE_ACCOUNT_CURRENCY_MISMATCH|RESERVE_CONTEXT_MISMATCH|ACCOUNT_HAS_ACTIVE_RESERVES|RETURN_TO_FREE_BEFORE_CLOSE|CREDIT_CARD_BLOCKED_OR_CANCELLED|INVOICE_IMMUTABLE_STATE|INVOICE_PAYMENT_EXCEEDS_DUE|INVOICE_ALREADY_ROLLED_OVER|INVOICE_CANNOT_REOPEN|INSTALLMENT_NOT_ANTICIPATABLE|CREDIT_CARD_LIMIT_EXCEEDED|PARTIALLY_PAID|ROLLED_OVER|PURCHASE_INSTALLMENT|FX_ADJUSTMENT|ROLLOVER_PRINCIPAL|ROLLOVER_CHARGE|ANTICIPATION_DISCOUNT|CREDIT_CARRYOVER|CREDIT_CARRYOVER_TRANSFER|NEXT_OPEN|EXACT_OR_ERROR|GROSS_REVENUE|REVENUE_DEDUCTION|FINANCIAL_INCOME|OPERATIONAL_FIXED|OPERATIONAL_VARIABLE|FINANCIAL_EXPENSE|EFFECTIVE_COMPETENCE|SETTLED_ONLY|HISTORICAL_PERIOD|CONSTANT_AS_OF|BUDGET_WARNING_85|BUDGET_EXCEEDED_100|NEGATIVE_CASH_RISK|CASH_FLOW_REALIZED|CASH_FLOW_PROJECTED|REPORT_EXPORTED|COST_CENTER_CREATED|COST_CENTER_UPDATED|PAYLOAD_TOO_LARGE|PASSWORD_CHANGE_REQUIRED|INVALID_RECOVERY_CODE|FX_RATE_MISSING|FIRST_ACCESS_PASSWORD_CHANGE|INVITATION_LINK_REQUIRED|DIRECT_CREATED|ADMIN_LINK|LOCAL_CLI|MEMBER_DIRECT_CREATED|FIRST_ACCESS_PASSWORD_COMPLETED|RECOVERY_CODES_GENERATED|RECOVERY_CODES_REGENERATED|PASSWORD_RESET_BY_RECOVERY_CODE|MEMBER_PASSWORD_RESET_LINK_ISSUED|EMERGENCY_LOCAL_RESET_LINK_ISSUED|REFRESH_TOKEN_REUSE_DETECTED)\b)/i;
+
+/**
+ * Garante que nenhum código técnico, status HTTP, stacktrace ou UUID bruto chegue ao usuário final.
+ */
+export function sanitizeUserMessage(
+  candidate: string | undefined | null,
+  fallback: string,
+): string {
+  if (!candidate) return fallback;
+  const trimmed = candidate.trim();
+  if (!trimmed || TECHNICAL_PATTERN.test(trimmed)) {
+    return fallback;
+  }
+  // Evita mensagens totalmente em inglês vindas de validações genéricas
+  if (
+    /^(Invalid|Expected|Required|String must|Number must|Cannot )/i.test(
+      trimmed,
+    )
+  ) {
+    return fallback;
+  }
+  return trimmed;
+}
+
+export function mapFieldReason(reason: string): string {
+  const normalized = reason.trim().toLowerCase();
+  if (FIELD_REASON_PT[normalized]) {
+    return FIELD_REASON_PT[normalized];
+  }
+  return sanitizeUserMessage(reason, "Verifique o valor informado neste campo.");
+}
+
+export function humanizeApiError(payload: unknown): HumanizedError {
+  if (
+    payload &&
+    typeof payload === "object" &&
+    "error" in payload &&
+    payload.error &&
+    typeof payload.error === "object"
+  ) {
+    const err = (payload as ApiErrorResponse).error;
+    const baseMessage = err.code && err.code in ERROR_MESSAGES
+      ? ERROR_MESSAGES[err.code]
+      : ERROR_MESSAGES.INTERNAL_ERROR;
+
+    const fieldErrors: Record<string, string> = {};
+    if (Array.isArray(err.details)) {
+      for (const detail of err.details) {
+        if (detail.field) {
+          fieldErrors[detail.field] = mapFieldReason(detail.reason);
+        }
+      }
+    }
+
+    // Para códigos de regra de negócio específicos, preferimos nossa mensagem curada em PT-BR
+    const preferCurated = err.code !== "VALIDATION_ERROR" &&
+      err.code !== "BUSINESS_RULE_VIOLATION";
+    const resolvedMessage = preferCurated
+      ? baseMessage
+      : sanitizeUserMessage(err.message, baseMessage);
+
+    return {
+      message: resolvedMessage,
+      fieldErrors,
+    };
+  }
+
+  return {
+    message:
+      "Não foi possível conectar ao serviço financeiro neste momento. Verifique sua conexão e tente novamente.",
+    fieldErrors: {},
+  };
+}
+
+export function humanizeUnknownError(error: unknown): HumanizedError {
+  if (error instanceof AppUiError) {
+    return {
+      message: error.message,
+      fieldErrors: error.fieldErrors,
+    };
+  }
+  return {
+    message:
+      "Não foi possível concluir esta ação agora. Verifique sua conexão e tente novamente.",
+    fieldErrors: {},
+  };
+}
+
+export class AppUiError extends Error {
+  readonly fieldErrors: Record<string, string>;
+  readonly isAuthRequired: boolean;
+  readonly isForbidden: boolean;
+
+  constructor(
+    message: string,
+    options?: {
+      fieldErrors?: Record<string, string>;
+      isAuthRequired?: boolean;
+      isForbidden?: boolean;
+    },
+  ) {
+    super(message);
+    this.name = "AppUiError";
+    this.fieldErrors = options?.fieldErrors ?? {};
+    this.isAuthRequired = options?.isAuthRequired ?? false;
+    this.isForbidden = options?.isForbidden ?? false;
+  }
+}
+
+export function humanizeWarningText(
+  warning: FinancialWarning,
+  contextName?: string,
+  accountName?: string,
+  formattedDeficit?: string,
+): string {
+  switch (warning.code) {
+    case "UNCOVERED_RESERVE_ACCOUNT": {
+      const target = accountName ? `da conta "${accountName}"` : "da conta vinculada";
+      const deficitText = formattedDeficit ? ` (déficit de ${formattedDeficit})` : "";
+      return `O saldo real ${target} ficou abaixo das reservas vinculadas${deficitText}. Os lançamentos reais continuam liberados.`;
+    }
+    case "UNCOVERED_RESERVE_CONTEXT": {
+      const target = contextName ? `no contexto "${contextName}"` : "neste contexto";
+      const deficitText = formattedDeficit ? ` de ${formattedDeficit}` : "";
+      return `A liquidez das contas disponíveis ${target} está abaixo do total acumulado em reservas (déficit${deficitText}).`;
+    }
+    case "FX_FALLBACK_HOLIDAY":
+      return "Data sem pregão bancário — utilizando a última cotação útil disponível.";
+    case "FX_RATE_MISSING": {
+      const from = typeof warning.metadata?.fromCurrencyCode === "string"
+        ? warning.metadata.fromCurrencyCode
+        : warning.currencyCode;
+      const to = typeof warning.metadata?.toCurrencyCode === "string"
+        ? warning.metadata.toCurrencyCode
+        : undefined;
+      const refDate = typeof warning.metadata?.referenceDate === "string"
+        ? warning.metadata.referenceDate
+        : undefined;
+      const origMinor = typeof warning.metadata?.originalAmountMinor === "number" &&
+          from
+        ? formatMinor(warning.metadata.originalAmountMinor, from)
+        : undefined;
+      if (from && to) {
+        const dateSuffix = refDate
+          ? ` em ${refDate.split("-").reverse().join("/")}`
+          : "";
+        const valText = origMinor ? ` O valor original de ${origMinor} não foi somado ao total em ${to}.` : "";
+        return `Sem cotação de ${from} para ${to}${dateSuffix}.${valText} Cadastre a taxa em Moedas e Cotações.`;
+      }
+      return "Falta cotação cambial para converter parte dos saldos. Os valores originais foram preservados sem conversão 1:1; cadastre a taxa em Moedas e Cotações.";
+    }
+    case "VARIANCE_EXEDS_THRESHOLD" as FinancialWarning["code"]:
+    case "VARIANCE_EXCEEDS_THRESHOLD":
+      return "O valor realizado apresentou variação relevante em relação ao valor planejado original.";
+    case "RECURRENCE_DEVIATION_DETECTED":
+      return "Detectamos variação recorrente de pelo menos 10% nas últimas ocorrências liquidadas. Revise a regra na tela de Recorrências para atualizar os próximos meses.";
+    case "RESERVE_REVERSAL_LINKED_ENTRY":
+      return "Movimentação da reserva estornada. Caso queira desfazer o pagamento no extrato real, acesse o lançamento vinculado e realize o estorno por lá.";
+    case "CREDIT_CARD_LIMIT_EXCEEDED": {
+      const cardNameRaw = typeof warning.metadata?.cardName === "string"
+        ? warning.metadata.cardName.trim()
+        : "";
+      const cardLabel = cardNameRaw ? ` "${cardNameRaw}"` : "";
+      const computedDeficit = formattedDeficit ??
+        (warning.deficitMinor !== undefined && warning.currencyCode
+          ? formatMinor(Math.abs(warning.deficitMinor), warning.currencyCode)
+          : undefined);
+      const deficitText = computedDeficit ? ` em ${computedDeficit}` : "";
+      return `Limite do cartão${cardLabel} excedido${deficitText}. A compra foi registrada normalmente sem bloqueio.`;
+    }
+    default:
+      return sanitizeUserMessage(
+        warning.message,
+        "Atenção: revise os saldos e condições desta operação.",
+      );
+  }
+}
+
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  ORGANIZATION_REGISTERED: "Organização e ambiente inicial criados",
+  USER_REGISTERED: "Cadastro de organização e conta inicial",
+  USER_LOGGED_IN: "Acesso realizado na plataforma",
+  LOGIN_SUCCESS: "Acesso à plataforma",
+  LOGIN_FAILED: "Tentativa de acesso com credenciais inválidas",
+  PASSWORD_CHANGED: "Senha de acesso alterada",
+  ORGANIZATION_SWITCHED: "Alternância de organização",
+  ORGANIZATION_SETTINGS_UPDATED: "Configurações da organização atualizadas",
+  ORGANIZATION_UPDATED: "Configurações da organização atualizadas",
+  INVITATION_CREATED: "Convite enviado a membro",
+  INVITATION_ACCEPTED: "Convite aceito por membro",
+  INVITATION_REVOKED: "Convite cancelado",
+  MEMBER_PERMISSIONS_UPDATED: "Permissões de membro atualizadas",
+  MEMBER_STATUS_UPDATED: "Situação de acesso do membro alterada",
+  CONTEXT_CREATED: "Contexto financeiro criado",
+  CONTEXT_UPDATED: "Contexto financeiro atualizado",
+  CONTEXT_ARCHIVED: "Contexto financeiro arquivado",
+  CONTEXT_RESTORED: "Contexto financeiro reativado",
+  CATEGORY_CREATED: "Categoria criada",
+  CATEGORY_UPDATED: "Categoria atualizada",
+  ACCOUNT_CREATED: "Conta financeira cadastrada",
+  ACCOUNT_UPDATED: "Dados da conta atualizados",
+  ACCOUNT_ARCHIVED: "Conta financeira arquivada",
+  ACCOUNT_RESTORED: "Conta financeira reativada",
+  ENTRY_CREATED: "Lançamento registrado",
+  ENTRY_UPDATED: "Lançamento atualizado",
+  ENTRY_SETTLED: "Liquidação de lançamento registrada",
+  ENTRY_REVERSED: "Estorno de movimentação registrado",
+  ENTRY_CANCELLED: "Lançamento cancelado",
+  ENTRY_ATTACHMENT_UPLOADED: "Comprovante anexado ao lançamento",
+  TRANSFER_CREATED: "Transferência registrada",
+  TRANSFER_REVERSED: "Transferência estornada",
+  RECONCILIATION_CONFIRMED: "Conciliação bancária confirmada",
+  CUSTOM_EXCHANGE_RATE_UPSERTED: "Cotação personalizada registrada",
+  EXCHANGE_RATE_CUSTOM_SAVED: "Cotação personalizada registrada",
+  EXCHANGE_RATES_SYNCED: "Cotações diárias sincronizadas",
+  RECURRENCE_RULE_CREATED: "Regra de recorrência criada",
+  RECURRENCE_RULE_UPDATED: "Regra de recorrência atualizada",
+  RECURRENCE_RULE_PAUSED: "Regra de recorrência pausada",
+  RECURRENCE_RULE_RESUMED: "Regra de recorrência retomada",
+  RECURRENCE_RULE_ENDED: "Regra de recorrência encerrada",
+  OCCURRENCE_EDITED_IN_SCOPE: "Ocorrência recorrente ajustada",
+  OCCURRENCE_CONFIRMED_PENDING: "Ocorrência confirmada como pendente",
+  RECURRENCE_DEVIATION_APPLIED: "Ajuste por desvio recorrente aplicado",
+  OPERATIONAL_WINDOW_PROMOTED: "Ocorrências promovidas à janela operacional",
+  ANNUAL_CYCLE_CREATED: "Ciclo anual criado",
+  ANNUAL_CYCLE_CLOSED: "Fechamento do ciclo anual concluído",
+  ANNUAL_CYCLE_ACTIVATED: "Novo ciclo anual ativado",
+  CLOSED_CYCLE_INTERVENTION: "Intervenção excepcional em ciclo fechado",
+  COMMITMENT_CREATED: "Compromisso limitado cadastrado",
+  COMMITMENT_INSTALLMENTS_ANTICIPATED:
+    "Parcelas de compromisso antecipadas",
+  COMMITMENT_EARLY_PAYOFF: "Quitação antecipada de compromisso registrada",
+  COMMITMENT_RENEGOTIATED: "Compromisso limitado renegociado",
+  COMMITMENT_CANCELLED: "Compromisso limitado cancelado",
+  SIMULATION_PROMOTED: "Simulação efetivada no planejamento oficial",
+  RESERVE_CREATED: "Reserva financeira criada",
+  RESERVE_UPDATED: "Reserva financeira atualizada",
+  RESERVE_COMPLETED: "Reserva financeira concluída",
+  RESERVE_CANCELLED: "Reserva financeira cancelada",
+  RESERVE_CONTRIBUTION_CREATED: "Aporte registrado na reserva",
+  RESERVE_REDEEMED: "Devolução da reserva ao Saldo Livre",
+  RESERVE_EXPENSE_UTILIZED: "Reserva utilizada para quitar despesa",
+  RESERVE_MOVEMENT_REVERSED: "Movimento de reserva estornado",
+  RESERVE_SCHEDULE_CREATED: "Cronograma recorrente de reserva criado",
+  RESERVE_SCHEDULE_UPDATED: "Cronograma recorrente de reserva atualizado",
+  RESERVE_SCHEDULE_STATUS_UPDATED:
+    "Situação do cronograma de reserva alterada",
+  RESERVE_SCHEDULE_CONFIRMED: "Aporte programado de reserva confirmado",
+  RESERVE_SCHEDULE_SKIPPED: "Aporte programado do mês pulado",
+  CREDIT_CARD_CREATED: "Cartão de crédito cadastrado",
+  CREDIT_CARD_UPDATED: "Cartão de crédito atualizado",
+  CREDIT_CARD_STATUS_CHANGED: "Situação do cartão alterada",
+  CREDIT_CARD_PURCHASE_CREATED: "Compra no cartão registrada",
+  CREDIT_CARD_PURCHASE_CANCELLED: "Compra no cartão cancelada",
+  CREDIT_CARD_PURCHASE_REFUNDED: "Estorno de compra no cartão registrado",
+  CREDIT_CARD_INSTALLMENTS_ANTICIPATED: "Parcelas do cartão antecipadas",
+  CREDIT_CARD_INVOICE_CLOSED: "Fatura de cartão fechada",
+  CREDIT_CARD_INVOICE_REOPENED: "Fatura de cartão reaberta",
+  CREDIT_CARD_FX_RECONCILED: "Conferência cambial da fatura aplicada",
+  CREDIT_CARD_INVOICE_CREDIT_CREATED: "Crédito ou reembolso lançado na fatura",
+  CREDIT_CARD_INVOICE_PAID: "Pagamento de fatura registrado",
+  CREDIT_CARD_INVOICE_ROLLED_OVER: "Rolagem de saldo da fatura confirmada",
+  CREDIT_CARD_PAYMENT_REVERSED: "Pagamento de fatura estornado",
+  INVOICE_CLOSED: "Fatura de cartão fechada",
+  INVOICE_REOPENED: "Fatura de cartão reaberta",
+  INVOICE_PAID: "Pagamento de fatura registrado",
+  INVOICE_ROLLED_OVER: "Rolagem de saldo da fatura confirmada",
+  INSTALLMENTS_ANTICIPATED: "Parcelas do cartão antecipadas",
+  PURCHASE_REFUNDED: "Estorno de compra no cartão registrado",
+  INVOICE_FX_RECONCILED: "Conferência cambial da fatura aplicada",
+  INVOICE_PAYMENT_REVERSED: "Pagamento de fatura estornado",
+  COST_CENTER_CREATED: "Centro de custo cadastrado",
+  COST_CENTER_UPDATED: "Centro de custo atualizado",
+  REPORT_EXPORTED: "Exportação de relatório executivo",
+  MEMBER_DIRECT_CREATED: "Acesso direto de membro criado com senha temporária",
+  FIRST_ACCESS_PASSWORD_COMPLETED:
+    "Troca obrigatória de senha de 1º acesso concluída",
+  RECOVERY_CODES_GENERATED: "Códigos pessoais de recuperação emitidos",
+  RECOVERY_CODES_REGENERATED: "Novo lote de 6 códigos pessoais gerado",
+  PASSWORD_RESET_BY_RECOVERY_CODE:
+    "Senha redefinida via código pessoal de recuperação",
+  MEMBER_PASSWORD_RESET_LINK_ISSUED:
+    "Link temporário de redefinição emitido para membro",
+  EMERGENCY_LOCAL_RESET_LINK_ISSUED:
+    "Link de emergência emitido localmente no servidor",
+  REFRESH_TOKEN_REUSE_DETECTED:
+    "Tentativa anômala de reutilização de sessão bloqueada",
+  CROSS_TENANT_ACCESS_ATTEMPT:
+    "Tentativa de acesso fora da organização bloqueada",
+  ANOMALOUS_RESOURCE_ACCESS:
+    "Solicitação de recurso indisponível registrada",
+};
+
+const AUDIT_ENTITY_LABELS: Record<string, string> = {
+  organization: "Organização",
+  user: "Usuário",
+  user_recovery_code: "Código Pessoal de Recuperação",
+  organization_membership: "Membro e Permissões",
+  membership: "Membro e Permissões",
+  organization_invitation: "Convite",
+  invitation: "Convite",
+  financial_context: "Contexto Financeiro",
+  category: "Categoria",
+  cost_center: "Centro de Custo",
+  financial_account: "Conta Financeira",
+  financial_entry: "Lançamento",
+  entry_attachment: "Comprovante",
+  ledger_movement: "Movimento do Razão",
+  transfer: "Transferência",
+  bank_reconciliation: "Conciliação Bancária",
+  exchange_rate: "Cotação Cambial",
+  recurrence_rule: "Regra de Recorrência",
+  annual_cycle: "Ciclo Anual",
+  financial_commitment: "Compromisso Limitado",
+  what_if_simulation: "Simulação What-If",
+  financial_reserve: "Reserva Financeira",
+  reserve_movement: "Movimento de Reserva",
+  reserve_schedule: "Cronograma de Reserva",
+  credit_card: "Cartão de Crédito",
+  credit_card_purchase: "Compra no Cartão",
+  credit_card_invoice: "Fatura de Cartão",
+  credit_card_invoice_item: "Item de Fatura",
+  credit_card_payment: "Pagamento de Fatura",
+  financial_report: "Relatório Financeiro",
+  security_event: "Segurança",
+};
+
+export function humanizeAuditAction(action: string): string {
+  return AUDIT_ACTION_LABELS[action] ?? "Operação registrada";
+}
+
+export function humanizeAuditEntity(entityType: string): string {
+  return AUDIT_ENTITY_LABELS[entityType] ?? "Registro financeiro";
+}

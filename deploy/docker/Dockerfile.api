@@ -1,0 +1,30 @@
+# syntax=docker/dockerfile:1
+FROM denoland/deno:alpine-2.9.8 AS base
+
+WORKDIR /app
+
+# Instala psql para scripts operacionais de bootstrap/rotação de credenciais no container migrate
+RUN apk add --no-cache postgresql-client
+
+# Cache de dependências separado para builds rápidos e reproduzíveis
+COPY deno.json deno.lock* ./
+COPY packages ./packages
+COPY apps/api ./apps/api
+
+RUN deno cache \
+  apps/api/src/main.ts \
+  apps/api/src/shared/db/migrate.ts \
+  apps/api/src/cli/emergency-reset.ts
+
+RUN mkdir -p /var/lib/controle-financeiro/storage \
+  && chown -R deno:deno /app /var/lib/controle-financeiro
+
+USER deno
+
+EXPOSE 8000
+STOPSIGNAL SIGTERM
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD deno eval "const r = await fetch('http://127.0.0.1:8000/api/v1/health/live'); if (!r.ok) Deno.exit(1);"
+
+CMD ["deno", "run", "--allow-net", "--allow-env", "--allow-read", "--allow-write", "apps/api/src/main.ts"]

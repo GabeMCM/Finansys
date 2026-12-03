@@ -1,0 +1,16 @@
+{
+  "name": "@finance/api",
+  "version": "0.1.0",
+  "exports": "./src/main.ts",
+  "imports": {
+    "hono": "npm:hono@^4.7.0",
+    "hono/cookie": "npm:hono@^4.7.0/cookie",
+    "drizzle-orm": "npm:drizzle-orm@^0.40.1",
+    "drizzle-orm/postgres-js": "npm:drizzle-orm@^0.40.1/postgres-js",
+    "drizzle-orm/pg-core": "npm:drizzle-orm@^0.40.1/pg-core",
+    "postgres": "npm:postgres@^3.4.5",
+    "jose": "npm:jose@^6.0.0",
+    "hash-wasm": "npm:hash-wasm@^4.12.0",
+    "zod": "npm:zod@^3.24.0"
+  }
+}

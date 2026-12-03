@@ -1,0 +1,21 @@
+# Environment & secrets (nunca versionar segredos; manter apenas arquivos *.example)
+.env
+.env.*
+!.env.example
+!**/.env*.example
+deploy/.env.production
+deploy/certs/
+
+# Dependencies & build outputs
+.direnv/
+node_modules/
+**/node_modules/
+apps/web/dist/
+coverage/
+*.tsbuildinfo
+
+# Runtime storage & temporaries
+apps/api/storage/
+tmp/
+*.log
+.DS_Store

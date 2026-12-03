@@ -1,0 +1,3029 @@
+import type {
+  AccountBalanceDto,
+  AccountStatementDto,
+  BankReconciliationDto,
+  CancelEntryRequest,
+  ConfirmReconciliationRequest,
+  ConfirmReconciliationResponse,
+  CreateAccountRequest,
+  CreateEntryRequest,
+  CreateTransferRequest,
+  EntryAttachmentDto,
+  EntryStatus,
+  FinancialAccountDto,
+  FinancialEntryDto,
+  FinancialWarning,
+  LedgerMovementDto,
+  ListEntriesQuery,
+  PaginationMeta,
+  PendingDeviationDto,
+  PlannedVsActualQuery,
+  PlannedVsActualRowDto,
+  ReconciliationPreviewRequest,
+  ReconciliationPreviewResponse,
+  ReverseEntryRequest,
+  ReverseTransferRequest,
+  SettleEntryRequest,
+  SettleEntryResponse,
+  StatementMovementLineDto,
+  TransferDto,
+  UpdateAccountRequest,
+  UpdateEntryRequest,
+} from "@finance/contracts";
+import {
+  convertMoney,
+  CurrencyRegistry,
+  ExchangeRate,
+  Money,
+} from "@finance/money";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gte,
+  ilike,
+  inArray,
+  lte,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
+import type { AuthorizationService } from "../../../shared/application/authorization.ts";
+import { executeIdempotent } from "../../../shared/application/idempotency.ts";
+import type {
+  TenantTransaction,
+  UnitOfWork,
+} from "../../../shared/application/unit-of-work.ts";
+import { type ClockPort, SystemClock } from "../../../shared/domain/clock.ts";
+import { generateUuidV7 } from "../../../shared/domain/entity-id.ts";
+import {
+  DomainInvariantError,
+  ResourceNotFoundError,
+} from "../../../shared/domain/errors.ts";
+import type { AuditService } from "../../audit/application/audit-service.ts";
+import type { CurrencyService } from "../../currency/application/currency-service.ts";
+import { organizations } from "../../identity/infrastructure/schema.ts";
+import { validateCostCenterInContextInTx } from "../../organization/application/cost-center-validator.ts";
+import {
+  categories,
+  financialContexts,
+} from "../../organization/infrastructure/schema.ts";
+import type { ClosedCycleGuard } from "../../planning/application/closed-cycle-guard.ts";
+import { financialCommitments } from "../../planning/infrastructure/schema.ts";
+import type {
+  ActiveReserveCheckPort,
+  UncoveredReserveEvaluatorPort,
+} from "../../reserves/application/reserve-ports.ts";
+import {
+  computeDerivedBalanceMinor,
+  computeEffectiveEntryStatus,
+  computeEntrySettlementTransition,
+} from "../domain/balance-calculator.ts";
+import type { LocalAttachmentStorage } from "../infrastructure/attachment-storage.ts";
+import {
+  bankReconciliations,
+  entryAttachments,
+  financialAccounts,
+  financialEntries,
+  ledgerMovements,
+  transfers,
+} from "../infrastructure/schema.ts";
+
+function toAccountDto(
+  row: typeof financialAccounts.$inferSelect,
+  derivedCurrentBalanceMinor: bigint,
+): FinancialAccountDto {
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    contextId: row.contextId,
+    name: row.name,
+    institution: row.institution,
+    accountType: row.accountType as FinancialAccountDto["accountType"],
+    currencyCode: row.currencyCode.trim(),
+    initialBalanceMinor: Number(row.initialBalanceMinor),
+    initialBalanceDate: row.initialBalanceDate,
+    derivedCurrentBalanceMinor: Number(derivedCurrentBalanceMinor),
+    isLiquid: row.isLiquid,
+    status: row.status as FinancialAccountDto["status"],
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+function toMovementDto(
+  row: typeof ledgerMovements.$inferSelect,
+): LedgerMovementDto {
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    contextId: row.contextId,
+    accountId: row.accountId,
+    movementType: row.movementType as LedgerMovementDto["movementType"],
+    direction: row.direction as LedgerMovementDto["direction"],
+    amountMinor: Number(row.amountMinor),
+    currencyCode: row.currencyCode.trim(),
+    baseAmountMinor: Number(row.baseAmountMinor),
+    baseCurrencyCode: row.baseCurrencyCode.trim(),
+    appliedExchangeRate: row.appliedExchangeRate,
+    movementDate: row.movementDate,
+    financialEntryId: row.financialEntryId,
+    transferId: row.transferId,
+    creditCardPaymentId: row.creditCardPaymentId,
+    reconciliationId: row.reconciliationId,
+    reversesMovementId: row.reversesMovementId,
+    reversedByMovementId: row.reversedByMovementId,
+    description: row.description,
+    createdByUserId: row.createdByUserId,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+function toEntryDto(
+  row: typeof financialEntries.$inferSelect,
+  todayInContextTz: string,
+): FinancialEntryDto {
+  const status = row.status as EntryStatus;
+  const remaining = row.plannedAmountMinor > row.settledAmountMinor
+    ? row.plannedAmountMinor - row.settledAmountMinor
+    : 0n;
+
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    contextId: row.contextId,
+    entryKind: row.entryKind as FinancialEntryDto["entryKind"],
+    originType: row.originType as FinancialEntryDto["originType"],
+    description: row.description,
+    notes: row.notes,
+    currencyCode: row.currencyCode.trim(),
+    plannedAmountMinor: Number(row.plannedAmountMinor),
+    settledAmountMinor: Number(row.settledAmountMinor),
+    remainingAmountMinor: Number(remaining),
+    categoryId: row.categoryId,
+    subcategoryId: row.subcategoryId,
+    costCenterId: row.costCenterId ?? null,
+    expectedAccountId: row.expectedAccountId,
+    competenceDate: row.competenceDate,
+    dueDate: row.dueDate,
+    lastSettlementDate: row.lastSettlementDate,
+    status,
+    effectiveStatus: computeEffectiveEntryStatus(
+      status,
+      row.dueDate,
+      todayInContextTz,
+    ),
+    dreEligible: row.dreEligible,
+    recurrenceRuleId: row.recurrenceRuleId,
+    isRecurrenceOverride: row.isRecurrenceOverride,
+    commitmentId: row.commitmentId,
+    commitmentScheduleVersion: row.commitmentScheduleVersion,
+    commitmentInstallmentNo: row.commitmentInstallmentNo,
+    annualCycleId: row.annualCycleId,
+    closedCycleOverrideReason: row.closedCycleOverrideReason,
+    createdByUserId: row.createdByUserId,
+    cancelledAt: row.cancelledAt ? row.cancelledAt.toISOString() : null,
+    cancellationReason: row.cancellationReason,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+function toTransferDto(row: typeof transfers.$inferSelect): TransferDto {
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    sourceContextId: row.sourceContextId,
+    targetContextId: row.targetContextId,
+    sourceAccountId: row.sourceAccountId,
+    targetAccountId: row.targetAccountId,
+    sourceAmountMinor: Number(row.sourceAmountMinor),
+    sourceCurrencyCode: row.sourceCurrencyCode.trim(),
+    targetAmountMinor: Number(row.targetAmountMinor),
+    targetCurrencyCode: row.targetCurrencyCode.trim(),
+    appliedExchangeRate: row.appliedExchangeRate,
+    exchangeRateId: row.exchangeRateId,
+    isCustomRate: row.isCustomRate,
+    transferDate: row.transferDate,
+    isIntercontext: row.isIntercontext,
+    description: row.description,
+    notes: row.notes,
+    status: row.status as TransferDto["status"],
+    reversedAt: row.reversedAt ? row.reversedAt.toISOString() : null,
+    reversalReason: row.reversalReason,
+    createdByUserId: row.createdByUserId,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+function toReconciliationDto(
+  row: typeof bankReconciliations.$inferSelect,
+): BankReconciliationDto {
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    contextId: row.contextId,
+    accountId: row.accountId,
+    referenceDate: row.referenceDate,
+    calculatedBalanceMinor: Number(row.calculatedBalanceMinor),
+    reportedBalanceMinor: Number(row.reportedBalanceMinor),
+    divergenceMinor: Number(row.divergenceMinor),
+    impactMode: row.impactMode as BankReconciliationDto["impactMode"],
+    justification: row.justification,
+    createdEntryId: row.createdEntryId,
+    createdByUserId: row.createdByUserId,
+    createdAt: row.createdAt.toISOString(),
+  };
+}
+
+export interface DeviationEvaluatorPort {
+  evaluatePendingDeviationByRuleIdInTx(
+    tx: TenantTransaction,
+    ruleId: string,
+  ): Promise<PendingDeviationDto | null>;
+}
+
+export class LedgerService {
+  constructor(
+    private readonly uow: UnitOfWork,
+    private readonly authz: AuthorizationService,
+    private readonly audit: AuditService,
+    private readonly currencyService: CurrencyService,
+    private readonly attachmentStorage: LocalAttachmentStorage,
+    private readonly closedCycleGuard?: ClosedCycleGuard,
+    private readonly deviationEvaluator?: DeviationEvaluatorPort,
+    private readonly uncoveredEvaluator?: UncoveredReserveEvaluatorPort,
+    private readonly activeReserveChecker?: ActiveReserveCheckPort,
+    private readonly clock: ClockPort = new SystemClock(),
+  ) {}
+
+  // =========================================================================
+  // Accounts
+  // =========================================================================
+
+  async listAccounts(
+    organizationId: string,
+    userId: string,
+    contextId: string,
+    includeArchived = false,
+  ): Promise<FinancialAccountDto[]> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      await this.authz.requireContextPermission(tx, contextId, "account:read");
+
+      const conditions = [
+        eq(financialAccounts.organizationId, tx.organizationId),
+        eq(financialAccounts.contextId, contextId),
+      ];
+      if (!includeArchived) {
+        conditions.push(eq(financialAccounts.status, "ACTIVE"));
+      }
+
+      const accounts = await tx.db
+        .select()
+        .from(financialAccounts)
+        .where(and(...conditions))
+        .orderBy(asc(financialAccounts.name));
+
+      const today = await this.getContextTodayInTx(tx, contextId);
+      const dtos: FinancialAccountDto[] = [];
+      for (const acc of accounts) {
+        const balance = await this.computeAccountBalanceInTx(tx, acc, today);
+        dtos.push(toAccountDto(acc, balance));
+      }
+      return dtos;
+    });
+  }
+
+  async createAccount(
+    organizationId: string,
+    userId: string,
+    contextId: string,
+    input: CreateAccountRequest,
+  ): Promise<FinancialAccountDto> {
+    const currencyCode = CurrencyRegistry.get(input.currencyCode).code;
+    Money.fromMinor(input.initialBalanceMinor, currencyCode);
+
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      await this.authz.requireContextPermission(tx, contextId, "account:write");
+
+      const ctxRows = await tx.db
+        .select({ id: financialContexts.id, status: financialContexts.status })
+        .from(financialContexts)
+        .where(
+          and(
+            eq(financialContexts.id, contextId),
+            eq(financialContexts.organizationId, tx.organizationId),
+          ),
+        )
+        .limit(1);
+
+      if (!ctxRows[0]) {
+        throw new ResourceNotFoundError("Contexto financeiro não encontrado.");
+      }
+      if (ctxRows[0].status !== "ACTIVE") {
+        throw new DomainInvariantError(
+          "Não é possível criar conta em um contexto arquivado.",
+          "CONTEXT_ARCHIVED",
+        );
+      }
+
+      const id = generateUuidV7();
+      const [created] = await tx.db
+        .insert(financialAccounts)
+        .values({
+          id,
+          organizationId: tx.organizationId,
+          contextId,
+          name: input.name,
+          institution: input.institution ?? null,
+          accountType: input.accountType,
+          currencyCode,
+          initialBalanceMinor: BigInt(input.initialBalanceMinor),
+          initialBalanceDate: input.initialBalanceDate,
+          isLiquid: input.isLiquid,
+          status: "ACTIVE",
+        })
+        .returning();
+
+      await this.audit.log(tx, {
+        contextId,
+        action: "ACCOUNT_CREATED",
+        entityType: "financial_account",
+        entityId: id,
+        afterState: {
+          name: input.name,
+          accountType: input.accountType,
+          currencyCode,
+          initialBalanceMinor: input.initialBalanceMinor,
+        },
+      });
+
+      return toAccountDto(created, created.initialBalanceMinor);
+    });
+  }
+
+  async getAccount(
+    organizationId: string,
+    userId: string,
+    accountId: string,
+  ): Promise<FinancialAccountDto> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const account = await this.findAccountOrAuditAnomaly(tx, accountId);
+      await this.authz.requireContextPermission(
+        tx,
+        account.contextId,
+        "account:read",
+      );
+      const today = await this.getContextTodayInTx(tx, account.contextId);
+      const balance = await this.computeAccountBalanceInTx(tx, account, today);
+      return toAccountDto(account, balance);
+    });
+  }
+
+  async updateAccount(
+    organizationId: string,
+    userId: string,
+    accountId: string,
+    input: UpdateAccountRequest,
+  ): Promise<{ account: FinancialAccountDto; warnings: FinancialWarning[] }> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const existing = await this.findAccountOrAuditAnomaly(
+        tx,
+        accountId,
+        true,
+      );
+      await this.authz.requireContextPermission(
+        tx,
+        existing.contextId,
+        "account:write",
+      );
+
+      if (
+        input.initialBalanceMinor !== undefined ||
+        input.initialBalanceDate !== undefined
+      ) {
+        const movCount = await tx.db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(ledgerMovements)
+          .where(
+            and(
+              eq(ledgerMovements.organizationId, tx.organizationId),
+              eq(ledgerMovements.accountId, accountId),
+            ),
+          );
+        if ((movCount[0]?.count ?? 0) > 0) {
+          throw new DomainInvariantError(
+            "Não é permitido editar o saldo inicial após existirem movimentações confirmadas. Utilize a conciliação bancária.",
+          );
+        }
+      }
+
+      const nextInitialMinor = input.initialBalanceMinor !== undefined
+        ? BigInt(input.initialBalanceMinor)
+        : existing.initialBalanceMinor;
+
+      const [updated] = await tx.db
+        .update(financialAccounts)
+        .set({
+          name: input.name ?? existing.name,
+          institution: input.institution !== undefined
+            ? input.institution
+            : existing.institution,
+          accountType: input.accountType ?? existing.accountType,
+          isLiquid: input.isLiquid ?? existing.isLiquid,
+          initialBalanceMinor: nextInitialMinor,
+          initialBalanceDate: input.initialBalanceDate ??
+            existing.initialBalanceDate,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(financialAccounts.id, accountId),
+            eq(financialAccounts.organizationId, tx.organizationId),
+          ),
+        )
+        .returning();
+
+      const today = await this.getContextTodayInTx(tx, existing.contextId);
+      const balance = await this.computeAccountBalanceInTx(tx, updated, today);
+
+      await this.audit.log(tx, {
+        contextId: existing.contextId,
+        action: "ACCOUNT_UPDATED",
+        entityType: "financial_account",
+        entityId: accountId,
+        beforeState: { name: existing.name, isLiquid: existing.isLiquid },
+        afterState: { name: updated.name, isLiquid: updated.isLiquid },
+      });
+
+      const warnings = this.uncoveredEvaluator &&
+          input.isLiquid !== undefined &&
+          input.isLiquid !== existing.isLiquid
+        ? await this.uncoveredEvaluator.evaluateContextInTx(
+          tx,
+          existing.contextId,
+        )
+        : [];
+
+      return { account: toAccountDto(updated, balance), warnings };
+    });
+  }
+
+  async archiveAccount(
+    organizationId: string,
+    userId: string,
+    accountId: string,
+    archived: boolean,
+  ): Promise<FinancialAccountDto> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const existing = await this.findAccountOrAuditAnomaly(tx, accountId);
+      await this.authz.requireContextPermission(
+        tx,
+        existing.contextId,
+        "account:archive",
+      );
+
+      if (archived && this.activeReserveChecker) {
+        const hasLinkedReserves = await this.activeReserveChecker
+          .hasActiveReservesLinkedToAccountInTx(tx, accountId);
+        if (hasLinkedReserves) {
+          throw new DomainInvariantError(
+            "Não é possível arquivar esta conta porque existem reservas financeiras ativas vinculadas a ela. Desvincule, transfira ou encerre essas reservas antes de arquivar.",
+            "ACCOUNT_HAS_ACTIVE_RESERVES",
+          );
+        }
+      }
+
+      const nextStatus = archived ? "ARCHIVED" : "ACTIVE";
+      const [updated] = await tx.db
+        .update(financialAccounts)
+        .set({ status: nextStatus, updatedAt: new Date() })
+        .where(eq(financialAccounts.id, accountId))
+        .returning();
+
+      const today = await this.getContextTodayInTx(tx, existing.contextId);
+      const balance = await this.computeAccountBalanceInTx(tx, updated, today);
+
+      await this.audit.log(tx, {
+        contextId: existing.contextId,
+        action: archived ? "ACCOUNT_ARCHIVED" : "ACCOUNT_RESTORED",
+        entityType: "financial_account",
+        entityId: accountId,
+        beforeState: { status: existing.status },
+        afterState: { status: nextStatus },
+      });
+
+      return toAccountDto(updated, balance);
+    });
+  }
+
+  async getAccountBalance(
+    organizationId: string,
+    userId: string,
+    accountId: string,
+    asOfDate?: string,
+  ): Promise<AccountBalanceDto> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const account = await this.findAccountOrAuditAnomaly(tx, accountId);
+      await this.authz.requireContextPermission(
+        tx,
+        account.contextId,
+        "account:read",
+      );
+
+      const effectiveDate = asOfDate ??
+        await this.getContextTodayInTx(tx, account.contextId);
+      const balanceMinor = await this.computeAccountBalanceInTx(
+        tx,
+        account,
+        effectiveDate,
+      );
+
+      return {
+        accountId,
+        asOfDate: effectiveDate,
+        currencyCode: account.currencyCode.trim(),
+        balanceMinor: Number(balanceMinor),
+      };
+    });
+  }
+
+  async getAccountStatement(
+    organizationId: string,
+    userId: string,
+    accountId: string,
+    query: {
+      from?: string;
+      to?: string;
+      movementType?: string;
+      search?: string;
+      page: number;
+      pageSize: number;
+    },
+  ): Promise<{ statement: AccountStatementDto; pagination: PaginationMeta }> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const account = await this.findAccountOrAuditAnomaly(tx, accountId);
+      await this.authz.requireContextPermission(
+        tx,
+        account.contextId,
+        "account:read",
+      );
+
+      // Opening balance is initialBalance + all movements strictly before `from`
+      let openingBalance = account.initialBalanceMinor;
+      if (query.from) {
+        const priorMovements = await tx.db
+          .select({
+            direction: ledgerMovements.direction,
+            amountMinor: ledgerMovements.amountMinor,
+          })
+          .from(ledgerMovements)
+          .where(
+            and(
+              eq(ledgerMovements.organizationId, tx.organizationId),
+              eq(ledgerMovements.accountId, accountId),
+              sql`${ledgerMovements.movementDate} < ${query.from}`,
+            ),
+          );
+        openingBalance = computeDerivedBalanceMinor(
+          account.initialBalanceMinor,
+          priorMovements,
+        );
+      }
+
+      const rangeConditions = [
+        eq(ledgerMovements.organizationId, tx.organizationId),
+        eq(ledgerMovements.accountId, accountId),
+      ];
+      if (query.from) {
+        rangeConditions.push(gte(ledgerMovements.movementDate, query.from));
+      }
+      if (query.to) {
+        rangeConditions.push(lte(ledgerMovements.movementDate, query.to));
+      }
+
+      // Compute running balances chronologically over the FULL date range so filters
+      // never distort the real runningBalanceMinor of each ledger line.
+      const allInRange = await tx.db
+        .select()
+        .from(ledgerMovements)
+        .where(and(...rangeConditions))
+        .orderBy(
+          asc(ledgerMovements.movementDate),
+          asc(ledgerMovements.createdAt),
+        );
+
+      let running = openingBalance;
+      const withRunning: StatementMovementLineDto[] = allInRange.map((m) => {
+        running += m.direction === "IN" ? m.amountMinor : -m.amountMinor;
+        return {
+          ...toMovementDto(m),
+          runningBalanceMinor: Number(running),
+        };
+      });
+
+      const normalizedSearch = query.search?.trim().toLowerCase();
+      const filteredLines = withRunning.filter((line) => {
+        if (query.movementType && line.movementType !== query.movementType) {
+          return false;
+        }
+        if (
+          normalizedSearch &&
+          !line.description.toLowerCase().includes(normalizedSearch)
+        ) {
+          return false;
+        }
+        return true;
+      });
+
+      const totalItems = filteredLines.length;
+      const totalPages = totalItems === 0
+        ? 0
+        : Math.ceil(totalItems / query.pageSize);
+      const offset = (query.page - 1) * query.pageSize;
+      const pagedLines = filteredLines.slice(offset, offset + query.pageSize);
+      const pagination: PaginationMeta = {
+        page: query.page,
+        pageSize: query.pageSize,
+        totalItems,
+        totalPages,
+      };
+
+      return {
+        statement: {
+          accountId,
+          currencyCode: account.currencyCode.trim(),
+          from: query.from ?? null,
+          to: query.to ?? null,
+          openingBalanceMinor: Number(openingBalance),
+          closingBalanceMinor: Number(running),
+          movements: pagedLines,
+          pagination,
+        },
+        pagination,
+      };
+    });
+  }
+
+  // =========================================================================
+  // Financial Entries (Income / Expense)
+  // =========================================================================
+
+  async listEntries(
+    organizationId: string,
+    userId: string,
+    contextId: string,
+    query: ListEntriesQuery,
+  ): Promise<{ items: FinancialEntryDto[]; pagination: PaginationMeta }> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      await this.authz.requireContextPermission(tx, contextId, "entry:read");
+      const today = await this.getContextTodayInTx(tx, contextId);
+
+      const conditions = [
+        eq(financialEntries.organizationId, tx.organizationId),
+        eq(financialEntries.contextId, contextId),
+      ];
+
+      const dateCol = query.dateField === "competence"
+        ? financialEntries.competenceDate
+        : query.dateField === "settlement"
+        ? financialEntries.lastSettlementDate
+        : financialEntries.dueDate;
+
+      if (query.from) conditions.push(gte(dateCol, query.from));
+      if (query.to) conditions.push(lte(dateCol, query.to));
+      if (query.entryKind) {
+        conditions.push(eq(financialEntries.entryKind, query.entryKind));
+      }
+      if (query.categoryId) {
+        conditions.push(eq(financialEntries.categoryId, query.categoryId));
+      }
+      if (query.accountId) {
+        conditions.push(
+          eq(financialEntries.expectedAccountId, query.accountId),
+        );
+      }
+      if (query.search) {
+        conditions.push(
+          ilike(financialEntries.description, `%${query.search}%`),
+        );
+      }
+
+      if (query.status === "OVERDUE") {
+        conditions.push(
+          sql`${financialEntries.status} IN ('PENDING', 'PARTIALLY_SETTLED') AND ${financialEntries.dueDate} < ${today}`,
+        );
+      } else if (query.status) {
+        conditions.push(eq(financialEntries.status, query.status));
+      }
+
+      const whereClause = and(...conditions);
+      const offset = (query.page - 1) * query.pageSize;
+
+      const [rows, countRows] = await Promise.all([
+        tx.db
+          .select()
+          .from(financialEntries)
+          .where(whereClause)
+          .orderBy(
+            desc(financialEntries.dueDate),
+            desc(financialEntries.createdAt),
+          )
+          .limit(query.pageSize)
+          .offset(offset),
+        tx.db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(financialEntries)
+          .where(whereClause),
+      ]);
+
+      const totalItems = countRows[0]?.count ?? 0;
+      return {
+        items: rows.map((r) => toEntryDto(r, today)),
+        pagination: {
+          page: query.page,
+          pageSize: query.pageSize,
+          totalItems,
+          totalPages: totalItems === 0
+            ? 0
+            : Math.ceil(totalItems / query.pageSize),
+        },
+      };
+    });
+  }
+
+  async createEntryInTx(
+    tx: TenantTransaction,
+    contextId: string,
+    input: CreateEntryRequest,
+  ): Promise<FinancialEntryDto> {
+    const currencyCode = CurrencyRegistry.get(input.currencyCode).code;
+    Money.fromMinor(input.plannedAmountMinor, currencyCode);
+
+    await this.authz.requireContextPermission(tx, contextId, "entry:create");
+    const today = await this.getContextTodayInTx(tx, contextId);
+
+    await this.validateCategoryForEntryInTx(
+      tx,
+      contextId,
+      input.entryKind,
+      input.categoryId,
+      input.subcategoryId ?? null,
+    );
+    await validateCostCenterInContextInTx(
+      tx,
+      contextId,
+      input.costCenterId ?? null,
+    );
+
+    if (input.expectedAccountId) {
+      await this.ensureAccountActiveInContextInTx(
+        tx,
+        input.expectedAccountId,
+        contextId,
+      );
+    }
+
+    const entryId = generateUuidV7();
+    const cycleCheck = this.closedCycleGuard
+      ? await this.closedCycleGuard.assertPeriodWritable(tx, {
+        contextId,
+        competenceDate: input.competenceDate,
+        overrideReason: input.closedCycleOverrideReason,
+        entityType: "financial_entry",
+        entityId: entryId,
+        actionSummary: "Criação de lançamento financeiro",
+        afterState: {
+          entryKind: input.entryKind,
+          plannedAmountMinor: input.plannedAmountMinor,
+          competenceDate: input.competenceDate,
+        },
+      })
+      : { isClosedCycle: false, cycleId: null };
+
+    const [created] = await tx.db
+      .insert(financialEntries)
+      .values({
+        id: entryId,
+        organizationId: tx.organizationId,
+        contextId,
+        entryKind: input.entryKind,
+        originType: "MANUAL",
+        description: input.description,
+        notes: input.notes ?? null,
+        currencyCode,
+        plannedAmountMinor: BigInt(input.plannedAmountMinor),
+        settledAmountMinor: 0n,
+        categoryId: input.categoryId,
+        subcategoryId: input.subcategoryId ?? null,
+        costCenterId: input.costCenterId ?? null,
+        expectedAccountId: input.expectedAccountId ?? null,
+        competenceDate: input.competenceDate,
+        dueDate: input.dueDate,
+        status: input.initialStatus,
+        dreEligible: true,
+        annualCycleId: cycleCheck.cycleId,
+        closedCycleOverrideReason: cycleCheck.isClosedCycle
+          ? (input.closedCycleOverrideReason?.trim() ?? null)
+          : null,
+        createdByUserId: tx.userId,
+      })
+      .returning();
+
+    let finalEntry = created;
+
+    if (input.immediateSettlement) {
+      await this.authz.requireContextPermission(
+        tx,
+        contextId,
+        "entry:settle",
+      );
+      const settled = await this.applySettlementInTx(tx, finalEntry, {
+        accountId: input.immediateSettlement.accountId,
+        amountMinor: input.immediateSettlement.settledAmountMinor,
+        settlementDate: input.immediateSettlement.settlementDate,
+        mode: "FINAL",
+        exchangeRateOverride: input.immediateSettlement.exchangeRateOverride,
+      });
+      finalEntry = settled.rawEntry;
+    }
+
+    await this.audit.log(tx, {
+      contextId,
+      action: "ENTRY_CREATED",
+      entityType: "financial_entry",
+      entityId: entryId,
+      afterState: {
+        entryKind: input.entryKind,
+        plannedAmountMinor: input.plannedAmountMinor,
+        settledAmountMinor: Number(finalEntry.settledAmountMinor),
+        status: finalEntry.status,
+      },
+    });
+
+    return toEntryDto(finalEntry, today);
+  }
+
+  async createEntry(
+    organizationId: string,
+    userId: string,
+    contextId: string,
+    input: CreateEntryRequest,
+  ): Promise<{ entry: FinancialEntryDto; warnings: FinancialWarning[] }> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const entry = await this.createEntryInTx(tx, contextId, input);
+      const warnings = input.immediateSettlement && this.uncoveredEvaluator
+        ? await this.uncoveredEvaluator.evaluateContextInTx(tx, contextId)
+        : [];
+      return { entry, warnings };
+    });
+  }
+
+  async updateEntry(
+    organizationId: string,
+    userId: string,
+    entryId: string,
+    input: UpdateEntryRequest,
+  ): Promise<FinancialEntryDto> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const existing = await this.findEntryOrAuditAnomaly(tx, entryId, true);
+      await this.authz.requireContextPermission(
+        tx,
+        existing.contextId,
+        "entry:update",
+      );
+
+      if (existing.status === "CANCELLED") {
+        throw new DomainInvariantError(
+          "Não é possível editar um lançamento cancelado.",
+        );
+      }
+
+      if (input.categoryId) {
+        await this.validateCategoryForEntryInTx(
+          tx,
+          existing.contextId,
+          existing.entryKind as "INCOME" | "EXPENSE",
+          input.categoryId,
+          input.subcategoryId !== undefined
+            ? input.subcategoryId
+            : existing.subcategoryId,
+        );
+      }
+
+      if (input.costCenterId !== undefined && input.costCenterId !== null) {
+        await validateCostCenterInContextInTx(
+          tx,
+          existing.contextId,
+          input.costCenterId,
+        );
+      }
+
+      if (this.closedCycleGuard) {
+        await this.closedCycleGuard.assertPeriodWritable(tx, {
+          contextId: existing.contextId,
+          competenceDate: existing.competenceDate,
+          overrideReason: input.closedCycleOverrideReason,
+          entityType: "financial_entry",
+          entityId: entryId,
+          actionSummary: "Alteração de lançamento financeiro",
+          beforeState: {
+            plannedAmountMinor: Number(existing.plannedAmountMinor),
+            competenceDate: existing.competenceDate,
+            description: existing.description,
+          },
+          afterState: {
+            plannedAmountMinor: input.plannedAmountMinor ??
+              Number(existing.plannedAmountMinor),
+            competenceDate: input.competenceDate ?? existing.competenceDate,
+            description: input.description ?? existing.description,
+          },
+        });
+
+        if (
+          input.competenceDate &&
+          input.competenceDate !== existing.competenceDate
+        ) {
+          await this.closedCycleGuard.assertPeriodWritable(tx, {
+            contextId: existing.contextId,
+            competenceDate: input.competenceDate,
+            overrideReason: input.closedCycleOverrideReason,
+            entityType: "financial_entry",
+            entityId: entryId,
+            actionSummary:
+              "Movimentação de competência de lançamento para ciclo fechado",
+            beforeState: { competenceDate: existing.competenceDate },
+            afterState: { competenceDate: input.competenceDate },
+          });
+        }
+      }
+
+      const [updated] = await tx.db
+        .update(financialEntries)
+        .set({
+          description: input.description ?? existing.description,
+          plannedAmountMinor: input.plannedAmountMinor !== undefined
+            ? BigInt(input.plannedAmountMinor)
+            : existing.plannedAmountMinor,
+          categoryId: input.categoryId ?? existing.categoryId,
+          subcategoryId: input.subcategoryId !== undefined
+            ? input.subcategoryId
+            : existing.subcategoryId,
+          costCenterId: input.costCenterId !== undefined
+            ? input.costCenterId
+            : existing.costCenterId,
+          expectedAccountId: input.expectedAccountId !== undefined
+            ? input.expectedAccountId
+            : existing.expectedAccountId,
+          competenceDate: input.competenceDate ?? existing.competenceDate,
+          dueDate: input.dueDate ?? existing.dueDate,
+          notes: input.notes !== undefined ? input.notes : existing.notes,
+          status: input.status && existing.settledAmountMinor === 0n
+            ? input.status
+            : existing.status,
+          closedCycleOverrideReason: input.closedCycleOverrideReason?.trim() ??
+            existing.closedCycleOverrideReason,
+          updatedAt: new Date(),
+        })
+        .where(eq(financialEntries.id, entryId))
+        .returning();
+
+      await this.audit.log(tx, {
+        contextId: existing.contextId,
+        action: "ENTRY_UPDATED",
+        entityType: "financial_entry",
+        entityId: entryId,
+        beforeState: {
+          plannedAmountMinor: Number(existing.plannedAmountMinor),
+          description: existing.description,
+        },
+        afterState: {
+          plannedAmountMinor: Number(updated.plannedAmountMinor),
+          description: updated.description,
+        },
+      });
+
+      const today = await this.getContextTodayInTx(tx, existing.contextId);
+      return toEntryDto(updated, today);
+    });
+  }
+
+  async settleEntryInTx(
+    tx: TenantTransaction,
+    entryId: string,
+    input: SettleEntryRequest,
+  ): Promise<SettleEntryResponse> {
+    const entryRows = await tx.db
+      .select()
+      .from(financialEntries)
+      .where(
+        and(
+          eq(financialEntries.id, entryId),
+          eq(financialEntries.organizationId, tx.organizationId),
+        ),
+      )
+      .for("update");
+
+    const entry = entryRows[0];
+    if (!entry) {
+      await this.audit.recordSecurityEvent({
+        organizationId: tx.organizationId,
+        actorUserId: tx.userId,
+        action: "ANOMALOUS_RESOURCE_ACCESS",
+        entityType: "financial_entry",
+        entityId: entryId,
+      });
+      throw new ResourceNotFoundError(
+        "Lançamento financeiro não encontrado.",
+      );
+    }
+
+    await this.authz.requireContextPermission(
+      tx,
+      entry.contextId,
+      "entry:settle",
+    );
+    // Explicit PD-05 / ADR-009 exception: normal cash settlement of open obligations
+    // from a CLOSED cycle is permitted with `entry:settle` (no ClosedCycleGuard block).
+    const applied = await this.applySettlementInTx(tx, entry, input);
+    const today = await this.getContextTodayInTx(tx, entry.contextId);
+
+    // If this settled the final open installment of a limited commitment, mark it SETTLED
+    if (
+      applied.rawEntry.commitmentId &&
+      applied.rawEntry.status === "SETTLED"
+    ) {
+      const remainingOpen = await tx.db
+        .select({ id: financialEntries.id })
+        .from(financialEntries)
+        .where(
+          and(
+            eq(financialEntries.organizationId, tx.organizationId),
+            eq(
+              financialEntries.commitmentId,
+              applied.rawEntry.commitmentId,
+            ),
+            inArray(financialEntries.status, [
+              "PLANNED",
+              "PENDING",
+              "PARTIALLY_SETTLED",
+            ]),
+          ),
+        )
+        .limit(1);
+      if (remainingOpen.length === 0) {
+        await tx.db
+          .update(financialCommitments)
+          .set({ status: "SETTLED", updatedAt: new Date() })
+          .where(
+            eq(financialCommitments.id, applied.rawEntry.commitmentId),
+          );
+      }
+    }
+
+    const plannedMoney = Money.fromMinor(
+      applied.rawEntry.plannedAmountMinor,
+      applied.rawEntry.currencyCode.trim(),
+    );
+    const settledMoney = Money.fromMinor(
+      applied.rawEntry.settledAmountMinor,
+      applied.rawEntry.currencyCode.trim(),
+    );
+    const variance = Money.variance(plannedMoney, settledMoney);
+
+    await this.audit.log(tx, {
+      contextId: entry.contextId,
+      action: "ENTRY_SETTLED",
+      entityType: "financial_entry",
+      entityId: entryId,
+      beforeState: {
+        settledAmountMinor: Number(entry.settledAmountMinor),
+        status: entry.status,
+      },
+      afterState: {
+        plannedAmountMinor: Number(applied.rawEntry.plannedAmountMinor),
+        settledAmountMinor: Number(applied.rawEntry.settledAmountMinor),
+        status: applied.rawEntry.status,
+        movementId: applied.movement.id,
+      },
+    });
+
+    return {
+      entry: toEntryDto(applied.rawEntry, today),
+      movement: toMovementDto(applied.movement),
+      variance: {
+        absoluteMinor: variance.absolute.toSafeNumber(),
+        percentageBps: variance.percentageBps,
+      },
+    };
+  }
+
+  async settleEntry(
+    organizationId: string,
+    userId: string,
+    entryId: string,
+    input: SettleEntryRequest,
+    idempotencyKey?: string,
+  ): Promise<{
+    status: number;
+    body: SettleEntryResponse;
+    warnings: FinancialWarning[];
+  }> {
+    const warnings: FinancialWarning[] = [];
+
+    const result = await this.uow.withTenant(
+      organizationId,
+      userId,
+      async (tx) => {
+        const res = await executeIdempotent(
+          tx,
+          {
+            idempotencyKey,
+            method: "POST",
+            path: `/api/v1/entries/${entryId}/settle`,
+            payload: input,
+            successStatus: 200,
+          },
+          () => this.settleEntryInTx(tx, entryId, input),
+        );
+
+        // Evaluate non-blocking recurrence deviation warning (RF-026, PD-06)
+        if (
+          this.deviationEvaluator &&
+          res.body.entry.recurrenceRuleId &&
+          res.body.entry.status === "SETTLED"
+        ) {
+          const deviation = await this.deviationEvaluator
+            .evaluatePendingDeviationByRuleIdInTx(
+              tx,
+              res.body.entry.recurrenceRuleId,
+            );
+          if (deviation) {
+            warnings.push({
+              code: "RECURRENCE_DEVIATION_DETECTED",
+              message: deviation.explanation,
+              contextId: res.body.entry.contextId,
+              metadata: {
+                recurrenceRuleId: res.body.entry.recurrenceRuleId,
+                direction: deviation.direction,
+                recentAverageMinor: deviation.recentAverageMinor,
+                ruleDefaultAmountMinor: deviation.ruleDefaultAmountMinor,
+                deviationPercentBps: deviation.deviationPercentBps,
+                suggestedAmountMinor: deviation.suggestedAmountMinor,
+                sampleCount: deviation.sampleCount,
+                effectiveFromDate: deviation.effectiveFromDate,
+              },
+            });
+          }
+        }
+
+        if (this.uncoveredEvaluator) {
+          const uncovered = await this.uncoveredEvaluator.evaluateContextInTx(
+            tx,
+            res.body.entry.contextId,
+          );
+          warnings.push(...uncovered);
+        }
+
+        return res;
+      },
+    );
+
+    return { status: result.status, body: result.body, warnings };
+  }
+
+  async reverseEntryInTx(
+    tx: TenantTransaction,
+    entryId: string,
+    input: ReverseEntryRequest,
+  ): Promise<
+    { entry: FinancialEntryDto; reversalMovement: LedgerMovementDto }
+  > {
+    const entryRows = await tx.db
+      .select()
+      .from(financialEntries)
+      .where(
+        and(
+          eq(financialEntries.id, entryId),
+          eq(financialEntries.organizationId, tx.organizationId),
+        ),
+      )
+      .for("update");
+
+    const entry = entryRows[0];
+    if (!entry) {
+      await this.audit.recordSecurityEvent({
+        organizationId: tx.organizationId,
+        actorUserId: tx.userId,
+        action: "ANOMALOUS_RESOURCE_ACCESS",
+        entityType: "financial_entry",
+        entityId: entryId,
+      });
+      throw new ResourceNotFoundError(
+        "Lançamento financeiro não encontrado.",
+      );
+    }
+
+    await this.authz.requireContextPermission(
+      tx,
+      entry.contextId,
+      "entry:reverse",
+    );
+
+    const cycleCheck = this.closedCycleGuard
+      ? await this.closedCycleGuard.assertPeriodWritable(tx, {
+        contextId: entry.contextId,
+        competenceDate: entry.competenceDate,
+        overrideReason: input.closedCycleOverrideReason,
+        entityType: "financial_entry",
+        entityId: entryId,
+        actionSummary: "Estorno de lançamento financeiro",
+        beforeState: {
+          settledAmountMinor: Number(entry.settledAmountMinor),
+          status: entry.status,
+        },
+        afterState: { reason: input.reason },
+      })
+      : { isClosedCycle: false, cycleId: null };
+
+    const settlementConditions = [
+      eq(ledgerMovements.organizationId, tx.organizationId),
+      eq(ledgerMovements.financialEntryId, entryId),
+      eq(ledgerMovements.movementType, "ENTRY_SETTLEMENT"),
+      sql`${ledgerMovements.reversedByMovementId} IS NULL`,
+    ];
+    if (input.ledgerMovementId) {
+      settlementConditions.push(
+        eq(ledgerMovements.id, input.ledgerMovementId),
+      );
+    }
+
+    const movRows = await tx.db
+      .select()
+      .from(ledgerMovements)
+      .where(and(...settlementConditions))
+      .orderBy(desc(ledgerMovements.createdAt))
+      .limit(1);
+
+    const original = movRows[0];
+    if (!original) {
+      throw new DomainInvariantError(
+        "Nenhuma liquidação ativa encontrada para estorno.",
+      );
+    }
+
+    const reversalId = generateUuidV7();
+    const oppositeDirection = original.direction === "IN" ? "OUT" : "IN";
+    const today = await this.getContextTodayInTx(tx, entry.contextId);
+
+    const [reversalMovement] = await tx.db
+      .insert(ledgerMovements)
+      .values({
+        id: reversalId,
+        organizationId: tx.organizationId,
+        contextId: entry.contextId,
+        accountId: original.accountId,
+        movementType: "REVERSAL",
+        direction: oppositeDirection,
+        amountMinor: original.amountMinor,
+        currencyCode: original.currencyCode,
+        baseAmountMinor: original.baseAmountMinor,
+        baseCurrencyCode: original.baseCurrencyCode,
+        appliedExchangeRate: original.appliedExchangeRate,
+        movementDate: today,
+        financialEntryId: entryId,
+        reversesMovementId: original.id,
+        description: `Estorno: ${entry.description} (${input.reason})`,
+        createdByUserId: tx.userId,
+      })
+      .returning();
+
+    // Trigger allows updating reversedByMovementId exactly once from NULL -> UUID
+    await tx.db
+      .update(ledgerMovements)
+      .set({ reversedByMovementId: reversalId })
+      .where(eq(ledgerMovements.id, original.id));
+
+    // Recalculate active settled amount strictly in entry's currency so cross-currency
+    // settlements never corrupt settledAmountMinor on reversal.
+    const entryCurrency = entry.currencyCode.trim();
+    const remainingSettlements = await tx.db
+      .select({
+        amountMinor: ledgerMovements.amountMinor,
+        currencyCode: ledgerMovements.currencyCode,
+        appliedExchangeRate: ledgerMovements.appliedExchangeRate,
+      })
+      .from(ledgerMovements)
+      .where(
+        and(
+          eq(ledgerMovements.organizationId, tx.organizationId),
+          eq(ledgerMovements.financialEntryId, entryId),
+          eq(ledgerMovements.movementType, "ENTRY_SETTLEMENT"),
+          sql`${ledgerMovements.reversedByMovementId} IS NULL`,
+        ),
+      );
+
+    let nextSettled = 0n;
+    for (const rem of remainingSettlements) {
+      const remCurrency = rem.currencyCode.trim();
+      if (remCurrency === entryCurrency) {
+        nextSettled += rem.amountMinor;
+      } else {
+        const converted = convertMoney(
+          Money.fromMinor(rem.amountMinor, remCurrency),
+          entryCurrency,
+          ExchangeRate.of(
+            entryCurrency,
+            remCurrency,
+            rem.appliedExchangeRate,
+          ),
+        );
+        nextSettled += converted.amountMinor;
+      }
+    }
+
+    const nextStatus: EntryStatus = nextSettled === 0n
+      ? "PENDING"
+      : nextSettled >= entry.plannedAmountMinor
+      ? "SETTLED"
+      : "PARTIALLY_SETTLED";
+
+    const [updatedEntry] = await tx.db
+      .update(financialEntries)
+      .set({
+        settledAmountMinor: nextSettled,
+        status: nextStatus,
+        ...(cycleCheck.isClosedCycle && input.closedCycleOverrideReason
+          ? {
+            closedCycleOverrideReason: input.closedCycleOverrideReason.trim(),
+          }
+          : {}),
+        updatedAt: new Date(),
+      })
+      .where(eq(financialEntries.id, entryId))
+      .returning();
+
+    await this.audit.log(tx, {
+      contextId: entry.contextId,
+      action: "ENTRY_REVERSED",
+      entityType: "financial_entry",
+      entityId: entryId,
+      beforeState: {
+        settledAmountMinor: Number(entry.settledAmountMinor),
+        status: entry.status,
+      },
+      afterState: {
+        settledAmountMinor: Number(nextSettled),
+        status: nextStatus,
+        reversalMovementId: reversalId,
+      },
+      metadata: { reason: input.reason, reversedMovementId: original.id },
+    });
+
+    return {
+      entry: toEntryDto(updatedEntry, today),
+      reversalMovement: toMovementDto(reversalMovement),
+    };
+  }
+
+  async reverseEntry(
+    organizationId: string,
+    userId: string,
+    entryId: string,
+    input: ReverseEntryRequest,
+  ): Promise<{
+    entry: FinancialEntryDto;
+    reversalMovement: LedgerMovementDto;
+    warnings: FinancialWarning[];
+  }> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const res = await this.reverseEntryInTx(tx, entryId, input);
+      const warnings = this.uncoveredEvaluator
+        ? await this.uncoveredEvaluator.evaluateContextInTx(
+          tx,
+          res.entry.contextId,
+        )
+        : [];
+      return { ...res, warnings };
+    });
+  }
+
+  async cancelEntry(
+    organizationId: string,
+    userId: string,
+    entryId: string,
+    input: CancelEntryRequest,
+  ): Promise<FinancialEntryDto> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const existing = await this.findEntryOrAuditAnomaly(tx, entryId, true);
+      await this.authz.requireContextPermission(
+        tx,
+        existing.contextId,
+        "entry:cancel",
+      );
+
+      if (existing.status === "CANCELLED") {
+        throw new DomainInvariantError("Este lançamento já está cancelado.");
+      }
+      if (existing.settledAmountMinor > 0n) {
+        throw new DomainInvariantError(
+          "Lançamentos com liquidação ativa não podem ser cancelados diretamente. Realize o estorno primeiro.",
+        );
+      }
+
+      const cycleCheck = this.closedCycleGuard
+        ? await this.closedCycleGuard.assertPeriodWritable(tx, {
+          contextId: existing.contextId,
+          competenceDate: existing.competenceDate,
+          overrideReason: input.closedCycleOverrideReason,
+          entityType: "financial_entry",
+          entityId: entryId,
+          actionSummary: "Cancelamento de lançamento financeiro",
+          beforeState: { status: existing.status },
+          afterState: { status: "CANCELLED", reason: input.reason },
+        })
+        : { isClosedCycle: false, cycleId: null };
+
+      const [updated] = await tx.db
+        .update(financialEntries)
+        .set({
+          status: "CANCELLED",
+          cancelledAt: new Date(),
+          cancelledByUserId: tx.userId,
+          cancellationReason: input.reason,
+          ...(cycleCheck.isClosedCycle && input.closedCycleOverrideReason
+            ? {
+              closedCycleOverrideReason: input.closedCycleOverrideReason.trim(),
+            }
+            : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(financialEntries.id, entryId))
+        .returning();
+
+      await this.audit.log(tx, {
+        contextId: existing.contextId,
+        action: "ENTRY_CANCELLED",
+        entityType: "financial_entry",
+        entityId: entryId,
+        beforeState: { status: existing.status },
+        afterState: { status: "CANCELLED", reason: input.reason },
+      });
+
+      const today = await this.getContextTodayInTx(tx, existing.contextId);
+      return toEntryDto(updated, today);
+    });
+  }
+
+  async listAttachments(
+    organizationId: string,
+    userId: string,
+    entryId: string,
+  ): Promise<
+    Array<
+      EntryAttachmentDto & {
+        entryId: string;
+        contentType: string;
+        byteSize: number;
+      }
+    >
+  > {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const entry = await this.findEntryOrAuditAnomaly(tx, entryId);
+      await this.authz.requireContextPermission(
+        tx,
+        entry.contextId,
+        "entry:read",
+      );
+
+      const rows = await tx.db
+        .select()
+        .from(entryAttachments)
+        .where(
+          and(
+            eq(entryAttachments.organizationId, tx.organizationId),
+            eq(entryAttachments.financialEntryId, entryId),
+          ),
+        )
+        .orderBy(asc(entryAttachments.createdAt));
+
+      return rows.map((row) => ({
+        id: row.id,
+        organizationId: row.organizationId,
+        financialEntryId: row.financialEntryId,
+        entryId: row.financialEntryId,
+        fileName: row.fileName,
+        mimeType: row.mimeType,
+        contentType: row.mimeType,
+        sizeBytes: row.sizeBytes,
+        byteSize: row.sizeBytes,
+        uploadedByUserId: row.uploadedByUserId,
+        createdAt: row.createdAt.toISOString(),
+      }));
+    });
+  }
+
+  async uploadAttachment(
+    organizationId: string,
+    userId: string,
+    entryId: string,
+    file: { name: string; mimeType: string; bytes: Uint8Array },
+  ): Promise<EntryAttachmentDto> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const entry = await this.findEntryOrAuditAnomaly(tx, entryId);
+      await this.authz.requireContextPermission(
+        tx,
+        entry.contextId,
+        "entry:update",
+      );
+
+      const attachmentId = generateUuidV7();
+      const storageKey = await this.attachmentStorage.save({
+        organizationId: tx.organizationId,
+        entryId,
+        attachmentId,
+        mimeType: file.mimeType,
+        bytes: file.bytes,
+      });
+
+      const [created] = await tx.db
+        .insert(entryAttachments)
+        .values({
+          id: attachmentId,
+          organizationId: tx.organizationId,
+          financialEntryId: entryId,
+          fileName: file.name,
+          mimeType: file.mimeType,
+          sizeBytes: file.bytes.byteLength,
+          storageKey,
+          uploadedByUserId: tx.userId,
+        })
+        .returning();
+
+      await this.audit.log(tx, {
+        contextId: entry.contextId,
+        action: "ENTRY_ATTACHMENT_UPLOADED",
+        entityType: "entry_attachment",
+        entityId: attachmentId,
+        afterState: {
+          fileName: file.name,
+          mimeType: file.mimeType,
+          sizeBytes: file.bytes.byteLength,
+        },
+      });
+
+      return {
+        id: created.id,
+        organizationId: created.organizationId,
+        financialEntryId: created.financialEntryId,
+        fileName: created.fileName,
+        mimeType: created.mimeType,
+        sizeBytes: created.sizeBytes,
+        uploadedByUserId: created.uploadedByUserId,
+        createdAt: created.createdAt.toISOString(),
+      };
+    });
+  }
+
+  async downloadAttachment(
+    organizationId: string,
+    userId: string,
+    attachmentId: string,
+  ): Promise<{ fileName: string; mimeType: string; bytes: Uint8Array }> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const rows = await tx.db
+        .select({
+          attachment: entryAttachments,
+          contextId: financialEntries.contextId,
+        })
+        .from(entryAttachments)
+        .innerJoin(
+          financialEntries,
+          eq(financialEntries.id, entryAttachments.financialEntryId),
+        )
+        .where(
+          and(
+            eq(entryAttachments.id, attachmentId),
+            eq(entryAttachments.organizationId, tx.organizationId),
+          ),
+        )
+        .limit(1);
+
+      if (!rows[0]) {
+        throw new ResourceNotFoundError("Anexo não encontrado.");
+      }
+
+      await this.authz.requireContextPermission(
+        tx,
+        rows[0].contextId,
+        "entry:read",
+      );
+      const bytes = await this.attachmentStorage.read(
+        rows[0].attachment.storageKey,
+      );
+
+      return {
+        fileName: rows[0].attachment.fileName,
+        mimeType: rows[0].attachment.mimeType,
+        bytes,
+      };
+    });
+  }
+
+  async getPlannedVsActualReport(
+    organizationId: string,
+    userId: string,
+    contextId: string,
+    query: PlannedVsActualQuery,
+  ): Promise<PlannedVsActualRowDto[]> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      await this.authz.requireContextPermission(tx, contextId, "entry:read");
+
+      const entries = await tx.db
+        .select({
+          entry: financialEntries,
+          categoryName: categories.name,
+        })
+        .from(financialEntries)
+        .innerJoin(categories, eq(categories.id, financialEntries.categoryId))
+        .where(
+          and(
+            eq(financialEntries.organizationId, tx.organizationId),
+            eq(financialEntries.contextId, contextId),
+            eq(financialEntries.dreEligible, true),
+            ne(financialEntries.status, "CANCELLED"),
+            gte(financialEntries.competenceDate, query.from),
+            lte(financialEntries.competenceDate, query.to),
+          ),
+        );
+
+      if (query.groupBy === "entry") {
+        return entries.map(({ entry }) => {
+          const code = entry.currencyCode.trim();
+          const planned = Money.fromMinor(entry.plannedAmountMinor, code);
+          const settled = Money.fromMinor(entry.settledAmountMinor, code);
+          const v = Money.variance(planned, settled);
+          return {
+            id: entry.id,
+            label: entry.description,
+            entryKind: entry.entryKind as PlannedVsActualRowDto["entryKind"],
+            currencyCode: code,
+            plannedMinor: planned.toSafeNumber(),
+            settledMinor: settled.toSafeNumber(),
+            varianceMinor: v.absolute.toSafeNumber(),
+            variancePercent: v.formattedPercent,
+          };
+        });
+      }
+
+      const grouped = new Map<
+        string,
+        {
+          id: string;
+          label: string;
+          entryKind: "INCOME" | "EXPENSE";
+          currencyCode: string;
+          planned: bigint;
+          settled: bigint;
+        }
+      >();
+
+      for (const { entry, categoryName } of entries) {
+        const code = entry.currencyCode.trim();
+        const key = `${entry.categoryId}:${code}`;
+        const existing = grouped.get(key) ?? {
+          id: entry.categoryId,
+          label: categoryName,
+          entryKind: entry.entryKind as "INCOME" | "EXPENSE",
+          currencyCode: code,
+          planned: 0n,
+          settled: 0n,
+        };
+        existing.planned += entry.plannedAmountMinor;
+        existing.settled += entry.settledAmountMinor;
+        grouped.set(key, existing);
+      }
+
+      return Array.from(grouped.values()).map((g) => {
+        const planned = Money.fromMinor(g.planned, g.currencyCode);
+        const settled = Money.fromMinor(g.settled, g.currencyCode);
+        const v = Money.variance(planned, settled);
+        return {
+          id: g.id,
+          label: g.label,
+          entryKind: g.entryKind,
+          currencyCode: g.currencyCode,
+          plannedMinor: planned.toSafeNumber(),
+          settledMinor: settled.toSafeNumber(),
+          varianceMinor: v.absolute.toSafeNumber(),
+          variancePercent: v.formattedPercent,
+        };
+      });
+    });
+  }
+
+  // =========================================================================
+  // Transfers (RF-017, RF-018, RF-063)
+  // =========================================================================
+
+  private async evaluateUncoveredContextsInTx(
+    tx: TenantTransaction,
+    contextIds: string[],
+  ): Promise<FinancialWarning[]> {
+    if (!this.uncoveredEvaluator) {
+      return [];
+    }
+    const uniqueIds = Array.from(new Set(contextIds));
+    const warnings: FinancialWarning[] = [];
+    for (const ctxId of uniqueIds) {
+      const ctxWarnings = await this.uncoveredEvaluator.evaluateContextInTx(
+        tx,
+        ctxId,
+      );
+      warnings.push(...ctxWarnings);
+    }
+    return warnings;
+  }
+
+  async createTransferInTx(
+    tx: TenantTransaction,
+    input: CreateTransferRequest,
+  ): Promise<{ transfer: TransferDto; movements: LedgerMovementDto[] }> {
+    // Lock accounts in deterministic ascending ID order to avoid deadlocks (section 6.2)
+    const orderedIds = [input.sourceAccountId, input.targetAccountId].sort();
+    const lockedRows = await tx.db
+      .select()
+      .from(financialAccounts)
+      .where(
+        and(
+          eq(financialAccounts.organizationId, tx.organizationId),
+          or(
+            eq(financialAccounts.id, orderedIds[0]),
+            eq(financialAccounts.id, orderedIds[1]),
+          ),
+        ),
+      )
+      .orderBy(asc(financialAccounts.id))
+      .for("update");
+
+    const sourceAcc = lockedRows.find((a) => a.id === input.sourceAccountId);
+    const targetAcc = lockedRows.find((a) => a.id === input.targetAccountId);
+    if (!sourceAcc || !targetAcc) {
+      await this.audit.recordSecurityEvent({
+        organizationId: tx.organizationId,
+        actorUserId: tx.userId,
+        action: "ANOMALOUS_RESOURCE_ACCESS",
+        entityType: "financial_account",
+        entityId: !sourceAcc ? input.sourceAccountId : input.targetAccountId,
+      });
+      throw new ResourceNotFoundError(
+        "Conta de origem ou destino não encontrada.",
+      );
+    }
+
+    await this.authz.requireContextPermission(
+      tx,
+      sourceAcc.contextId,
+      "transfer:create",
+    );
+    if (targetAcc.contextId !== sourceAcc.contextId) {
+      await this.authz.requireContextPermission(
+        tx,
+        targetAcc.contextId,
+        "transfer:create",
+      );
+    }
+
+    if (sourceAcc.status !== "ACTIVE" || targetAcc.status !== "ACTIVE") {
+      throw new DomainInvariantError(
+        "Contas arquivadas não podem participar de transferências.",
+        "ACCOUNT_ARCHIVED",
+      );
+    }
+
+    const isIntercontext = sourceAcc.contextId !== targetAcc.contextId;
+    const trimmedDescription = input.description.trim();
+    if (isIntercontext && trimmedDescription.length === 0) {
+      throw new DomainInvariantError(
+        "Descrição ou observação é obrigatória para transferências entre contextos financeiros distintos.",
+        "INTERCONTEXT_DESCRIPTION_REQUIRED",
+      );
+    }
+
+    const sourceCurrency = sourceAcc.currencyCode.trim();
+    const targetCurrency = targetAcc.currencyCode.trim();
+    const sourceMoney = Money.fromMinor(
+      input.sourceAmountMinor,
+      sourceCurrency,
+    );
+
+    let appliedRate = "1.00000000";
+    let exchangeRateId: string | null = null;
+    let targetMoney: Money;
+
+    if (sourceCurrency === targetCurrency) {
+      if (
+        input.targetAmountMinor !== undefined &&
+        input.targetAmountMinor !== input.sourceAmountMinor
+      ) {
+        throw new DomainInvariantError(
+          "Para transferências na mesma moeda, o valor de destino deve ser igual ao de origem.",
+        );
+      }
+      targetMoney = Money.fromMinor(sourceMoney.amountMinor, targetCurrency);
+    } else {
+      if (input.exchangeRate) {
+        const exRate = ExchangeRate.of(
+          sourceCurrency,
+          targetCurrency,
+          input.exchangeRate,
+        );
+        appliedRate = exRate.rateString;
+        targetMoney = input.targetAmountMinor !== undefined
+          ? Money.fromMinor(input.targetAmountMinor, targetCurrency)
+          : convertMoney(sourceMoney, targetCurrency, exRate);
+      } else {
+        const resolved = await this.currencyService.resolveRateInTx(
+          tx,
+          sourceCurrency,
+          targetCurrency,
+          input.transferDate,
+        );
+        appliedRate = resolved.rate;
+        exchangeRateId = resolved.id;
+        targetMoney = input.targetAmountMinor !== undefined
+          ? Money.fromMinor(input.targetAmountMinor, targetCurrency)
+          : convertMoney(sourceMoney, targetCurrency, resolved.rate);
+      }
+    }
+
+    const orgBaseCurrency = await this.getOrgBaseCurrencyInTx(tx);
+    const sourceBase = await this.convertToBaseInTx(
+      tx,
+      sourceMoney,
+      orgBaseCurrency,
+      input.transferDate,
+    );
+    const targetBase = await this.convertToBaseInTx(
+      tx,
+      targetMoney,
+      orgBaseCurrency,
+      input.transferDate,
+    );
+
+    const transferId = generateUuidV7();
+    const effectiveDesc = trimmedDescription || "Transferência entre contas";
+
+    const [createdTransfer] = await tx.db
+      .insert(transfers)
+      .values({
+        id: transferId,
+        organizationId: tx.organizationId,
+        sourceContextId: sourceAcc.contextId,
+        targetContextId: targetAcc.contextId,
+        sourceAccountId: sourceAcc.id,
+        targetAccountId: targetAcc.id,
+        sourceAmountMinor: sourceMoney.amountMinor,
+        sourceCurrencyCode: sourceCurrency,
+        targetAmountMinor: targetMoney.amountMinor,
+        targetCurrencyCode: targetCurrency,
+        appliedExchangeRate: appliedRate,
+        exchangeRateId,
+        isCustomRate: input.isCustomRate,
+        transferDate: input.transferDate,
+        description: effectiveDesc,
+        notes: input.notes ?? null,
+        status: "COMPLETED",
+        createdByUserId: tx.userId,
+      })
+      .returning();
+
+    const outMovementId = generateUuidV7();
+    const inMovementId = generateUuidV7();
+
+    const insertedMovements = await tx.db
+      .insert(ledgerMovements)
+      .values([
+        {
+          id: outMovementId,
+          organizationId: tx.organizationId,
+          contextId: sourceAcc.contextId,
+          accountId: sourceAcc.id,
+          movementType: "TRANSFER_OUT",
+          direction: "OUT",
+          amountMinor: sourceMoney.amountMinor,
+          currencyCode: sourceCurrency,
+          baseAmountMinor: sourceBase.amount.amountMinor > 0n
+            ? sourceBase.amount.amountMinor
+            : sourceMoney.amountMinor,
+          baseCurrencyCode: orgBaseCurrency,
+          appliedExchangeRate: sourceBase.rate,
+          movementDate: input.transferDate,
+          transferId,
+          description: effectiveDesc,
+          createdByUserId: tx.userId,
+        },
+        {
+          id: inMovementId,
+          organizationId: tx.organizationId,
+          contextId: targetAcc.contextId,
+          accountId: targetAcc.id,
+          movementType: "TRANSFER_IN",
+          direction: "IN",
+          amountMinor: targetMoney.amountMinor,
+          currencyCode: targetCurrency,
+          baseAmountMinor: targetBase.amount.amountMinor > 0n
+            ? targetBase.amount.amountMinor
+            : targetMoney.amountMinor,
+          baseCurrencyCode: orgBaseCurrency,
+          appliedExchangeRate: targetBase.rate,
+          movementDate: input.transferDate,
+          transferId,
+          description: effectiveDesc,
+          createdByUserId: tx.userId,
+        },
+      ])
+      .returning();
+
+    await this.audit.log(tx, {
+      contextId: sourceAcc.contextId,
+      action: "TRANSFER_CREATED",
+      entityType: "transfer",
+      entityId: transferId,
+      afterState: {
+        sourceAccountId: sourceAcc.id,
+        targetAccountId: targetAcc.id,
+        sourceAmountMinor: Number(sourceMoney.amountMinor),
+        targetAmountMinor: Number(targetMoney.amountMinor),
+        isIntercontext,
+      },
+    });
+
+    return {
+      transfer: toTransferDto(createdTransfer),
+      movements: insertedMovements.map(toMovementDto),
+    };
+  }
+
+  async createTransfer(
+    organizationId: string,
+    userId: string,
+    input: CreateTransferRequest,
+    idempotencyKey?: string,
+  ): Promise<
+    {
+      status: number;
+      body: { transfer: TransferDto; movements: LedgerMovementDto[] };
+      warnings: FinancialWarning[];
+    }
+  > {
+    let warnings: FinancialWarning[] = [];
+    const result = await this.uow.withTenant(
+      organizationId,
+      userId,
+      async (tx) => {
+        const res = await executeIdempotent(
+          tx,
+          {
+            idempotencyKey,
+            method: "POST",
+            path: "/api/v1/transfers",
+            payload: input,
+            successStatus: 201,
+          },
+          () => this.createTransferInTx(tx, input),
+        );
+        warnings = await this.evaluateUncoveredContextsInTx(tx, [
+          res.body.transfer.sourceContextId,
+          res.body.transfer.targetContextId,
+        ]);
+        return res;
+      },
+    );
+
+    return { status: result.status, body: result.body, warnings };
+  }
+
+  async reverseTransferInTx(
+    tx: TenantTransaction,
+    transferId: string,
+    input: ReverseTransferRequest,
+  ): Promise<
+    { transfer: TransferDto; reversalMovements: LedgerMovementDto[] }
+  > {
+    const trRows = await tx.db
+      .select()
+      .from(transfers)
+      .where(
+        and(
+          eq(transfers.id, transferId),
+          eq(transfers.organizationId, tx.organizationId),
+        ),
+      )
+      .for("update");
+
+    const transfer = trRows[0];
+    if (!transfer) {
+      throw new ResourceNotFoundError("Transferência não encontrada.");
+    }
+
+    await this.authz.requireContextPermission(
+      tx,
+      transfer.sourceContextId,
+      "transfer:reverse",
+    );
+    if (transfer.targetContextId !== transfer.sourceContextId) {
+      await this.authz.requireContextPermission(
+        tx,
+        transfer.targetContextId,
+        "transfer:reverse",
+      );
+    }
+
+    if (transfer.status === "REVERSED") {
+      throw new DomainInvariantError("Esta transferência já foi estornada.");
+    }
+
+    const movs = await tx.db
+      .select()
+      .from(ledgerMovements)
+      .where(
+        and(
+          eq(ledgerMovements.organizationId, tx.organizationId),
+          eq(ledgerMovements.transferId, transferId),
+        ),
+      );
+
+    const today = await this.getContextTodayInTx(
+      tx,
+      transfer.sourceContextId,
+    );
+    const reversalRows = [];
+
+    for (const m of movs) {
+      const revId = generateUuidV7();
+      const [rev] = await tx.db
+        .insert(ledgerMovements)
+        .values({
+          id: revId,
+          organizationId: tx.organizationId,
+          contextId: m.contextId,
+          accountId: m.accountId,
+          movementType: "REVERSAL",
+          direction: m.direction === "IN" ? "OUT" : "IN",
+          amountMinor: m.amountMinor,
+          currencyCode: m.currencyCode,
+          baseAmountMinor: m.baseAmountMinor,
+          baseCurrencyCode: m.baseCurrencyCode,
+          appliedExchangeRate: m.appliedExchangeRate,
+          movementDate: today,
+          transferId,
+          reversesMovementId: m.id,
+          description:
+            `Estorno transferência: ${transfer.description} (${input.reason})`,
+          createdByUserId: tx.userId,
+        })
+        .returning();
+
+      await tx.db
+        .update(ledgerMovements)
+        .set({ reversedByMovementId: revId })
+        .where(eq(ledgerMovements.id, m.id));
+
+      reversalRows.push(toMovementDto(rev));
+    }
+
+    const [updatedTransfer] = await tx.db
+      .update(transfers)
+      .set({
+        status: "REVERSED",
+        reversedAt: new Date(),
+        reversedByUserId: tx.userId,
+        reversalReason: input.reason,
+      })
+      .where(eq(transfers.id, transferId))
+      .returning();
+
+    await this.audit.log(tx, {
+      contextId: transfer.sourceContextId,
+      action: "TRANSFER_REVERSED",
+      entityType: "transfer",
+      entityId: transferId,
+      beforeState: { status: transfer.status },
+      afterState: { status: "REVERSED", reason: input.reason },
+    });
+
+    return {
+      transfer: toTransferDto(updatedTransfer),
+      reversalMovements: reversalRows,
+    };
+  }
+
+  async reverseTransfer(
+    organizationId: string,
+    userId: string,
+    transferId: string,
+    input: ReverseTransferRequest,
+  ): Promise<{
+    transfer: TransferDto;
+    reversalMovements: LedgerMovementDto[];
+    warnings: FinancialWarning[];
+  }> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const res = await this.reverseTransferInTx(tx, transferId, input);
+      const warnings = await this.evaluateUncoveredContextsInTx(tx, [
+        res.transfer.sourceContextId,
+        res.transfer.targetContextId,
+      ]);
+      return { ...res, warnings };
+    });
+  }
+
+  // =========================================================================
+  // Bank Reconciliations (RF-020, RF-021, PD-04)
+  // =========================================================================
+
+  async previewReconciliation(
+    organizationId: string,
+    userId: string,
+    accountId: string,
+    input: ReconciliationPreviewRequest,
+  ): Promise<ReconciliationPreviewResponse> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const account = await this.findAccountOrAuditAnomaly(tx, accountId);
+      await this.authz.requireContextPermission(
+        tx,
+        account.contextId,
+        "account:reconcile",
+      );
+
+      const calculatedMinor = await this.computeAccountBalanceInTx(
+        tx,
+        account,
+        input.referenceDate,
+      );
+      const reportedMinor = BigInt(input.reportedBalanceMinor);
+      const divergenceMinor = reportedMinor - calculatedMinor;
+
+      return {
+        accountId,
+        referenceDate: input.referenceDate,
+        currencyCode: account.currencyCode.trim(),
+        calculatedBalanceMinor: Number(calculatedMinor),
+        reportedBalanceMinor: Number(reportedMinor),
+        divergenceMinor: Number(divergenceMinor),
+        requiresAdjustment: divergenceMinor !== 0n,
+      };
+    });
+  }
+
+  async confirmReconciliation(
+    organizationId: string,
+    userId: string,
+    accountId: string,
+    input: ConfirmReconciliationRequest,
+    idempotencyKey?: string,
+  ): Promise<{
+    status: number;
+    body: ConfirmReconciliationResponse;
+    warnings: FinancialWarning[];
+  }> {
+    let warnings: FinancialWarning[] = [];
+    const result = await this.uow.withTenant(
+      organizationId,
+      userId,
+      async (tx) => {
+        let contextIdForWarning: string | null = null;
+        const res = await executeIdempotent(
+          tx,
+          {
+            idempotencyKey,
+            method: "POST",
+            path: `/api/v1/accounts/${accountId}/reconciliations`,
+            payload: input,
+            successStatus: 201,
+          },
+          async () => {
+            const accRows = await tx.db
+              .select()
+              .from(financialAccounts)
+              .where(
+                and(
+                  eq(financialAccounts.id, accountId),
+                  eq(financialAccounts.organizationId, tx.organizationId),
+                ),
+              )
+              .for("update");
+
+            const account = accRows[0];
+            if (!account) {
+              await this.audit.recordSecurityEvent({
+                organizationId: tx.organizationId,
+                actorUserId: tx.userId,
+                action: "ANOMALOUS_RESOURCE_ACCESS",
+                entityType: "financial_account",
+                entityId: accountId,
+              });
+              throw new ResourceNotFoundError(
+                "Conta financeira não encontrada.",
+              );
+            }
+
+            await this.authz.requireContextPermission(
+              tx,
+              account.contextId,
+              "account:reconcile",
+            );
+            if (account.status !== "ACTIVE") {
+              throw new DomainInvariantError(
+                "Contas arquivadas não aceitam novos ajustes de conciliação.",
+                "ACCOUNT_ARCHIVED",
+              );
+            }
+            contextIdForWarning = account.contextId;
+
+            // Recalculate inside lock to eliminate preview->confirm race condition (section 6.4)
+            const calculatedMinor = await this.computeAccountBalanceInTx(
+              tx,
+              account,
+              input.referenceDate,
+            );
+            const reportedMinor = BigInt(input.reportedBalanceMinor);
+            const divergenceMinor = reportedMinor - calculatedMinor;
+            const absDivergence = divergenceMinor < 0n
+              ? -divergenceMinor
+              : divergenceMinor;
+
+            const reconciliationId = generateUuidV7();
+            let createdEntryRow: typeof financialEntries.$inferSelect | null =
+              null;
+            let adjustmentMovementRow:
+              | typeof ledgerMovements.$inferSelect
+              | null = null;
+
+            if (
+              divergenceMinor !== 0n && input.impactMode !== "NO_ADJUSTMENT"
+            ) {
+              const direction = divergenceMinor > 0n ? "IN" : "OUT";
+              const currencyCode = account.currencyCode.trim();
+
+              if (input.impactMode === "OPERATIONAL") {
+                const cycleCheck = this.closedCycleGuard
+                  ? await this.closedCycleGuard.assertPeriodWritable(tx, {
+                    contextId: account.contextId,
+                    competenceDate: input.referenceDate,
+                    overrideReason: input.closedCycleOverrideReason,
+                    entityType: "bank_reconciliation",
+                    entityId: reconciliationId,
+                    actionSummary:
+                      "Conciliação operacional de conta em ciclo fechado",
+                    afterState: {
+                      referenceDate: input.referenceDate,
+                      divergenceMinor: Number(divergenceMinor),
+                    },
+                  })
+                  : { isClosedCycle: false, cycleId: null };
+
+                const systemCode = divergenceMinor > 0n
+                  ? "RECONCILIATION_ADJUSTMENT_INCOME"
+                  : "RECONCILIATION_ADJUSTMENT_EXPENSE";
+                const entryKind = divergenceMinor > 0n ? "INCOME" : "EXPENSE";
+
+                const catRows = await tx.db
+                  .select()
+                  .from(categories)
+                  .where(
+                    and(
+                      eq(categories.organizationId, tx.organizationId),
+                      eq(categories.contextId, account.contextId),
+                      eq(categories.systemCode, systemCode),
+                    ),
+                  )
+                  .limit(1);
+
+                let categoryId = catRows[0]?.id;
+                if (!categoryId) {
+                  const fallbackCat = await tx.db
+                    .select({ id: categories.id })
+                    .from(categories)
+                    .where(
+                      and(
+                        eq(categories.organizationId, tx.organizationId),
+                        eq(categories.contextId, account.contextId),
+                        eq(categories.nature, entryKind),
+                      ),
+                    )
+                    .limit(1);
+                  categoryId = fallbackCat[0]?.id;
+                }
+
+                if (!categoryId) {
+                  throw new DomainInvariantError(
+                    "Categoria para ajuste operacional de conciliação não encontrada no contexto.",
+                  );
+                }
+
+                const entryId = generateUuidV7();
+                const [insertedEntry] = await tx.db
+                  .insert(financialEntries)
+                  .values({
+                    id: entryId,
+                    organizationId: tx.organizationId,
+                    contextId: account.contextId,
+                    entryKind,
+                    originType: "RECONCILIATION",
+                    description: `Ajuste de conciliação (${account.name})`,
+                    notes: input.justification,
+                    currencyCode,
+                    plannedAmountMinor: absDivergence,
+                    settledAmountMinor: absDivergence,
+                    categoryId,
+                    expectedAccountId: account.id,
+                    competenceDate: input.referenceDate,
+                    dueDate: input.referenceDate,
+                    lastSettlementDate: input.referenceDate,
+                    status: "SETTLED",
+                    dreEligible: true,
+                    annualCycleId: cycleCheck.cycleId,
+                    closedCycleOverrideReason: cycleCheck.isClosedCycle
+                      ? (input.closedCycleOverrideReason?.trim() ?? null)
+                      : null,
+                    createdByUserId: tx.userId,
+                  })
+                  .returning();
+                createdEntryRow = insertedEntry;
+              }
+
+              // Insert reconciliation record first so ledger_movement FK references it cleanly
+              const [createdRecon] = await tx.db
+                .insert(bankReconciliations)
+                .values({
+                  id: reconciliationId,
+                  organizationId: tx.organizationId,
+                  contextId: account.contextId,
+                  accountId: account.id,
+                  referenceDate: input.referenceDate,
+                  calculatedBalanceMinor: calculatedMinor,
+                  reportedBalanceMinor: reportedMinor,
+                  divergenceMinor,
+                  impactMode: input.impactMode,
+                  justification: input.justification,
+                  createdEntryId: createdEntryRow?.id ?? null,
+                  createdByUserId: tx.userId,
+                })
+                .returning();
+
+              const orgBaseCurrency = await this.getOrgBaseCurrencyInTx(tx);
+              const absMoney = Money.fromMinor(absDivergence, currencyCode);
+              const baseConv = await this.convertToBaseInTx(
+                tx,
+                absMoney,
+                orgBaseCurrency,
+                input.referenceDate,
+              );
+
+              const [createdMov] = await tx.db
+                .insert(ledgerMovements)
+                .values({
+                  id: generateUuidV7(),
+                  organizationId: tx.organizationId,
+                  contextId: account.contextId,
+                  accountId: account.id,
+                  movementType: "RECONCILIATION_ADJUSTMENT",
+                  direction,
+                  amountMinor: absDivergence,
+                  currencyCode,
+                  baseAmountMinor: baseConv.amount.amountMinor > 0n
+                    ? baseConv.amount.amountMinor
+                    : absDivergence,
+                  baseCurrencyCode: orgBaseCurrency,
+                  appliedExchangeRate: baseConv.rate,
+                  movementDate: input.referenceDate,
+                  financialEntryId: createdEntryRow?.id ?? null,
+                  reconciliationId: createdRecon.id,
+                  description:
+                    `Conciliação (${input.impactMode}): ${input.justification}`,
+                  createdByUserId: tx.userId,
+                })
+                .returning();
+              adjustmentMovementRow = createdMov;
+
+              const newBalance = await this.computeAccountBalanceInTx(
+                tx,
+                account,
+                input.referenceDate,
+              );
+              const today = await this.getContextTodayInTx(
+                tx,
+                account.contextId,
+              );
+
+              await this.audit.log(tx, {
+                contextId: account.contextId,
+                action: "RECONCILIATION_CONFIRMED",
+                entityType: "bank_reconciliation",
+                entityId: createdRecon.id,
+                beforeState: { balanceMinor: Number(calculatedMinor) },
+                afterState: {
+                  balanceMinor: Number(newBalance),
+                  divergenceMinor: Number(divergenceMinor),
+                  impactMode: input.impactMode,
+                },
+                metadata: { justification: input.justification },
+              });
+
+              return {
+                reconciliation: toReconciliationDto(createdRecon),
+                adjustmentMovement: toMovementDto(adjustmentMovementRow),
+                createdEntry: createdEntryRow
+                  ? toEntryDto(createdEntryRow, today)
+                  : null,
+                newAccountBalanceMinor: Number(newBalance),
+              };
+            }
+
+            // Zero divergence or NO_ADJUSTMENT
+            const [createdRecon] = await tx.db
+              .insert(bankReconciliations)
+              .values({
+                id: reconciliationId,
+                organizationId: tx.organizationId,
+                contextId: account.contextId,
+                accountId: account.id,
+                referenceDate: input.referenceDate,
+                calculatedBalanceMinor: calculatedMinor,
+                reportedBalanceMinor: reportedMinor,
+                divergenceMinor,
+                impactMode: divergenceMinor === 0n
+                  ? "NO_ADJUSTMENT"
+                  : input.impactMode,
+                justification: input.justification,
+                createdEntryId: null,
+                createdByUserId: tx.userId,
+              })
+              .returning();
+
+            await this.audit.log(tx, {
+              contextId: account.contextId,
+              action: "RECONCILIATION_CONFIRMED",
+              entityType: "bank_reconciliation",
+              entityId: createdRecon.id,
+              beforeState: { balanceMinor: Number(calculatedMinor) },
+              afterState: {
+                balanceMinor: Number(calculatedMinor),
+                impactMode: createdRecon.impactMode,
+              },
+              metadata: { justification: input.justification },
+            });
+
+            return {
+              reconciliation: toReconciliationDto(createdRecon),
+              adjustmentMovement: null,
+              createdEntry: null,
+              newAccountBalanceMinor: Number(calculatedMinor),
+            };
+          },
+        );
+
+        if (this.uncoveredEvaluator && contextIdForWarning) {
+          warnings = await this.uncoveredEvaluator.evaluateContextInTx(
+            tx,
+            contextIdForWarning,
+          );
+        }
+
+        return res;
+      },
+    );
+
+    return { status: result.status, body: result.body, warnings };
+  }
+
+  async listReconciliations(
+    organizationId: string,
+    userId: string,
+    accountId: string,
+    page: number,
+    pageSize: number,
+  ): Promise<{ items: BankReconciliationDto[]; pagination: PaginationMeta }> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const account = await this.findAccountOrAuditAnomaly(tx, accountId);
+      await this.authz.requireContextPermission(
+        tx,
+        account.contextId,
+        "account:read",
+      );
+
+      const offset = (page - 1) * pageSize;
+      const whereClause = and(
+        eq(bankReconciliations.organizationId, tx.organizationId),
+        eq(bankReconciliations.accountId, accountId),
+      );
+
+      const [rows, countRows] = await Promise.all([
+        tx.db
+          .select()
+          .from(bankReconciliations)
+          .where(whereClause)
+          .orderBy(
+            desc(bankReconciliations.referenceDate),
+            desc(bankReconciliations.createdAt),
+          )
+          .limit(pageSize)
+          .offset(offset),
+        tx.db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(bankReconciliations)
+          .where(whereClause),
+      ]);
+
+      const totalItems = countRows[0]?.count ?? 0;
+      return {
+        items: rows.map(toReconciliationDto),
+        pagination: {
+          page,
+          pageSize,
+          totalItems,
+          totalPages: totalItems === 0 ? 0 : Math.ceil(totalItems / pageSize),
+        },
+      };
+    });
+  }
+
+  // =========================================================================
+  // Internal Helpers
+  // =========================================================================
+
+  private async applySettlementInTx(
+    tx: TenantTransaction,
+    entry: typeof financialEntries.$inferSelect,
+    input: SettleEntryRequest,
+  ): Promise<{
+    rawEntry: typeof financialEntries.$inferSelect;
+    movement: typeof ledgerMovements.$inferSelect;
+  }> {
+    const account = await this.ensureAccountActiveInContextInTx(
+      tx,
+      input.accountId,
+      entry.contextId,
+    );
+
+    const transition = computeEntrySettlementTransition({
+      currentStatus: entry.status as EntryStatus,
+      plannedAmountMinor: entry.plannedAmountMinor,
+      currentSettledAmountMinor: entry.settledAmountMinor,
+      settlementAmountMinor: BigInt(input.amountMinor),
+      mode: input.mode,
+    });
+
+    const accountCurrency = account.currencyCode.trim();
+    const entryCurrency = entry.currencyCode.trim();
+    const settlementMoneyInEntryCurrency = Money.fromMinor(
+      input.amountMinor,
+      entryCurrency,
+    );
+
+    let appliedRate = "1.00000000";
+    let accountAmountMoney = settlementMoneyInEntryCurrency;
+    if (accountCurrency !== entryCurrency) {
+      if (input.exchangeRateOverride) {
+        const rate = ExchangeRate.of(
+          entryCurrency,
+          accountCurrency,
+          input.exchangeRateOverride,
+        );
+        appliedRate = rate.rateString;
+        accountAmountMoney = convertMoney(
+          settlementMoneyInEntryCurrency,
+          accountCurrency,
+          rate,
+        );
+      } else {
+        const resolved = await this.currencyService.resolveRateInTx(
+          tx,
+          entryCurrency,
+          accountCurrency,
+          input.settlementDate,
+        );
+        appliedRate = resolved.rate;
+        accountAmountMoney = convertMoney(
+          settlementMoneyInEntryCurrency,
+          accountCurrency,
+          resolved.rate,
+        );
+      }
+    }
+
+    const orgBaseCurrency = await this.getOrgBaseCurrencyInTx(tx);
+    const baseConv = await this.convertToBaseInTx(
+      tx,
+      accountAmountMoney,
+      orgBaseCurrency,
+      input.settlementDate,
+    );
+
+    const movementDirection = entry.entryKind === "INCOME" ? "IN" : "OUT";
+    const movementId = generateUuidV7();
+
+    const [createdMovement] = await tx.db
+      .insert(ledgerMovements)
+      .values({
+        id: movementId,
+        organizationId: tx.organizationId,
+        contextId: entry.contextId,
+        accountId: account.id,
+        movementType: "ENTRY_SETTLEMENT",
+        direction: movementDirection,
+        amountMinor: accountAmountMoney.amountMinor,
+        currencyCode: accountCurrency,
+        baseAmountMinor: baseConv.amount.amountMinor > 0n
+          ? baseConv.amount.amountMinor
+          : accountAmountMoney.amountMinor,
+        baseCurrencyCode: orgBaseCurrency,
+        appliedExchangeRate: appliedRate,
+        movementDate: input.settlementDate,
+        financialEntryId: entry.id,
+        description: input.notes
+          ? `${entry.description} (${input.notes})`
+          : entry.description,
+        createdByUserId: tx.userId,
+      })
+      .returning();
+
+    const nextLastSettlement = !entry.lastSettlementDate ||
+        input.settlementDate > entry.lastSettlementDate
+      ? input.settlementDate
+      : entry.lastSettlementDate;
+
+    // Never mutates planned_amount_minor (RF-015)
+    const [updatedEntry] = await tx.db
+      .update(financialEntries)
+      .set({
+        settledAmountMinor: transition.nextSettledAmountMinor,
+        lastSettlementDate: nextLastSettlement,
+        status: transition.nextStatus,
+        updatedAt: new Date(),
+      })
+      .where(eq(financialEntries.id, entry.id))
+      .returning();
+
+    return { rawEntry: updatedEntry, movement: createdMovement };
+  }
+
+  private async computeAccountBalanceInTx(
+    tx: TenantTransaction,
+    account: typeof financialAccounts.$inferSelect,
+    asOfDate: string,
+  ): Promise<bigint> {
+    const movs = await tx.db
+      .select({
+        direction: ledgerMovements.direction,
+        amountMinor: ledgerMovements.amountMinor,
+      })
+      .from(ledgerMovements)
+      .where(
+        and(
+          eq(ledgerMovements.organizationId, tx.organizationId),
+          eq(ledgerMovements.accountId, account.id),
+          lte(ledgerMovements.movementDate, asOfDate),
+        ),
+      );
+
+    return computeDerivedBalanceMinor(account.initialBalanceMinor, movs);
+  }
+
+  private async findAccountOrAuditAnomaly(
+    tx: TenantTransaction,
+    accountId: string,
+    forUpdate = false,
+  ) {
+    const baseQuery = tx.db
+      .select()
+      .from(financialAccounts)
+      .where(
+        and(
+          eq(financialAccounts.id, accountId),
+          eq(financialAccounts.organizationId, tx.organizationId),
+        ),
+      );
+
+    const rows = forUpdate
+      ? await baseQuery.for("update")
+      : await baseQuery.limit(1);
+
+    if (!rows[0]) {
+      await this.audit.recordSecurityEvent({
+        organizationId: tx.organizationId,
+        actorUserId: tx.userId,
+        action: "ANOMALOUS_RESOURCE_ACCESS",
+        entityType: "financial_account",
+        entityId: accountId,
+      });
+      throw new ResourceNotFoundError("Conta financeira não encontrada.");
+    }
+    return rows[0];
+  }
+
+  private async findEntryOrAuditAnomaly(
+    tx: TenantTransaction,
+    entryId: string,
+    forUpdate = false,
+  ) {
+    const baseQuery = tx.db
+      .select()
+      .from(financialEntries)
+      .where(
+        and(
+          eq(financialEntries.id, entryId),
+          eq(financialEntries.organizationId, tx.organizationId),
+        ),
+      );
+
+    const rows = forUpdate
+      ? await baseQuery.for("update")
+      : await baseQuery.limit(1);
+
+    if (!rows[0]) {
+      await this.audit.recordSecurityEvent({
+        organizationId: tx.organizationId,
+        actorUserId: tx.userId,
+        action: "ANOMALOUS_RESOURCE_ACCESS",
+        entityType: "financial_entry",
+        entityId: entryId,
+      });
+      throw new ResourceNotFoundError("Lançamento financeiro não encontrado.");
+    }
+    return rows[0];
+  }
+
+  private async ensureAccountActiveInContextInTx(
+    tx: TenantTransaction,
+    accountId: string,
+    contextId: string,
+  ) {
+    const rows = await tx.db
+      .select()
+      .from(financialAccounts)
+      .where(
+        and(
+          eq(financialAccounts.id, accountId),
+          eq(financialAccounts.organizationId, tx.organizationId),
+          eq(financialAccounts.contextId, contextId),
+        ),
+      )
+      .limit(1);
+
+    const acc = rows[0];
+    if (!acc) {
+      throw new ResourceNotFoundError(
+        "Conta financeira não encontrada neste contexto.",
+      );
+    }
+    if (acc.status !== "ACTIVE") {
+      throw new DomainInvariantError(
+        "Contas arquivadas não aceitam novas movimentações.",
+        "ACCOUNT_ARCHIVED",
+      );
+    }
+    return acc;
+  }
+
+  private async validateCategoryForEntryInTx(
+    tx: TenantTransaction,
+    contextId: string,
+    entryKind: "INCOME" | "EXPENSE",
+    categoryId: string,
+    subcategoryId: string | null,
+  ) {
+    const catRows = await tx.db
+      .select()
+      .from(categories)
+      .where(
+        and(
+          eq(categories.id, categoryId),
+          eq(categories.organizationId, tx.organizationId),
+          eq(categories.contextId, contextId),
+        ),
+      )
+      .limit(1);
+
+    const cat = catRows[0];
+    if (!cat) {
+      throw new ResourceNotFoundError(
+        "Categoria não encontrada neste contexto financeiro.",
+      );
+    }
+    if (cat.nature !== entryKind) {
+      const natureLabel = cat.nature === "INCOME" ? "Receita" : "Despesa";
+      const kindLabel = entryKind === "INCOME" ? "Receita" : "Despesa";
+      throw new DomainInvariantError(
+        `Categoria "${cat.name}" (${natureLabel}) incompatível com lançamento do tipo ${kindLabel}.`,
+      );
+    }
+
+    if (subcategoryId) {
+      const subRows = await tx.db
+        .select()
+        .from(categories)
+        .where(
+          and(
+            eq(categories.id, subcategoryId),
+            eq(categories.organizationId, tx.organizationId),
+            eq(categories.contextId, contextId),
+          ),
+        )
+        .limit(1);
+      const sub = subRows[0];
+      if (!sub || sub.parentId !== categoryId) {
+        throw new DomainInvariantError(
+          "Subcategoria inválida ou não pertence à categoria principal informada.",
+        );
+      }
+    }
+  }
+
+  private async getContextTodayInTx(
+    tx: TenantTransaction,
+    contextId: string,
+  ): Promise<string> {
+    const rows = await tx.db
+      .select({ timezone: financialContexts.timezone })
+      .from(financialContexts)
+      .where(
+        and(
+          eq(financialContexts.id, contextId),
+          eq(financialContexts.organizationId, tx.organizationId),
+        ),
+      )
+      .limit(1);
+    return this.clock.today(rows[0]?.timezone ?? "America/Sao_Paulo")
+      .toString();
+  }
+
+  private async getOrgBaseCurrencyInTx(tx: TenantTransaction): Promise<string> {
+    const rows = await tx.db
+      .select({ baseCurrencyCode: organizations.baseCurrencyCode })
+      .from(organizations)
+      .where(eq(organizations.id, tx.organizationId))
+      .limit(1);
+    return rows[0]?.baseCurrencyCode?.trim() ?? "BRL";
+  }
+
+  private async convertToBaseInTx(
+    tx: TenantTransaction,
+    amount: Money,
+    baseCurrency: string,
+    date: string,
+  ): Promise<{ amount: Money; rate: string }> {
+    if (amount.currencyCode === baseCurrency || amount.isZero()) {
+      return {
+        amount: amount.currencyCode === baseCurrency
+          ? amount
+          : Money.zero(baseCurrency),
+        rate: "1.00000000",
+      };
+    }
+
+    // RF-077.1 / PD-04: Never fallback silently to 1:1 on missing exchange rate
+    const resolved = await this.currencyService.resolveRateInTx(
+      tx,
+      amount.currencyCode,
+      baseCurrency,
+      date,
+    );
+    return {
+      amount: convertMoney(amount, baseCurrency, resolved.rate),
+      rate: resolved.rate,
+    };
+  }
+
+  /**
+   * Records an atomic INVOICE_PAYMENT (OUT) ledger movement linked to a credit card payment
+   * without ever creating a duplicate financial_entry in DRE (ADR-018, RF-049).
+   */
+  async createInvoicePaymentMovementInTx(
+    tx: TenantTransaction,
+    params: {
+      contextId: string;
+      accountId: string;
+      creditCardPaymentId: string;
+      amountMinor: bigint;
+      currencyCode: string;
+      paymentDate: string;
+      description: string;
+    },
+  ): Promise<LedgerMovementDto> {
+    const account = await this.ensureAccountActiveInContextInTx(
+      tx,
+      params.accountId,
+      params.contextId,
+    );
+    const accountCurrency = account.currencyCode.trim();
+    const invoiceCurrency = params.currencyCode.trim();
+    if (accountCurrency !== invoiceCurrency) {
+      throw new DomainInvariantError(
+        `A conta "${account.name}" possui moeda (${accountCurrency}) diferente da moeda da fatura (${invoiceCurrency}).`,
+        "CURRENCY_MISMATCH",
+      );
+    }
+
+    const money = Money.fromMinor(params.amountMinor, accountCurrency);
+    const orgBaseCurrency = await this.getOrgBaseCurrencyInTx(tx);
+    const baseConv = await this.convertToBaseInTx(
+      tx,
+      money,
+      orgBaseCurrency,
+      params.paymentDate,
+    );
+
+    const [created] = await tx.db
+      .insert(ledgerMovements)
+      .values({
+        id: generateUuidV7(),
+        organizationId: tx.organizationId,
+        contextId: params.contextId,
+        accountId: account.id,
+        movementType: "INVOICE_PAYMENT",
+        direction: "OUT",
+        amountMinor: money.amountMinor,
+        currencyCode: accountCurrency,
+        baseAmountMinor: baseConv.amount.amountMinor > 0n
+          ? baseConv.amount.amountMinor
+          : money.amountMinor,
+        baseCurrencyCode: orgBaseCurrency,
+        appliedExchangeRate: baseConv.rate,
+        movementDate: params.paymentDate,
+        creditCardPaymentId: params.creditCardPaymentId,
+        description: params.description,
+        createdByUserId: tx.userId,
+      })
+      .returning();
+
+    return toMovementDto(created);
+  }
+
+  /**
+   * Reverses an INVOICE_PAYMENT ledger movement via compensating REVERSAL (IN) movement.
+   */
+  async reverseInvoicePaymentMovementInTx(
+    tx: TenantTransaction,
+    ledgerMovementId: string,
+    reason: string,
+    reversalDate: string,
+  ): Promise<LedgerMovementDto> {
+    const rows = await tx.db
+      .select()
+      .from(ledgerMovements)
+      .where(
+        and(
+          eq(ledgerMovements.id, ledgerMovementId),
+          eq(ledgerMovements.organizationId, tx.organizationId),
+        ),
+      )
+      .for("update");
+
+    const original = rows[0];
+    if (!original) {
+      throw new ResourceNotFoundError(
+        "Movimentação bancária do pagamento da fatura não encontrada.",
+      );
+    }
+    if (original.reversedByMovementId !== null) {
+      throw new DomainInvariantError(
+        "A movimentação bancária deste pagamento já foi estornada.",
+      );
+    }
+
+    const reversalId = generateUuidV7();
+    const [rev] = await tx.db
+      .insert(ledgerMovements)
+      .values({
+        id: reversalId,
+        organizationId: tx.organizationId,
+        contextId: original.contextId,
+        accountId: original.accountId,
+        movementType: "REVERSAL",
+        direction: original.direction === "OUT" ? "IN" : "OUT",
+        amountMinor: original.amountMinor,
+        currencyCode: original.currencyCode,
+        baseAmountMinor: original.baseAmountMinor,
+        baseCurrencyCode: original.baseCurrencyCode,
+        appliedExchangeRate: original.appliedExchangeRate,
+        movementDate: reversalDate,
+        creditCardPaymentId: original.creditCardPaymentId,
+        reversesMovementId: original.id,
+        description:
+          `Estorno pagamento de fatura: ${original.description} (${reason})`,
+        createdByUserId: tx.userId,
+      })
+      .returning();
+
+    await tx.db
+      .update(ledgerMovements)
+      .set({ reversedByMovementId: reversalId })
+      .where(eq(ledgerMovements.id, original.id));
+
+    return toMovementDto(rev);
+  }
+}

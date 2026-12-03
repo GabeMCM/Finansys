@@ -1,0 +1,1166 @@
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  CalendarCheck,
+  Check,
+  PauseCircle,
+  PlayCircle,
+  Plus,
+  RefreshCw,
+  Repeat,
+  Search,
+  StopCircle,
+} from "lucide-react";
+import type {
+  AccountNature,
+  FinancialEntryDto,
+  PendingDeviationDto,
+  RecurrenceDetailDto,
+  RecurrenceEntryKind,
+  RecurrenceRuleDto,
+  RecurrenceStatus,
+} from "@finance/contracts";
+import { useAuth } from "@/app/providers/AuthProvider.tsx";
+import { useFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
+import { useToast } from "@/app/providers/ToastProvider.tsx";
+import { planningApi } from "@/shared/api/services.ts";
+import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
+import {
+  formatBpsPercent,
+  formatCivilDateBR,
+  formatMinor,
+  todayCivilDate,
+} from "@/shared/money/moneyFormatters.ts";
+import {
+  ContextDot,
+  EntryStatusBadge,
+  RecurrenceTagBadge,
+  ToneBadge,
+} from "@/shared/ui/Badge.tsx";
+import { Button } from "@/shared/ui/Button.tsx";
+import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
+import { DataLedgerTable, type LedgerColumn } from "@/shared/ui/DataLedgerTable.tsx";
+import { Drawer } from "@/shared/ui/Drawer.tsx";
+import { EmptyState } from "@/shared/ui/EmptyState.tsx";
+import { Modal } from "@/shared/ui/Modal.tsx";
+import { ContextRequiredNotice } from "./ContextRequiredNotice.tsx";
+import { OccurrenceScopeEditModal } from "./OccurrenceScopeEditModal.tsx";
+import {
+  ACCOUNT_NATURE_OPTIONS,
+  humanizeBudgetNature,
+  humanizeFrequencyLabel,
+  humanizeRecurrenceKind,
+  humanizeWeekendPolicy,
+} from "./planningLabels.ts";
+import { RecurrenceRuleDrawer } from "./RecurrenceRuleDrawer.tsx";
+
+function DeviationReviewModal({
+  rule,
+  deviation,
+  onClose,
+  onSuccess,
+}: {
+  rule: RecurrenceRuleDto | null;
+  deviation: PendingDeviationDto | null;
+  onClose: () => void;
+  onSuccess: () => void;
+}) {
+  const { pushToast } = useToast();
+  const [newAmountMinor, setNewAmountMinor] = useState<number | null>(null);
+  const [effectiveFromDate, setEffectiveFromDate] = useState("");
+  const [overwriteOverrides, setOverwriteOverrides] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!rule || !deviation) return;
+    setNewAmountMinor(deviation.suggestedAmountMinor);
+    setEffectiveFromDate(deviation.effectiveFromDate ?? todayCivilDate());
+    setOverwriteOverrides(false);
+    setErrorMsg(null);
+  }, [rule, deviation]);
+
+  if (!rule || !deviation) return null;
+
+  async function handleApply(e: FormEvent) {
+    e.preventDefault();
+    if (!rule) return;
+    if (!newAmountMinor || newAmountMinor <= 0) {
+      setErrorMsg("Informe um novo valor padrão maior que zero.");
+      return;
+    }
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const { data } = await planningApi.applyDeviationSuggestion(rule.id, {
+        newAmountMinor,
+        effectiveFromDate: effectiveFromDate || undefined,
+        overwriteFutureManualOverrides: overwriteOverrides,
+      });
+      const preserved = data.skippedManualOverridesCount > 0
+        ? ` ${data.skippedManualOverridesCount} ajuste(s) manual(is) futuro(s) preservados.`
+        : "";
+      pushToast({
+        tone: "success",
+        title: "Valor padrão atualizado",
+        message: `${data.updatedCount} ocorrência(s) futura(s) em aberto atualizadas para ${
+          formatMinor(newAmountMinor, rule.currencyCode)
+        }.${preserved}`,
+      });
+      onSuccess();
+      onClose();
+    } catch (err) {
+      setErrorMsg(humanizeUnknownError(err).message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleDismiss() {
+    if (!rule) return;
+    setSubmitting(true);
+    try {
+      await planningApi.dismissDeviation(rule.id, {
+        dismissUntilDate: todayCivilDate(),
+      });
+      pushToast({
+        tone: "info",
+        message:
+          "Aviso silenciado por enquanto. O valor padrão da regra permaneceu inalterado.",
+      });
+      onSuccess();
+      onClose();
+    } catch (err) {
+      setErrorMsg(humanizeUnknownError(err).message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Modal
+      open={Boolean(rule && deviation)}
+      onClose={onClose}
+      title="Revisar desvio recorrente detectado"
+      subtitle={rule.description}
+      footer={
+        <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+          <Button
+            variant="ghost"
+            disabled={submitting}
+            onClick={() => void handleDismiss()}
+          >
+            Manter padrão e silenciar
+          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={onClose}>
+              Cancelar
+            </Button>
+            <Button
+              variant="primary"
+              loading={submitting}
+              onClick={(e) => void handleApply(e)}
+            >
+              Atualizar futuras
+            </Button>
+          </div>
+        </div>
+      }
+    >
+      <form onSubmit={(e) => void handleApply(e)} className="space-y-4">
+        <div className="p-3.5 rounded-[var(--radius-md)] bg-[var(--semantic-warning-bg)] border border-[var(--semantic-warning-border)] text-[13px] text-[var(--semantic-warning)] space-y-1.5">
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+            <span>
+              Variação de {formatBpsPercent(deviation.deviationPercentBps)} em{" "}
+              {deviation.sampleCount} liquidações consecutivas
+            </span>
+          </div>
+          <p className="text-[12px] leading-relaxed">{deviation.explanation}</p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 p-3 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] text-[12px]">
+          <div>
+            <span className="block text-[var(--text-muted)]">
+              Padrão atual da regra
+            </span>
+            <strong className="tabular-nums text-[var(--text-primary)]">
+              {formatMinor(deviation.ruleDefaultAmountMinor, rule.currencyCode)}
+            </strong>
+          </div>
+          <div>
+            <span className="block text-[var(--text-muted)]">
+              Média recente ({deviation.sampleCount} últimas)
+            </span>
+            <strong className="tabular-nums text-[var(--text-primary)]">
+              {formatMinor(deviation.recentAverageMinor, rule.currencyCode)}
+            </strong>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <CurrencyInput
+            id="dev-new-amt"
+            label="Novo valor padrão futuro"
+            required
+            currencyCode={rule.currencyCode}
+            valueMinor={newAmountMinor}
+            onChangeMinor={setNewAmountMinor}
+          />
+          <div>
+            <label
+              htmlFor="dev-eff-date"
+              className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
+            >
+              Aplicar a partir de
+            </label>
+            <input
+              id="dev-eff-date"
+              type="date"
+              value={effectiveFromDate}
+              onChange={(e) => setEffectiveFromDate(e.target.value)}
+              className="ledger-input font-mono-ledger text-[13px]"
+            />
+          </div>
+        </div>
+
+        <label className="flex items-start gap-2 text-[12px] text-[var(--text-secondary)] cursor-pointer">
+          <input
+            type="checkbox"
+            checked={overwriteOverrides}
+            onChange={(e) => setOverwriteOverrides(e.target.checked)}
+            className="mt-0.5 accent-[var(--accent-primary)]"
+          />
+          <span>
+            Aplicar também sobre ocorrências futuras já personalizadas
+            manualmente (desmarcado por padrão).
+          </span>
+        </label>
+
+        <p className="text-[11px] text-[var(--text-muted)]">
+          Os lançamentos já realizados e liquidados anteriormente permanecem
+          integralmente preservados.
+        </p>
+
+        {errorMsg && (
+          <div
+            role="alert"
+            className="p-3 rounded-[var(--radius-sm)] bg-[var(--semantic-expense-bg)] text-[13px] text-[var(--semantic-expense)]"
+          >
+            {errorMsg}
+          </div>
+        )}
+      </form>
+    </Modal>
+  );
+}
+
+export function RecurrencesPage() {
+  const { hasPermission } = useAuth();
+  const {
+    activeContext,
+    activeContextAccounts,
+    activeContextCategories,
+    dataRevision,
+    notifyDataChanged,
+    refreshWorkspace,
+  } = useFinanceWorkspace();
+  const { pushToast } = useToast();
+
+  const [rules, setRules] = useState<RecurrenceRuleDto[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [statusFilter, setStatusFilter] = useState<RecurrenceStatus | "">("");
+  const [kindFilter, setKindFilter] = useState<RecurrenceEntryKind | "">("");
+  const [natureFilter, setNatureFilter] = useState<AccountNature | "">("");
+  const [searchText, setSearchText] = useState("");
+
+  // Drawers & Modals
+  const [ruleDrawerOpen, setRuleDrawerOpen] = useState(false);
+  const [editingRule, setEditingRule] = useState<RecurrenceRuleDto | null>(null);
+  const [detailRuleId, setDetailRuleId] = useState<string | null>(null);
+  const [ruleDetail, setRuleDetail] = useState<RecurrenceDetailDto | null>(null);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [editingOccurrence, setEditingOccurrence] =
+    useState<FinancialEntryDto | null>(null);
+  const [deviationTarget, setDeviationTarget] =
+    useState<RecurrenceRuleDto | null>(null);
+
+  // Lifecycle modals (Pause / End)
+  const [pauseTarget, setPauseTarget] = useState<RecurrenceRuleDto | null>(null);
+  const [cancelFutureOnPause, setCancelFutureOnPause] = useState(false);
+  const [endTarget, setEndTarget] = useState<RecurrenceRuleDto | null>(null);
+  const [endDateInput, setEndDateInput] = useState(todayCivilDate());
+  const [cancelAfterEndDate, setCancelAfterEndDate] = useState(true);
+  const [lifecycleBusy, setLifecycleBusy] = useState(false);
+
+  const canManage = activeContext
+    ? hasPermission(activeContext.id, "recurrence:manage")
+    : false;
+  const canOverrideClosed = activeContext
+    ? hasPermission(activeContext.id, "cycle:override_closed")
+    : false;
+
+  const loadRules = useCallback(async () => {
+    if (!activeContext) return;
+    setLoading(true);
+    try {
+      const { data } = await planningApi.listRecurrences(activeContext.id, {
+        status: statusFilter || undefined,
+        entryKind: kindFilter || undefined,
+      });
+      setRules(data);
+    } catch (err) {
+      pushToast({
+        tone: "error",
+        message: humanizeUnknownError(err).message,
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [activeContext, statusFilter, kindFilter, pushToast]);
+
+  const loadDetail = useCallback(async (ruleId: string) => {
+    setLoadingDetail(true);
+    try {
+      const { data } = await planningApi.getRecurrenceDetail(ruleId);
+      setRuleDetail(data);
+    } catch (err) {
+      pushToast({
+        tone: "error",
+        message: humanizeUnknownError(err).message,
+      });
+    } finally {
+      setLoadingDetail(false);
+    }
+  }, [pushToast]);
+
+  useEffect(() => {
+    void loadRules();
+  }, [loadRules, dataRevision]);
+
+  useEffect(() => {
+    if (detailRuleId) {
+      void loadDetail(detailRuleId);
+    } else {
+      setRuleDetail(null);
+    }
+  }, [detailRuleId, loadDetail, dataRevision]);
+
+  const filteredRules = useMemo(() => {
+    return rules.filter((r) => {
+      if (natureFilter && r.accountNature !== natureFilter) return false;
+      if (
+        searchText.trim() &&
+        !r.description.toLowerCase().includes(searchText.trim().toLowerCase())
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [rules, natureFilter, searchText]);
+
+  const rulesWithDeviations = useMemo(
+    () => rules.filter((r) => Boolean(r.pendingDeviation)),
+    [rules],
+  );
+
+  function resolveCategoryLabel(catId: string | null): string {
+    if (!catId) return "Sem categoria";
+    return (
+      activeContextCategories.find((c) => c.id === catId)?.name ?? "Categoria"
+    );
+  }
+
+  async function handlePromoteWindow() {
+    if (!activeContext) return;
+    try {
+      const { data } = await planningApi.promoteOperationalWindow(
+        activeContext.id,
+      );
+      pushToast({
+        tone: "info",
+        title: "Janela operacional atualizada",
+        message: data.promotedCount > 0
+          ? `${data.promotedCount} ocorrência(s) prevista(s) promovida(s) para Pendente até ${
+            formatCivilDateBR(data.windowEnd)
+          }.`
+          : `Nenhuma ocorrência prevista pendente de promoção até ${
+            formatCivilDateBR(data.windowEnd)
+          }.`,
+      });
+      notifyDataChanged();
+      void refreshWorkspace();
+    } catch (err) {
+      pushToast({
+        tone: "error",
+        message: humanizeUnknownError(err).message,
+      });
+    }
+  }
+
+  async function handleConfirmPending(entryId: string) {
+    try {
+      await planningApi.confirmOccurrencePending(entryId);
+      pushToast({
+        tone: "success",
+        message:
+          "Ocorrência confirmada como Pendente e incluída no saldo comprometido.",
+      });
+      notifyDataChanged();
+      void refreshWorkspace();
+    } catch (err) {
+      pushToast({
+        tone: "error",
+        message: humanizeUnknownError(err).message,
+      });
+    }
+  }
+
+  async function handleResumeRule(rule: RecurrenceRuleDto) {
+    try {
+      await planningApi.resumeRecurrence(rule.id);
+      pushToast({
+        tone: "success",
+        message: `Recorrência "${rule.description}" retomada e ocorrências geradas.`,
+      });
+      notifyDataChanged();
+    } catch (err) {
+      pushToast({
+        tone: "error",
+        message: humanizeUnknownError(err).message,
+      });
+    }
+  }
+
+  async function handleGenerateRule(ruleId: string) {
+    try {
+      const { data } = await planningApi.generateOccurrences(ruleId);
+      pushToast({
+        tone: "info",
+        message: `${data.generatedCount} ocorrência(s) gerada(s); ${data.skippedExistingCount} já existente(s) preservada(s).`,
+      });
+      notifyDataChanged();
+    } catch (err) {
+      pushToast({
+        tone: "error",
+        message: humanizeUnknownError(err).message,
+      });
+    }
+  }
+
+  async function handleConfirmPause() {
+    if (!pauseTarget) return;
+    setLifecycleBusy(true);
+    try {
+      await planningApi.pauseRecurrence(pauseTarget.id, {
+        cancelFutureOpen: cancelFutureOnPause,
+      });
+      pushToast({
+        tone: "info",
+        message: `Recorrência "${pauseTarget.description}" pausada.`,
+      });
+      setPauseTarget(null);
+      notifyDataChanged();
+    } catch (err) {
+      pushToast({
+        tone: "error",
+        message: humanizeUnknownError(err).message,
+      });
+    } finally {
+      setLifecycleBusy(false);
+    }
+  }
+
+  async function handleConfirmEnd() {
+    if (!endTarget) return;
+    setLifecycleBusy(true);
+    try {
+      await planningApi.endRecurrence(endTarget.id, {
+        endDate: endDateInput,
+        cancelAfterEndDate,
+      });
+      pushToast({
+        tone: "info",
+        message: `Recorrência "${endTarget.description}" encerrada em ${
+          formatCivilDateBR(endDateInput)
+        }.`,
+      });
+      setEndTarget(null);
+      notifyDataChanged();
+    } catch (err) {
+      pushToast({
+        tone: "error",
+        message: humanizeUnknownError(err).message,
+      });
+    } finally {
+      setLifecycleBusy(false);
+    }
+  }
+
+  if (!activeContext) {
+    return <ContextRequiredNotice featureLabel="gerenciar recorrências" />;
+  }
+
+  const columns: LedgerColumn<RecurrenceRuleDto>[] = [
+    {
+      key: "description",
+      header: "Descrição & Categoria",
+      renderCell: (row) => (
+        <div className="min-w-[190px]">
+          <button
+            type="button"
+            onClick={() => setDetailRuleId(row.id)}
+            className="text-left font-medium text-[var(--text-primary)] hover:text-[var(--accent-link)] cursor-pointer"
+          >
+            {row.description}
+          </button>
+          <div className="text-[11px] text-[var(--text-secondary)]">
+            {humanizeRecurrenceKind(row.entryKind)} ·{" "}
+            {resolveCategoryLabel(row.categoryId)}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: "nature",
+      header: "Natureza",
+      renderCell: (row) => (
+        <ToneBadge tone="neutral">
+          {humanizeBudgetNature(row.accountNature)}
+        </ToneBadge>
+      ),
+    },
+    {
+      key: "frequency",
+      header: "Frequência & Calendário",
+      renderCell: (row) => (
+        <div className="text-[12px]">
+          <div className="font-medium text-[var(--text-primary)]">
+            {humanizeFrequencyLabel(row.frequency, row)}
+          </div>
+          <div className="text-[11px] text-[var(--text-muted)]">
+            {humanizeWeekendPolicy(row.weekendPolicy)}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: "amount",
+      header: "Valor Padrão",
+      align: "right",
+      renderCell: (row) => (
+        <div className="text-right">
+          <span
+            className={`font-semibold tabular-nums ${
+              row.entryKind === "INCOME"
+                ? "text-[var(--semantic-income)]"
+                : row.entryKind === "PLANNED_RESERVE"
+                ? "text-[var(--flow-neutral)]"
+                : "text-[var(--text-primary)]"
+            }`}
+          >
+            {row.entryKind === "INCOME" ? "+" : ""}
+            {formatMinor(row.defaultAmountMinor, row.currencyCode)}
+          </span>
+          {row.pendingDeviation && (
+            <div className="mt-1 flex justify-end">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setDeviationTarget(row);
+                }}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-medium rounded-[var(--radius-xs)] bg-[var(--semantic-warning-bg)] text-[var(--semantic-warning)] border border-[var(--semantic-warning-border)] hover:opacity-90 cursor-pointer"
+              >
+                <AlertTriangle className="w-3 h-3" aria-hidden="true" />
+                Desvio {formatBpsPercent(row.pendingDeviation.deviationPercentBps)}
+              </button>
+            </div>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: "status",
+      header: "Situação",
+      renderCell: (row) =>
+        row.status === "ACTIVE" ? (
+          <ToneBadge tone="income">Ativa</ToneBadge>
+        ) : row.status === "PAUSED" ? (
+          <ToneBadge tone="warning">Pausada</ToneBadge>
+        ) : (
+          <ToneBadge tone="neutral">Encerrada</ToneBadge>
+        ),
+    },
+    {
+      key: "actions",
+      header: "Ações",
+      align: "right",
+      renderCell: (row) => (
+        <div
+          className="inline-flex items-center gap-1"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <Button
+            variant="subtle"
+            size="sm"
+            onClick={() => setDetailRuleId(row.id)}
+          >
+            Ocorrências
+          </Button>
+          {canManage && row.pendingDeviation && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setDeviationTarget(row)}
+            >
+              Revisar desvio
+            </Button>
+          )}
+          {canManage && row.status !== "ENDED" && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setEditingRule(row);
+                setRuleDrawerOpen(true);
+              }}
+            >
+              Editar
+            </Button>
+          )}
+          {canManage && row.status === "ACTIVE" && (
+            <button
+              type="button"
+              onClick={() => {
+                setCancelFutureOnPause(false);
+                setPauseTarget(row);
+              }}
+              aria-label={`Pausar ${row.description}`}
+              title="Pausar recorrência"
+              className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:text-[var(--semantic-warning)] hover:bg-[var(--semantic-warning-bg)] cursor-pointer"
+            >
+              <PauseCircle className="w-4 h-4" aria-hidden="true" />
+            </button>
+          )}
+          {canManage && row.status === "PAUSED" && (
+            <button
+              type="button"
+              onClick={() => void handleResumeRule(row)}
+              aria-label={`Retomar ${row.description}`}
+              title="Retomar recorrência"
+              className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:text-[var(--semantic-income)] hover:bg-[var(--semantic-income-bg)] cursor-pointer"
+            >
+              <PlayCircle className="w-4 h-4" aria-hidden="true" />
+            </button>
+          )}
+          {canManage && row.status !== "ENDED" && (
+            <button
+              type="button"
+              onClick={() => {
+                setEndDateInput(todayCivilDate(activeContext.timezone));
+                setCancelAfterEndDate(true);
+                setEndTarget(row);
+              }}
+              aria-label={`Encerrar ${row.description}`}
+              title="Encerrar recorrência"
+              className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:text-[var(--semantic-expense)] hover:bg-[var(--semantic-expense-bg)] cursor-pointer"
+            >
+              <StopCircle className="w-4 h-4" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <ContextDot contextType={activeContext.contextType} />
+            <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+              Recorrências · {activeContext.name}
+            </h1>
+          </div>
+          <p className="text-[13px] text-[var(--text-secondary)]">
+            Regras repetitivas com calendário civil sem deriva e proteção
+            integral de ajustes pontuais e histórico pago.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {canManage && (
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                iconLeft={<CalendarCheck className="w-4 h-4" aria-hidden="true" />}
+                onClick={() => void handlePromoteWindow()}
+              >
+                Promover janela atual
+              </Button>
+              <Button
+                variant="primary"
+                iconLeft={<Plus className="w-4 h-4" aria-hidden="true" />}
+                onClick={() => {
+                  setEditingRule(null);
+                  setRuleDrawerOpen(true);
+                }}
+              >
+                Nova recorrência
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Banner de Desvios Recorrentes (RF-026, PD-06) */}
+      {rulesWithDeviations.length > 0 && (
+        <div
+          role="status"
+          className="bg-[var(--semantic-warning-bg)] border border-[var(--semantic-warning-border)] border-l-[3px] border-l-[var(--semantic-warning-accent)] rounded-[var(--radius-md)] px-4 py-3 text-[var(--semantic-warning)]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle
+                className="w-4 h-4 mt-0.5 shrink-0"
+                aria-hidden="true"
+              />
+              <div className="text-[13px]">
+                <strong>
+                  {rulesWithDeviations.length}{" "}
+                  {rulesWithDeviations.length === 1
+                    ? "desvio recorrente identificado"
+                    : "desvios recorrentes identificados"}
+                </strong>
+                <p className="text-[12px] mt-0.5">
+                  {rulesWithDeviations[0].description}:{" "}
+                  {rulesWithDeviations[0].pendingDeviation?.explanation}
+                </p>
+              </div>
+            </div>
+            {canManage && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setDeviationTarget(rulesWithDeviations[0])}
+              >
+                Revisar sugestão
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Filtros */}
+      <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] p-3 flex flex-wrap items-end gap-3">
+        <div className="flex-1 min-w-[180px]">
+          <label
+            htmlFor="rec-search"
+            className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
+          >
+            Buscar regra
+          </label>
+          <div className="relative">
+            <Search
+              className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-2.5"
+              aria-hidden="true"
+            />
+            <input
+              id="rec-search"
+              type="text"
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              placeholder="Ex.: Aluguel, Energia..."
+              className="ledger-input h-8 pl-8 text-[12px]"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label
+            htmlFor="rec-status-filter"
+            className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
+          >
+            Situação
+          </label>
+          <select
+            id="rec-status-filter"
+            value={statusFilter}
+            onChange={(e) =>
+              setStatusFilter(e.target.value as RecurrenceStatus | "")}
+            className="ledger-input h-8 text-[12px]"
+          >
+            <option value="">Todas</option>
+            <option value="ACTIVE">Ativas</option>
+            <option value="PAUSED">Pausadas</option>
+            <option value="ENDED">Encerradas</option>
+          </select>
+        </div>
+
+        <div>
+          <label
+            htmlFor="rec-kind-filter"
+            className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
+          >
+            Tipo
+          </label>
+          <select
+            id="rec-kind-filter"
+            value={kindFilter}
+            onChange={(e) =>
+              setKindFilter(e.target.value as RecurrenceEntryKind | "")}
+            className="ledger-input h-8 text-[12px]"
+          >
+            <option value="">Todos</option>
+            <option value="EXPENSE">Despesas</option>
+            <option value="INCOME">Receitas</option>
+            <option value="PLANNED_RESERVE">Reservas Planejadas</option>
+          </select>
+        </div>
+
+        <div>
+          <label
+            htmlFor="rec-nature-filter"
+            className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
+          >
+            Natureza
+          </label>
+          <select
+            id="rec-nature-filter"
+            value={natureFilter}
+            onChange={(e) =>
+              setNatureFilter(e.target.value as AccountNature | "")}
+            className="ledger-input h-8 text-[12px]"
+          >
+            <option value="">Todas</option>
+            {ACCOUNT_NATURE_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      {/* Tabela principal */}
+      <DataLedgerTable
+        ariaLabel="Lista de regras recorrentes"
+        rows={filteredRules}
+        getRowKey={(r) => r.id}
+        columns={columns}
+        loading={loading}
+        onRowClick={(r) => setDetailRuleId(r.id)}
+        renderMobileRow={(row) => (
+          <div className="space-y-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium text-[var(--text-primary)] truncate">
+                  {row.description}
+                </div>
+                <div className="text-[11px] text-[var(--text-secondary)]">
+                  {humanizeFrequencyLabel(row.frequency, row)}
+                </div>
+              </div>
+              <span className="text-[13px] font-semibold tabular-nums shrink-0 text-[var(--text-primary)]">
+                {formatMinor(row.defaultAmountMinor, row.currencyCode)}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[11px]">
+              <ToneBadge tone="neutral">
+                {humanizeBudgetNature(row.accountNature)}
+              </ToneBadge>
+              {row.pendingDeviation && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDeviationTarget(row);
+                  }}
+                  className="text-[var(--semantic-warning)] font-medium underline cursor-pointer"
+                >
+                  Desvio{" "}
+                  {formatBpsPercent(row.pendingDeviation.deviationPercentBps)}
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        emptyState={
+          <EmptyState
+            icon={<Repeat className="w-5 h-5" aria-hidden="true" />}
+            title={`Nenhuma regra de recorrência em ${activeContext.name}`}
+            description="Cadastre receitas, despesas repetitivas ou reservas planejadas para projetar automaticamente seus próximos meses sem deriva de data."
+            action={
+              canManage ? (
+                <Button
+                  variant="primary"
+                  iconLeft={<Plus className="w-4 h-4" aria-hidden="true" />}
+                  onClick={() => {
+                    setEditingRule(null);
+                    setRuleDrawerOpen(true);
+                  }}
+                >
+                  Nova recorrência
+                </Button>
+              ) : undefined
+            }
+          />
+        }
+      />
+
+      {/* Drawer de Cadastro / Edição da Regra */}
+      <RecurrenceRuleDrawer
+        open={ruleDrawerOpen}
+        context={activeContext}
+        categories={activeContextCategories}
+        accounts={activeContextAccounts}
+        editingRule={editingRule}
+        onClose={() => {
+          setRuleDrawerOpen(false);
+          setEditingRule(null);
+        }}
+        onSuccess={() => notifyDataChanged()}
+      />
+
+      {/* Drawer de Ocorrências da Regra */}
+      <Drawer
+        open={Boolean(detailRuleId)}
+        onClose={() => setDetailRuleId(null)}
+        title={ruleDetail?.rule.description ?? "Ocorrências da recorrência"}
+        subtitle={
+          ruleDetail
+            ? `${humanizeFrequencyLabel(ruleDetail.rule.frequency, ruleDetail.rule)} · Padrão ${
+              formatMinor(
+                ruleDetail.rule.defaultAmountMinor,
+                ruleDetail.rule.currencyCode,
+              )
+            }`
+            : undefined
+        }
+        widthClass="w-full sm:w-[540px]"
+        footer={
+          ruleDetail && canManage ? (
+            <div className="flex items-center justify-between gap-2 w-full">
+              <Button
+                variant="secondary"
+                size="sm"
+                iconLeft={<RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={() => void handleGenerateRule(ruleDetail.rule.id)}
+              >
+                Gerar ocorrências do ciclo
+              </Button>
+              <Button variant="primary" onClick={() => setDetailRuleId(null)}>
+                Fechar
+              </Button>
+            </div>
+          ) : undefined
+        }
+      >
+        {loadingDetail ? (
+          <p className="text-[13px] text-[var(--text-muted)]">
+            Carregando cronograma de ocorrências...
+          </p>
+        ) : !ruleDetail ? null : (
+          <div className="space-y-4">
+            {ruleDetail.pendingDeviation && (
+              <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--semantic-warning-bg)] border border-[var(--semantic-warning-border)] text-[12px] text-[var(--semantic-warning)] flex items-center justify-between gap-2">
+                <span>{ruleDetail.pendingDeviation.explanation}</span>
+                {canManage && (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setDeviationTarget(ruleDetail.rule)}
+                  >
+                    Revisar
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {ruleDetail.occurrences.length === 0 ? (
+              <EmptyState
+                icon={<Repeat className="w-5 h-5" aria-hidden="true" />}
+                title="Nenhuma ocorrência gerada ainda"
+                description="Use o botão abaixo para materializar as ocorrências nos ciclos ativos deste contexto."
+              />
+            ) : (
+              <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] overflow-hidden">
+                {ruleDetail.occurrences.map((occ) => {
+                  const canEditOcc =
+                    canManage &&
+                    (occ.status === "PLANNED" || occ.status === "PENDING");
+                  return (
+                    <div
+                      key={occ.id}
+                      className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-surface)]"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono-ledger text-[12px] font-medium text-[var(--text-primary)]">
+                            {formatCivilDateBR(occ.dueDate)}
+                          </span>
+                          <EntryStatusBadge
+                            status={occ.effectiveStatus}
+                            plannedMinor={occ.plannedAmountMinor}
+                            settledMinor={occ.settledAmountMinor}
+                          />
+                          {occ.isRecurrenceOverride && (
+                            <RecurrenceTagBadge isOverride />
+                          )}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)]">
+                          Competência {formatCivilDateBR(occ.competenceDate)}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span className="text-[13px] font-semibold tabular-nums text-[var(--text-primary)]">
+                          {formatMinor(occ.plannedAmountMinor, occ.currencyCode)}
+                        </span>
+                        {canManage && occ.status === "PLANNED" && (
+                          <Button
+                            variant="subtle"
+                            size="sm"
+                            iconLeft={<Check className="w-3 h-3" aria-hidden="true" />}
+                            onClick={() => void handleConfirmPending(occ.id)}
+                          >
+                            Confirmar pendente
+                          </Button>
+                        )}
+                        {canEditOcc && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setEditingOccurrence(occ)}
+                          >
+                            Editar
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </Drawer>
+
+      {/* Modal de Edição Granular nos 3 Escopos */}
+      <OccurrenceScopeEditModal
+        entry={editingOccurrence}
+        categories={activeContextCategories}
+        accounts={activeContextAccounts}
+        canOverrideClosedCycle={canOverrideClosed}
+        onClose={() => setEditingOccurrence(null)}
+        onSuccess={() => {
+          notifyDataChanged();
+          void refreshWorkspace();
+        }}
+      />
+
+      {/* Modal Explicável de Desvio Recorrente */}
+      <DeviationReviewModal
+        rule={deviationTarget}
+        deviation={deviationTarget?.pendingDeviation ?? null}
+        onClose={() => setDeviationTarget(null)}
+        onSuccess={() => notifyDataChanged()}
+      />
+
+      {/* Modal Pausar Regra */}
+      <Modal
+        open={Boolean(pauseTarget)}
+        onClose={() => setPauseTarget(null)}
+        title="Pausar recorrência"
+        subtitle={pauseTarget?.description}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setPauseTarget(null)}>
+              Voltar
+            </Button>
+            <Button
+              variant="primary"
+              loading={lifecycleBusy}
+              onClick={() => void handleConfirmPause()}
+            >
+              Confirmar pausa
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-[13px] text-[var(--text-secondary)]">
+          <p>
+            Pausar interrompe novas gerações desta regra até que ela seja
+            retomada manualmente. O histórico já pago permanece intacto.
+          </p>
+          <label className="flex items-start gap-2 text-[var(--text-primary)] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={cancelFutureOnPause}
+              onChange={(e) => setCancelFutureOnPause(e.target.checked)}
+              className="mt-0.5 accent-[var(--accent-primary)]"
+            />
+            <span>
+              Cancelar também ocorrências futuras ainda em aberto (Previstas ou
+              Pendentes)
+            </span>
+          </label>
+        </div>
+      </Modal>
+
+      {/* Modal Encerrar Regra */}
+      <Modal
+        open={Boolean(endTarget)}
+        onClose={() => setEndTarget(null)}
+        title="Encerrar recorrência"
+        subtitle={endTarget?.description}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setEndTarget(null)}>
+              Voltar
+            </Button>
+            <Button
+              variant="danger"
+              loading={lifecycleBusy}
+              onClick={() => void handleConfirmEnd()}
+            >
+              Confirmar encerramento
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-3 text-[13px] text-[var(--text-secondary)]">
+          <div>
+            <label
+              htmlFor="end-rule-date"
+              className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
+            >
+              Data final da vigência
+            </label>
+            <input
+              id="end-rule-date"
+              type="date"
+              value={endDateInput}
+              onChange={(e) => setEndDateInput(e.target.value)}
+              className="ledger-input font-mono-ledger text-[13px]"
+            />
+          </div>
+          <label className="flex items-start gap-2 text-[var(--text-primary)] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={cancelAfterEndDate}
+              onChange={(e) => setCancelAfterEndDate(e.target.checked)}
+              className="mt-0.5 accent-[var(--accent-primary)]"
+            />
+            <span>
+              Cancelar lançamentos em aberto com vencimento após esta data
+            </span>
+          </label>
+        </div>
+      </Modal>
+    </div>
+  );
+}

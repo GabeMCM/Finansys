@@ -1,0 +1,30 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true,
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "skipLibCheck": true,
+    "baseUrl": ".",
+    "paths": {
+      "@/*": ["./src/*"],
+      "@finance/money": ["../../packages/money/src/index.ts"],
+      "@finance/contracts": ["../../packages/contracts/src/index.ts"],
+      "zod": ["./node_modules/zod"]
+    }
+  },
+  "include": [
+    "src",
+    "../../packages/money/src",
+    "../../packages/contracts/src"
+  ]
+}

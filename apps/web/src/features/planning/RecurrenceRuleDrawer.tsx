@@ -1,0 +1,975 @@
+import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { Calendar, Info } from "lucide-react";
+import {
+  CivilDate,
+  generateRecurrenceSlots,
+  type OccurrenceSlot,
+} from "@finance/money";
+import type {
+  AccountNature,
+  CategoryDto,
+  CustomIntervalUnit,
+  FinancialAccountDto,
+  FinancialContextDto,
+  RecurrenceEntryKind,
+  RecurrenceFrequency,
+  RecurrenceRuleDto,
+  ShortMonthPolicy,
+  WeekendPolicy,
+} from "@finance/contracts";
+import { useToast } from "@/app/providers/ToastProvider.tsx";
+import { planningApi } from "@/shared/api/services.ts";
+import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
+import {
+  formatCivilDateBR,
+  todayCivilDate,
+} from "@/shared/money/moneyFormatters.ts";
+import { Button } from "@/shared/ui/Button.tsx";
+import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
+import { Drawer } from "@/shared/ui/Drawer.tsx";
+import {
+  ACCOUNT_NATURE_OPTIONS,
+  WEEKDAY_PT,
+} from "./planningLabels.ts";
+
+type UiFrequencyGroup =
+  | "DAILY"
+  | "WEEKLY"
+  | "BIWEEKLY"
+  | "MONTHLY"
+  | "BIMONTHLY"
+  | "QUARTERLY"
+  | "SEMIANNUAL"
+  | "ANNUAL"
+  | "CUSTOM";
+
+function toUiFrequencyGroup(freq: RecurrenceFrequency): UiFrequencyGroup {
+  if (freq === "BIWEEKLY_14D" || freq === "SEMI_MONTHLY") return "BIWEEKLY";
+  return freq;
+}
+
+export function RecurrenceRuleDrawer({
+  open,
+  context,
+  categories,
+  accounts,
+  editingRule,
+  onClose,
+  onSuccess,
+}: {
+  open: boolean;
+  context: FinancialContextDto;
+  categories: CategoryDto[];
+  accounts: FinancialAccountDto[];
+  editingRule: RecurrenceRuleDto | null;
+  onClose: () => void;
+  onSuccess: () => void;
+}) {
+  const { pushToast } = useToast();
+
+  const [entryKind, setEntryKind] = useState<RecurrenceEntryKind>("EXPENSE");
+  const [description, setDescription] = useState("");
+  const [accountNature, setAccountNature] =
+    useState<AccountNature>("FIXED_CONTRACT");
+  const [defaultAmountMinor, setDefaultAmountMinor] = useState<number | null>(
+    null,
+  );
+  const [categoryId, setCategoryId] = useState("");
+  const [subcategoryId, setSubcategoryId] = useState("");
+  const [expectedAccountId, setExpectedAccountId] = useState("");
+  const [notes, setNotes] = useState("");
+
+  // Frequência e Calendário (PD-01, PD-02)
+  const [freqGroup, setFreqGroup] = useState<UiFrequencyGroup>("MONTHLY");
+  const [biweeklyVariant, setBiweeklyVariant] = useState<
+    "BIWEEKLY_14D" | "SEMI_MONTHLY"
+  >("BIWEEKLY_14D");
+  const [customIntervalUnit, setCustomIntervalUnit] =
+    useState<CustomIntervalUnit>("MONTH");
+  const [customIntervalValue, setCustomIntervalValue] = useState(2);
+  const [nominalDay, setNominalDay] = useState(10);
+  const [semiMonthlySecondDay, setSemiMonthlySecondDay] = useState(25);
+  const [weekday, setWeekday] = useState(1);
+  const [shortMonthPolicy, setShortMonthPolicy] =
+    useState<ShortMonthPolicy>("LAST_CALENDAR_DAY");
+  const [weekendPolicy, setWeekendPolicy] = useState<WeekendPolicy>("KEEP");
+  const [startDate, setStartDate] = useState(() =>
+    todayCivilDate(context.timezone)
+  );
+  const [endDate, setEndDate] = useState("");
+  const [overwriteOverrides, setOverwriteOverrides] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!open) return;
+    if (editingRule) {
+      setEntryKind(editingRule.entryKind);
+      setDescription(editingRule.description);
+      setAccountNature(editingRule.accountNature);
+      setDefaultAmountMinor(editingRule.defaultAmountMinor);
+      setCategoryId(editingRule.categoryId ?? "");
+      setSubcategoryId(editingRule.subcategoryId ?? "");
+      setExpectedAccountId(editingRule.expectedAccountId ?? "");
+      setNotes(editingRule.notes ?? "");
+      setFreqGroup(toUiFrequencyGroup(editingRule.frequency));
+      setBiweeklyVariant(
+        editingRule.frequency === "SEMI_MONTHLY"
+          ? "SEMI_MONTHLY"
+          : "BIWEEKLY_14D",
+      );
+      setCustomIntervalUnit(editingRule.customIntervalUnit ?? "MONTH");
+      setCustomIntervalValue(editingRule.customIntervalValue ?? 2);
+      setNominalDay(
+        editingRule.nominalDay ?? Number(editingRule.startDate.slice(8, 10)),
+      );
+      setSemiMonthlySecondDay(editingRule.semiMonthlySecondDay ?? 25);
+      setWeekday(editingRule.weekday ?? 1);
+      setShortMonthPolicy(editingRule.shortMonthPolicy);
+      setWeekendPolicy(editingRule.weekendPolicy);
+      setStartDate(editingRule.startDate);
+      setEndDate(editingRule.endDate ?? "");
+      setOverwriteOverrides(false);
+    } else {
+      const today = todayCivilDate(context.timezone);
+      const dayNum = Number(today.slice(8, 10)) || 10;
+      setEntryKind("EXPENSE");
+      setDescription("");
+      setAccountNature("FIXED_CONTRACT");
+      setDefaultAmountMinor(null);
+      setCategoryId("");
+      setSubcategoryId("");
+      setExpectedAccountId("");
+      setNotes("");
+      setFreqGroup("MONTHLY");
+      setBiweeklyVariant("BIWEEKLY_14D");
+      setCustomIntervalUnit("MONTH");
+      setCustomIntervalValue(2);
+      setNominalDay(dayNum);
+      setSemiMonthlySecondDay(dayNum <= 15 ? 30 : 15);
+      setWeekday(1);
+      setShortMonthPolicy("LAST_CALENDAR_DAY");
+      setWeekendPolicy("KEEP");
+      setStartDate(today);
+      setEndDate("");
+      setOverwriteOverrides(false);
+    }
+    setErrorMsg(null);
+    setFieldErrors({});
+  }, [open, editingRule, context.timezone]);
+
+  const effectiveFrequency: RecurrenceFrequency = freqGroup === "BIWEEKLY"
+    ? biweeklyVariant
+    : freqGroup;
+
+  const activeAccounts = useMemo(
+    () => accounts.filter((a) => a.status === "ACTIVE"),
+    [accounts],
+  );
+
+  const filteredCategories = useMemo(() => {
+    const nature = entryKind === "INCOME" ? "INCOME" : "EXPENSE";
+    return categories.filter((c) => c.isActive && c.nature === nature);
+  }, [categories, entryKind]);
+
+  const parentCategories = useMemo(
+    () => filteredCategories.filter((c) => !c.parentId),
+    [filteredCategories],
+  );
+
+  const subcategories = useMemo(
+    () => filteredCategories.filter((c) => c.parentId === categoryId),
+    [filteredCategories, categoryId],
+  );
+
+  useEffect(() => {
+    if (!open || editingRule) return;
+    if (entryKind === "PLANNED_RESERVE") return;
+    if (
+      !categoryId || !parentCategories.some((c) => c.id === categoryId)
+    ) {
+      setCategoryId(parentCategories[0]?.id ?? "");
+      setSubcategoryId("");
+    }
+  }, [open, editingRule, entryKind, categoryId, parentCategories]);
+
+  const usesNominalDay =
+    effectiveFrequency === "SEMI_MONTHLY" ||
+    effectiveFrequency === "MONTHLY" ||
+    effectiveFrequency === "BIMONTHLY" ||
+    effectiveFrequency === "QUARTERLY" ||
+    effectiveFrequency === "SEMIANNUAL" ||
+    effectiveFrequency === "ANNUAL" ||
+    (effectiveFrequency === "CUSTOM" && customIntervalUnit === "MONTH");
+
+  // Prévia determinística em tempo real das próximas 6 ocorrências (Sem Date Drift)
+  const previewDates: { slot: OccurrenceSlot; note: string | null }[] = useMemo(
+    () => {
+      try {
+        const start = CivilDate.parse(startDate);
+        const rawEnd = endDate ? CivilDate.parse(endDate) : null;
+        const horizonEnd = start.addMonths(72);
+        const rangeEnd = rawEnd && rawEnd.isBefore(horizonEnd)
+          ? rawEnd
+          : horizonEnd;
+
+        const slots = generateRecurrenceSlots(
+          {
+            frequency: effectiveFrequency,
+            customIntervalUnit:
+              effectiveFrequency === "CUSTOM" ? customIntervalUnit : null,
+            customIntervalValue:
+              effectiveFrequency === "CUSTOM" ? customIntervalValue : null,
+            nominalDay: usesNominalDay ? nominalDay : null,
+            semiMonthlySecondDay: effectiveFrequency === "SEMI_MONTHLY"
+              ? semiMonthlySecondDay
+              : null,
+            weekday: effectiveFrequency === "WEEKLY" ? weekday : null,
+            shortMonthPolicy,
+            weekendPolicy,
+            startDate: start,
+            endDate: rawEnd,
+          },
+          start,
+          rangeEnd,
+        ).slice(0, 6);
+
+        return slots.map((slot) => {
+          const dueStr = slot.dueDate.toString();
+          const nomStr = slot.nominalDate.toString();
+          const notesParts: string[] = [];
+          if (usesNominalDay && slot.nominalDate.day < nominalDay) {
+            notesParts.push("mês curto");
+          }
+          if (dueStr !== nomStr) {
+            const dow = slot.nominalDate.dayOfWeek();
+            const fromDow = dow === 6 ? "sáb" : dow === 0 ? "dom" : "";
+            const targetDow = slot.dueDate.dayOfWeek();
+            const toDow = targetDow === 5
+              ? "sex"
+              : targetDow === 1
+              ? "seg"
+              : "";
+            if (fromDow && toDow) {
+              notesParts.push(`${fromDow} → ${toDow}`);
+            } else {
+              notesParts.push("dia útil");
+            }
+          }
+          return {
+            slot,
+            note: notesParts.length > 0 ? notesParts.join(" · ") : null,
+          };
+        });
+      } catch {
+        return [];
+      }
+    },
+    [
+      startDate,
+      endDate,
+      effectiveFrequency,
+      customIntervalUnit,
+      customIntervalValue,
+      usesNominalDay,
+      nominalDay,
+      semiMonthlySecondDay,
+      weekday,
+      shortMonthPolicy,
+      weekendPolicy,
+    ],
+  );
+
+  async function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    setErrorMsg(null);
+    setFieldErrors({});
+
+    if (!description.trim()) {
+      setFieldErrors({
+        description: "Informe uma descrição clara para esta recorrência.",
+      });
+      return;
+    }
+    if (defaultAmountMinor === null || defaultAmountMinor < 0) {
+      setFieldErrors({
+        defaultAmountMinor: "Informe o valor padrão da recorrência.",
+      });
+      return;
+    }
+    if (entryKind !== "PLANNED_RESERVE" && !categoryId) {
+      setFieldErrors({
+        categoryId: "Selecione uma categoria para classificar o orçamento.",
+      });
+      return;
+    }
+    if (endDate && endDate < startDate) {
+      setFieldErrors({
+        endDate: "A data final não pode ser anterior à data inicial.",
+      });
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      if (editingRule) {
+        const { data } = await planningApi.updateRecurrence(editingRule.id, {
+          description: description.trim(),
+          accountNature,
+          defaultAmountMinor,
+          expectedAccountId: expectedAccountId || null,
+          categoryId: categoryId || undefined,
+          subcategoryId: subcategoryId || null,
+          shortMonthPolicy,
+          weekendPolicy,
+          endDate: endDate || null,
+          notes: notes.trim() || null,
+          overwriteFutureManualOverrides: overwriteOverrides,
+        });
+        const skippedMsg = data.skippedManualOverridesCount > 0
+          ? ` ${data.skippedManualOverridesCount} ajuste(s) manual(is) futuro(s) preservados.`
+          : "";
+        pushToast({
+          tone: "success",
+          title: "Regra recorrente atualizada",
+          message: `${data.updatedCount} ocorrência(s) em aberto atualizadas.${skippedMsg}`,
+        });
+      } else {
+        await planningApi.createRecurrence(context.id, {
+          description: description.trim(),
+          entryKind,
+          accountNature,
+          defaultAmountMinor,
+          currencyCode: context.defaultCurrencyCode,
+          frequency: effectiveFrequency,
+          customIntervalUnit:
+            effectiveFrequency === "CUSTOM" ? customIntervalUnit : null,
+          customIntervalValue:
+            effectiveFrequency === "CUSTOM" ? customIntervalValue : null,
+          nominalDay: usesNominalDay ? nominalDay : null,
+          semiMonthlySecondDay: effectiveFrequency === "SEMI_MONTHLY"
+            ? semiMonthlySecondDay
+            : null,
+          weekday: effectiveFrequency === "WEEKLY" ? weekday : null,
+          shortMonthPolicy,
+          weekendPolicy,
+          startDate,
+          endDate: endDate || null,
+          expectedAccountId: expectedAccountId || null,
+          categoryId: categoryId || null,
+          subcategoryId: subcategoryId || null,
+          notes: notes.trim() || null,
+          generateForActiveCycles: true,
+        });
+        pushToast({
+          tone: "success",
+          title: "Recorrência cadastrada",
+          message:
+            "Ocorrências futuras geradas respeitando a janela operacional do contexto.",
+        });
+      }
+      onSuccess();
+      onClose();
+    } catch (err) {
+      const h = humanizeUnknownError(err);
+      setErrorMsg(h.message);
+      setFieldErrors(h.fieldErrors);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  return (
+    <Drawer
+      open={open}
+      onClose={onClose}
+      title={editingRule ? "Editar regra recorrente" : "Nova recorrência"}
+      subtitle={`${context.name} (${context.defaultCurrencyCode})`}
+      widthClass="w-full sm:w-[500px]"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button
+            variant="primary"
+            loading={submitting}
+            onClick={(e) => void handleSubmit(e)}
+          >
+            {editingRule ? "Salvar alterações na série" : "Salvar recorrência"}
+          </Button>
+        </>
+      }
+    >
+      <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
+        {/* Bloco 1: Definição Financeira */}
+        <section className="space-y-3">
+          <h3 className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
+            1. Definição Financeira
+          </h3>
+
+          {!editingRule && (
+            <div
+              role="radiogroup"
+              aria-label="Tipo da recorrência"
+              className="grid grid-cols-3 gap-1 p-1 bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] rounded-[var(--radius-sm)]"
+            >
+              {(
+                [
+                  { id: "EXPENSE", label: "Despesa" },
+                  { id: "INCOME", label: "Receita" },
+                  { id: "PLANNED_RESERVE", label: "Reserva (Info.)" },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={entryKind === opt.id}
+                  onClick={() => setEntryKind(opt.id)}
+                  className={`py-1.5 px-2 text-[12px] font-medium rounded-[4px] cursor-pointer transition-colors ${
+                    entryKind === opt.id
+                      ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
+                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {entryKind === "PLANNED_RESERVE" && (
+            <div className="p-2.5 rounded-[var(--radius-xs)] bg-[var(--flow-neutral-bg)] border border-[var(--flow-neutral-border)] text-[12px] text-[var(--flow-neutral)]">
+              Planejamento de reserva recorrente aparece como destinação
+              informativa no orçamento anual sem contabilizar como despesa no
+              DRE.
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="rec-desc"
+              className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
+            >
+              Descrição <span className="text-[var(--semantic-expense)]">*</span>
+            </label>
+            <input
+              id="rec-desc"
+              type="text"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              placeholder="Ex.: Aluguel Residencial, Energia Elétrica, Salário"
+              className="ledger-input"
+            />
+            {fieldErrors.description && (
+              <p className="mt-1 text-[12px] text-[var(--semantic-expense)]">
+                {fieldErrors.description}
+              </p>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <CurrencyInput
+              id="rec-amount"
+              label="Valor padrão"
+              required
+              allowZero
+              currencyCode={editingRule?.currencyCode ?? context.defaultCurrencyCode}
+              valueMinor={defaultAmountMinor}
+              onChangeMinor={setDefaultAmountMinor}
+              error={fieldErrors.defaultAmountMinor}
+            />
+
+            <div>
+              <label
+                htmlFor="rec-nature"
+                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
+              >
+                Natureza orçamentária
+              </label>
+              <select
+                id="rec-nature"
+                value={accountNature}
+                onChange={(e) =>
+                  setAccountNature(e.target.value as AccountNature)}
+                className="ledger-input text-[13px]"
+              >
+                {ACCOUNT_NATURE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <p className="text-[11px] text-[var(--text-secondary)] bg-[var(--bg-surface-subtle)] px-2.5 py-2 rounded-[var(--radius-xs)] border border-[var(--border-hairline)]">
+            {ACCOUNT_NATURE_OPTIONS.find((o) => o.value === accountNature)?.hint}
+          </p>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="rec-cat"
+                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
+              >
+                Categoria{" "}
+                {entryKind !== "PLANNED_RESERVE" && (
+                  <span className="text-[var(--semantic-expense)]">*</span>
+                )}
+              </label>
+              <select
+                id="rec-cat"
+                value={categoryId}
+                onChange={(e) => {
+                  setCategoryId(e.target.value);
+                  setSubcategoryId("");
+                }}
+                className="ledger-input text-[13px]"
+              >
+                {entryKind === "PLANNED_RESERVE" && (
+                  <option value="">Sem categoria (opcional)</option>
+                )}
+                {parentCategories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
+              {fieldErrors.categoryId && (
+                <p className="mt-1 text-[12px] text-[var(--semantic-expense)]">
+                  {fieldErrors.categoryId}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="rec-account"
+                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
+              >
+                Conta prevista (opcional)
+              </label>
+              <select
+                id="rec-account"
+                value={expectedAccountId}
+                onChange={(e) => setExpectedAccountId(e.target.value)}
+                className="ledger-input text-[13px]"
+              >
+                <option value="">Definir ao liquidar</option>
+                {activeAccounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name} ({acc.currencyCode})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {subcategories.length > 0 && (
+            <div>
+              <label
+                htmlFor="rec-subcat"
+                className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
+              >
+                Subcategoria (opcional)
+              </label>
+              <select
+                id="rec-subcat"
+                value={subcategoryId}
+                onChange={(e) => setSubcategoryId(e.target.value)}
+                className="ledger-input text-[13px]"
+              >
+                <option value="">Nenhuma</option>
+                {subcategories.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </section>
+
+        {/* Bloco 2: Frequência e Calendário Civil */}
+        <section className="pt-4 border-t border-[var(--border-hairline)] space-y-3">
+          <h3 className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
+            2. Frequência &amp; Calendário Civil
+          </h3>
+
+          {!editingRule && (
+            <div>
+              <label
+                htmlFor="rec-freq"
+                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
+              >
+                Frequência
+              </label>
+              <select
+                id="rec-freq"
+                value={freqGroup}
+                onChange={(e) =>
+                  setFreqGroup(e.target.value as UiFrequencyGroup)}
+                className="ledger-input text-[13px]"
+              >
+                <option value="MONTHLY">Mensal</option>
+                <option value="BIWEEKLY">Quinzenal</option>
+                <option value="WEEKLY">Semanal</option>
+                <option value="DAILY">Diária</option>
+                <option value="BIMONTHLY">Bimestral</option>
+                <option value="QUARTERLY">Trimestral</option>
+                <option value="SEMIANNUAL">Semestral</option>
+                <option value="ANNUAL">Anual</option>
+                <option value="CUSTOM">Personalizada</option>
+              </select>
+            </div>
+          )}
+
+          {!editingRule && freqGroup === "BIWEEKLY" && (
+            <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] space-y-2">
+              <span className="block text-[12px] font-semibold text-[var(--text-primary)]">
+                Como funciona sua quinzena?
+              </span>
+              <label className="flex items-start gap-2 text-[12px] cursor-pointer">
+                <input
+                  type="radio"
+                  name="biweekly-mode"
+                  checked={biweeklyVariant === "BIWEEKLY_14D"}
+                  onChange={() => setBiweeklyVariant("BIWEEKLY_14D")}
+                  className="mt-0.5 accent-[var(--accent-primary)]"
+                />
+                <span>
+                  <strong>A cada 14 dias corridos</strong> (semanas alternadas —
+                  26 ocorrências ao ano)
+                </span>
+              </label>
+              <label className="flex items-start gap-2 text-[12px] cursor-pointer">
+                <input
+                  type="radio"
+                  name="biweekly-mode"
+                  checked={biweeklyVariant === "SEMI_MONTHLY"}
+                  onChange={() => setBiweeklyVariant("SEMI_MONTHLY")}
+                  className="mt-0.5 accent-[var(--accent-primary)]"
+                />
+                <span>
+                  <strong>2 vezes por mês em dias fixos</strong> (24
+                  ocorrências ao ano, ex.: dia 15 e dia 30)
+                </span>
+              </label>
+            </div>
+          )}
+
+          {!editingRule && freqGroup === "CUSTOM" && (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="rec-cust-val"
+                  className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
+                >
+                  Repetir a cada
+                </label>
+                <input
+                  id="rec-cust-val"
+                  type="number"
+                  min={1}
+                  max={366}
+                  value={customIntervalValue}
+                  onChange={(e) =>
+                    setCustomIntervalValue(Math.max(1, Number(e.target.value)))}
+                  className="ledger-input tabular-nums"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="rec-cust-unit"
+                  className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
+                >
+                  Unidade
+                </label>
+                <select
+                  id="rec-cust-unit"
+                  value={customIntervalUnit}
+                  onChange={(e) =>
+                    setCustomIntervalUnit(e.target.value as CustomIntervalUnit)}
+                  className="ledger-input text-[13px]"
+                >
+                  <option value="DAY">Dia(s)</option>
+                  <option value="WEEK">Semana(s)</option>
+                  <option value="MONTH">Mês(es)</option>
+                </select>
+              </div>
+            </div>
+          )}
+
+          {!editingRule && freqGroup === "WEEKLY" && (
+            <div>
+              <label
+                htmlFor="rec-weekday"
+                className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
+              >
+                Dia da semana
+              </label>
+              <select
+                id="rec-weekday"
+                value={weekday}
+                onChange={(e) => setWeekday(Number(e.target.value))}
+                className="ledger-input text-[13px]"
+              >
+                {WEEKDAY_PT.map((label, idx) => (
+                  <option key={label} value={idx}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {!editingRule && usesNominalDay && (
+            <div
+              className={`grid gap-3 ${
+                effectiveFrequency === "SEMI_MONTHLY"
+                  ? "grid-cols-2"
+                  : "grid-cols-1 sm:grid-cols-2"
+              }`}
+            >
+              <div>
+                <label
+                  htmlFor="rec-nom-day"
+                  className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
+                >
+                  {effectiveFrequency === "SEMI_MONTHLY"
+                    ? "1º dia do mês"
+                    : "Dia fixo de vencimento"}
+                </label>
+                <input
+                  id="rec-nom-day"
+                  type="number"
+                  min={1}
+                  max={31}
+                  value={nominalDay}
+                  onChange={(e) =>
+                    setNominalDay(
+                      Math.min(31, Math.max(1, Number(e.target.value) || 1)),
+                    )}
+                  className="ledger-input tabular-nums"
+                />
+              </div>
+
+              {effectiveFrequency === "SEMI_MONTHLY" && (
+                <div>
+                  <label
+                    htmlFor="rec-semi-day"
+                    className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
+                  >
+                    2º dia do mês
+                  </label>
+                  <input
+                    id="rec-semi-day"
+                    type="number"
+                    min={1}
+                    max={31}
+                    value={semiMonthlySecondDay}
+                    onChange={(e) =>
+                      setSemiMonthlySecondDay(
+                        Math.min(31, Math.max(1, Number(e.target.value) || 1)),
+                      )}
+                    className="ledger-input tabular-nums"
+                  />
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="rec-start"
+                className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
+              >
+                Data inicial
+              </label>
+              <input
+                id="rec-start"
+                type="date"
+                value={startDate}
+                disabled={Boolean(editingRule)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setStartDate(val);
+                  if (!editingRule && val.length === 10) {
+                    const d = Number(val.slice(8, 10));
+                    if (d >= 1 && d <= 31) setNominalDay(d);
+                  }
+                }}
+                className="ledger-input font-mono-ledger text-[13px]"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="rec-end"
+                className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
+              >
+                Data final (opcional)
+              </label>
+              <input
+                id="rec-end"
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="ledger-input font-mono-ledger text-[13px]"
+              />
+              {fieldErrors.endDate && (
+                <p className="mt-1 text-[12px] text-[var(--semantic-expense)]">
+                  {fieldErrors.endDate}
+                </p>
+              )}
+            </div>
+          </div>
+
+          {usesNominalDay && (
+            <div className="space-y-1.5">
+              <span className="block text-[12px] font-medium text-[var(--text-primary)]">
+                Quando o mês for mais curto (dias 29, 30 ou 31)
+              </span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label className="flex items-start gap-2 p-2.5 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] text-[12px] cursor-pointer">
+                  <input
+                    type="radio"
+                    name="short-month-policy"
+                    checked={shortMonthPolicy === "LAST_CALENDAR_DAY"}
+                    onChange={() => setShortMonthPolicy("LAST_CALENDAR_DAY")}
+                    className="mt-0.5 accent-[var(--accent-primary)]"
+                  />
+                  <span>
+                    <strong>Último dia corrido</strong>
+                    <span className="block text-[11px] text-[var(--text-muted)]">
+                      Ajusta em fevereiro e retorna ao dia original depois.
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2 p-2.5 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] text-[12px] cursor-pointer">
+                  <input
+                    type="radio"
+                    name="short-month-policy"
+                    checked={shortMonthPolicy === "LAST_BUSINESS_DAY"}
+                    onChange={() => setShortMonthPolicy("LAST_BUSINESS_DAY")}
+                    className="mt-0.5 accent-[var(--accent-primary)]"
+                  />
+                  <span>
+                    <strong>Último dia útil</strong>
+                    <span className="block text-[11px] text-[var(--text-muted)]">
+                      Considera segunda a sexta-feira.
+                    </span>
+                  </span>
+                </label>
+              </div>
+            </div>
+          )}
+
+          <div>
+            <label
+              htmlFor="rec-weekend-policy"
+              className="block text-[12px] font-medium text-[var(--text-primary)] mb-1"
+            >
+              Se o vencimento cair em sábado ou domingo
+            </label>
+            <select
+              id="rec-weekend-policy"
+              value={weekendPolicy}
+              onChange={(e) =>
+                setWeekendPolicy(e.target.value as WeekendPolicy)}
+              className="ledger-input text-[13px]"
+            >
+              <option value="KEEP">Manter a data original</option>
+              <option value="PREVIOUS_FRIDAY">
+                Antecipar para sexta-feira
+              </option>
+              <option value="NEXT_MONDAY">Postergar para segunda-feira</option>
+            </select>
+            <p className="mt-1.5 flex items-start gap-1.5 text-[11px] text-[var(--text-secondary)]">
+              <Info className="w-3.5 h-3.5 mt-0.5 shrink-0" aria-hidden="true" />
+              <span>
+                Dias úteis consideram segunda a sexta-feira (não considera
+                feriados locais; você pode ajustar qualquer ocorrência
+                individual com &ldquo;Apenas esta&rdquo;).
+              </span>
+            </p>
+          </div>
+        </section>
+
+        {/* Bloco 3: Prévia das próximas 6 ocorrências */}
+        {!editingRule && previewDates.length > 0 && (
+          <section className="pt-4 border-t border-[var(--border-hairline)] space-y-2">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
+              <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+              3. Prévia das próximas {previewDates.length} datas (sem deriva)
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {previewDates.map((item) => (
+                <div
+                  key={item.slot.occurrenceKey}
+                  className="px-2.5 py-2 rounded-[var(--radius-xs)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)]"
+                >
+                  <div className="font-mono-ledger text-[12px] font-medium text-[var(--text-primary)]">
+                    {formatCivilDateBR(item.slot.dueDate.toString())}
+                  </div>
+                  <div className="text-[10px] text-[var(--text-muted)] truncate">
+                    {item.note ?? "Data nominal exata"}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {editingRule && (
+          <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] space-y-2">
+            <label className="flex items-start gap-2 text-[12px] text-[var(--text-primary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={overwriteOverrides}
+                onChange={(e) => setOverwriteOverrides(e.target.checked)}
+                className="mt-0.5 accent-[var(--accent-primary)]"
+              />
+              <span>
+                Sobrescrever também ocorrências futuras com ajuste manual prévio
+                (desmarcado por padrão para proteger exceções pontuais)
+              </span>
+            </label>
+          </div>
+        )}
+
+        <div>
+          <label
+            htmlFor="rec-notes"
+            className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
+          >
+            Observações (opcional)
+          </label>
+          <textarea
+            id="rec-notes"
+            rows={2}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Detalhes úteis sobre reajuste ou vencimento"
+            className="ledger-input min-h-[56px] text-[13px]"
+          />
+        </div>
+
+        {errorMsg && (
+          <div
+            role="alert"
+            className="p-3 rounded-[var(--radius-sm)] bg-[var(--semantic-expense-bg)] border border-[var(--semantic-expense-border)] text-[13px] text-[var(--semantic-expense)]"
+          >
+            {errorMsg}
+          </div>
+        )}
+      </form>
+    </Drawer>
+  );
+}

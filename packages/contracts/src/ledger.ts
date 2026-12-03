@@ -1,0 +1,480 @@
+import { z } from "zod";
+import {
+  PaginationMetaSchema,
+  PaginationQuerySchema,
+} from "./common/pagination.ts";
+import {
+  AmountMinorSchema,
+  CivilDateSchema,
+  CurrencyCodeSchema,
+  ExchangeRateStringSchema,
+  IsoTimestampSchema,
+  NonNegativeAmountMinorSchema,
+  PositiveAmountMinorSchema,
+  UuidSchema,
+} from "./common/primitives.ts";
+
+// Enums aligned with PostgreSQL schema (section 5.2)
+export const AccountTypeSchema = z.enum([
+  "CHECKING",
+  "SAVINGS",
+  "DIGITAL_WALLET",
+  "CASH",
+  "INVESTMENT",
+  "OTHER",
+]);
+export type AccountType = z.infer<typeof AccountTypeSchema>;
+
+export const AccountStatusSchema = z.enum(["ACTIVE", "ARCHIVED"]);
+export type AccountStatus = z.infer<typeof AccountStatusSchema>;
+
+export const EntryKindSchema = z.enum(["INCOME", "EXPENSE"]);
+export type EntryKind = z.infer<typeof EntryKindSchema>;
+
+export const EntryOriginTypeSchema = z.enum([
+  "MANUAL",
+  "RECURRENCE",
+  "COMMITMENT",
+  "RECONCILIATION",
+]);
+export type EntryOriginType = z.infer<typeof EntryOriginTypeSchema>;
+
+export const EntryStatusSchema = z.enum([
+  "PLANNED",
+  "PENDING",
+  "PARTIALLY_SETTLED",
+  "SETTLED",
+  "CANCELLED",
+]);
+export type EntryStatus = z.infer<typeof EntryStatusSchema>;
+
+/**
+ * Operational entry status including computed OVERDUE state (section 4.2.A).
+ */
+export const EffectiveEntryStatusSchema = z.enum([
+  "PLANNED",
+  "PENDING",
+  "PARTIALLY_SETTLED",
+  "SETTLED",
+  "OVERDUE",
+  "CANCELLED",
+]);
+export type EffectiveEntryStatus = z.infer<typeof EffectiveEntryStatusSchema>;
+
+export const MovementTypeSchema = z.enum([
+  "ENTRY_SETTLEMENT",
+  "TRANSFER_OUT",
+  "TRANSFER_IN",
+  "INVOICE_PAYMENT",
+  "RECONCILIATION_ADJUSTMENT",
+  "REVERSAL",
+]);
+export type MovementType = z.infer<typeof MovementTypeSchema>;
+
+export const MovementDirectionSchema = z.enum(["IN", "OUT"]);
+export type MovementDirection = z.infer<typeof MovementDirectionSchema>;
+
+export const SettlementModeSchema = z.enum(["PARTIAL", "FINAL"]);
+export type SettlementMode = z.infer<typeof SettlementModeSchema>;
+
+export const TransferStatusSchema = z.enum(["COMPLETED", "REVERSED"]);
+export type TransferStatus = z.infer<typeof TransferStatusSchema>;
+
+export const ReconciliationImpactModeSchema = z.enum([
+  "NO_ADJUSTMENT",
+  "OPERATIONAL",
+  "PATRIMONIAL_NEUTRAL",
+]);
+export type ReconciliationImpactMode = z.infer<
+  typeof ReconciliationImpactModeSchema
+>;
+
+// Financial Accounts
+export const FinancialAccountDtoSchema = z.object({
+  id: UuidSchema,
+  organizationId: UuidSchema,
+  contextId: UuidSchema,
+  name: z.string(),
+  institution: z.string().nullable(),
+  accountType: AccountTypeSchema,
+  currencyCode: CurrencyCodeSchema,
+  initialBalanceMinor: AmountMinorSchema,
+  initialBalanceDate: CivilDateSchema,
+  derivedCurrentBalanceMinor: AmountMinorSchema,
+  isLiquid: z.boolean(),
+  status: AccountStatusSchema,
+  createdAt: IsoTimestampSchema,
+  updatedAt: IsoTimestampSchema,
+});
+export type FinancialAccountDto = z.infer<typeof FinancialAccountDtoSchema>;
+
+export const ListAccountsQuerySchema = z.object({
+  includeArchived: z.coerce.boolean().optional().default(false),
+});
+export type ListAccountsQuery = z.infer<typeof ListAccountsQuerySchema>;
+
+export const CreateAccountRequestSchema = z.object({
+  name: z.string().trim().min(1).max(120),
+  institution: z.string().trim().max(120).nullable().optional(),
+  accountType: AccountTypeSchema,
+  currencyCode: CurrencyCodeSchema,
+  initialBalanceMinor: AmountMinorSchema.default(0),
+  initialBalanceDate: CivilDateSchema,
+  isLiquid: z.boolean().optional().default(true),
+});
+export type CreateAccountRequest = z.infer<typeof CreateAccountRequestSchema>;
+
+export const UpdateAccountRequestSchema = z.object({
+  name: z.string().trim().min(1).max(120).optional(),
+  institution: z.string().trim().max(120).nullable().optional(),
+  accountType: AccountTypeSchema.optional(),
+  isLiquid: z.boolean().optional(),
+  initialBalanceMinor: AmountMinorSchema.optional(),
+  initialBalanceDate: CivilDateSchema.optional(),
+});
+export type UpdateAccountRequest = z.infer<typeof UpdateAccountRequestSchema>;
+
+export const ArchiveAccountRequestSchema = z.object({
+  archived: z.boolean(),
+});
+export type ArchiveAccountRequest = z.infer<typeof ArchiveAccountRequestSchema>;
+
+export const AccountBalanceQuerySchema = z.object({
+  asOfDate: CivilDateSchema.optional(),
+});
+export type AccountBalanceQuery = z.infer<typeof AccountBalanceQuerySchema>;
+
+export const AccountBalanceDtoSchema = z.object({
+  accountId: UuidSchema,
+  asOfDate: CivilDateSchema,
+  currencyCode: CurrencyCodeSchema,
+  balanceMinor: AmountMinorSchema,
+});
+export type AccountBalanceDto = z.infer<typeof AccountBalanceDtoSchema>;
+
+// Ledger Movements & Account Statement
+export const LedgerMovementDtoSchema = z.object({
+  id: UuidSchema,
+  organizationId: UuidSchema,
+  contextId: UuidSchema,
+  accountId: UuidSchema,
+  movementType: MovementTypeSchema,
+  direction: MovementDirectionSchema,
+  amountMinor: PositiveAmountMinorSchema,
+  currencyCode: CurrencyCodeSchema,
+  baseAmountMinor: PositiveAmountMinorSchema,
+  baseCurrencyCode: CurrencyCodeSchema,
+  appliedExchangeRate: ExchangeRateStringSchema,
+  movementDate: CivilDateSchema,
+  financialEntryId: UuidSchema.nullable(),
+  transferId: UuidSchema.nullable(),
+  creditCardPaymentId: UuidSchema.nullable(),
+  reconciliationId: UuidSchema.nullable(),
+  reversesMovementId: UuidSchema.nullable(),
+  reversedByMovementId: UuidSchema.nullable(),
+  description: z.string(),
+  createdByUserId: UuidSchema,
+  createdAt: IsoTimestampSchema,
+});
+export type LedgerMovementDto = z.infer<typeof LedgerMovementDtoSchema>;
+
+export const StatementMovementLineDtoSchema = LedgerMovementDtoSchema.extend({
+  runningBalanceMinor: AmountMinorSchema,
+});
+export type StatementMovementLineDto = z.infer<
+  typeof StatementMovementLineDtoSchema
+>;
+
+export const AccountStatementQuerySchema = PaginationQuerySchema.extend({
+  from: CivilDateSchema.optional(),
+  to: CivilDateSchema.optional(),
+  movementType: MovementTypeSchema.optional(),
+  search: z.string().trim().max(120).optional(),
+});
+export type AccountStatementQuery = z.infer<typeof AccountStatementQuerySchema>;
+
+export const AccountStatementDtoSchema = z.object({
+  accountId: UuidSchema,
+  currencyCode: CurrencyCodeSchema,
+  from: CivilDateSchema.nullable(),
+  to: CivilDateSchema.nullable(),
+  openingBalanceMinor: AmountMinorSchema,
+  closingBalanceMinor: AmountMinorSchema,
+  movements: z.array(StatementMovementLineDtoSchema),
+  pagination: PaginationMetaSchema.optional(),
+});
+export type AccountStatementDto = z.infer<typeof AccountStatementDtoSchema>;
+
+// Financial Entries (Income / Expense)
+export const EntryVarianceDtoSchema = z.object({
+  absoluteMinor: AmountMinorSchema,
+  percentageBps: z.number().int().nullable(),
+});
+export type EntryVarianceDto = z.infer<typeof EntryVarianceDtoSchema>;
+
+export const FinancialEntryDtoSchema = z.object({
+  id: UuidSchema,
+  organizationId: UuidSchema,
+  contextId: UuidSchema,
+  entryKind: EntryKindSchema,
+  originType: EntryOriginTypeSchema,
+  description: z.string(),
+  notes: z.string().nullable(),
+  currencyCode: CurrencyCodeSchema,
+  plannedAmountMinor: NonNegativeAmountMinorSchema,
+  settledAmountMinor: NonNegativeAmountMinorSchema,
+  remainingAmountMinor: NonNegativeAmountMinorSchema,
+  categoryId: UuidSchema,
+  subcategoryId: UuidSchema.nullable(),
+  costCenterId: UuidSchema.nullable().optional(),
+  expectedAccountId: UuidSchema.nullable(),
+  competenceDate: CivilDateSchema,
+  dueDate: CivilDateSchema,
+  lastSettlementDate: CivilDateSchema.nullable(),
+  status: EntryStatusSchema,
+  effectiveStatus: EffectiveEntryStatusSchema,
+  dreEligible: z.boolean(),
+  recurrenceRuleId: UuidSchema.nullable(),
+  isRecurrenceOverride: z.boolean().optional(),
+  commitmentId: UuidSchema.nullable(),
+  commitmentScheduleVersion: z.number().int().positive().optional(),
+  commitmentInstallmentNo: z.number().int().positive().nullable(),
+  annualCycleId: UuidSchema.nullable().optional(),
+  closedCycleOverrideReason: z.string().nullable().optional(),
+  createdByUserId: UuidSchema,
+  cancelledAt: IsoTimestampSchema.nullable(),
+  cancellationReason: z.string().nullable(),
+  createdAt: IsoTimestampSchema,
+  updatedAt: IsoTimestampSchema,
+});
+export type FinancialEntryDto = z.infer<typeof FinancialEntryDtoSchema>;
+
+export const ImmediateSettlementInputSchema = z.object({
+  accountId: UuidSchema,
+  settledAmountMinor: PositiveAmountMinorSchema,
+  settlementDate: CivilDateSchema,
+  exchangeRateOverride: ExchangeRateStringSchema.optional(),
+});
+export type ImmediateSettlementInput = z.infer<
+  typeof ImmediateSettlementInputSchema
+>;
+
+export const CreateEntryRequestSchema = z.object({
+  entryKind: EntryKindSchema,
+  description: z.string().trim().min(1).max(200),
+  plannedAmountMinor: NonNegativeAmountMinorSchema,
+  currencyCode: CurrencyCodeSchema,
+  categoryId: UuidSchema,
+  subcategoryId: UuidSchema.nullable().optional(),
+  costCenterId: UuidSchema.nullable().optional(),
+  expectedAccountId: UuidSchema.nullable().optional(),
+  competenceDate: CivilDateSchema,
+  dueDate: CivilDateSchema,
+  notes: z.string().trim().max(1000).nullable().optional(),
+  initialStatus: z.enum(["PLANNED", "PENDING"]).optional().default("PENDING"),
+  immediateSettlement: ImmediateSettlementInputSchema.optional(),
+  closedCycleOverrideReason: z.string().trim().min(5).max(500).optional(),
+});
+export type CreateEntryRequest = z.infer<typeof CreateEntryRequestSchema>;
+
+export const UpdateEntryRequestSchema = z.object({
+  description: z.string().trim().min(1).max(200).optional(),
+  plannedAmountMinor: NonNegativeAmountMinorSchema.optional(),
+  categoryId: UuidSchema.optional(),
+  subcategoryId: UuidSchema.nullable().optional(),
+  costCenterId: UuidSchema.nullable().optional(),
+  expectedAccountId: UuidSchema.nullable().optional(),
+  competenceDate: CivilDateSchema.optional(),
+  dueDate: CivilDateSchema.optional(),
+  notes: z.string().trim().max(1000).nullable().optional(),
+  status: z.enum(["PLANNED", "PENDING"]).optional(),
+  closedCycleOverrideReason: z.string().trim().min(5).max(500).optional(),
+});
+export type UpdateEntryRequest = z.infer<typeof UpdateEntryRequestSchema>;
+
+export const ListEntriesQuerySchema = PaginationQuerySchema.extend({
+  from: CivilDateSchema.optional(),
+  to: CivilDateSchema.optional(),
+  dateField: z.enum(["competence", "due", "settlement"]).optional().default(
+    "due",
+  ),
+  status: EffectiveEntryStatusSchema.optional(),
+  entryKind: EntryKindSchema.optional(),
+  categoryId: UuidSchema.optional(),
+  accountId: UuidSchema.optional(),
+  search: z.string().trim().max(120).optional(),
+});
+export type ListEntriesQuery = z.infer<typeof ListEntriesQuerySchema>;
+
+export const SettleEntryRequestSchema = z.object({
+  accountId: UuidSchema,
+  amountMinor: PositiveAmountMinorSchema,
+  settlementDate: CivilDateSchema,
+  mode: SettlementModeSchema,
+  exchangeRateOverride: ExchangeRateStringSchema.optional(),
+  notes: z.string().trim().max(500).optional(),
+});
+export type SettleEntryRequest = z.infer<typeof SettleEntryRequestSchema>;
+
+export const SettleEntryResponseSchema = z.object({
+  entry: FinancialEntryDtoSchema,
+  movement: LedgerMovementDtoSchema,
+  variance: EntryVarianceDtoSchema,
+});
+export type SettleEntryResponse = z.infer<typeof SettleEntryResponseSchema>;
+
+export const ReverseEntryRequestSchema = z.object({
+  ledgerMovementId: UuidSchema.optional(),
+  reason: z.string().trim().min(3).max(500),
+  closedCycleOverrideReason: z.string().trim().min(5).max(500).optional(),
+});
+export type ReverseEntryRequest = z.infer<typeof ReverseEntryRequestSchema>;
+
+export const CancelEntryRequestSchema = z.object({
+  reason: z.string().trim().min(3).max(500),
+  closedCycleOverrideReason: z.string().trim().min(5).max(500).optional(),
+});
+export type CancelEntryRequest = z.infer<typeof CancelEntryRequestSchema>;
+
+export const EntryAttachmentDtoSchema = z.object({
+  id: UuidSchema,
+  organizationId: UuidSchema,
+  financialEntryId: UuidSchema,
+  fileName: z.string(),
+  mimeType: z.string(),
+  sizeBytes: z.number().int().positive().max(10_485_760),
+  uploadedByUserId: UuidSchema,
+  createdAt: IsoTimestampSchema,
+});
+export type EntryAttachmentDto = z.infer<typeof EntryAttachmentDtoSchema>;
+
+export const PlannedVsActualQuerySchema = z.object({
+  from: CivilDateSchema,
+  to: CivilDateSchema,
+  groupBy: z.enum(["category", "entry"]).optional().default("category"),
+});
+export type PlannedVsActualQuery = z.infer<typeof PlannedVsActualQuerySchema>;
+
+export const PlannedVsActualRowDtoSchema = z.object({
+  id: UuidSchema,
+  label: z.string(),
+  entryKind: EntryKindSchema,
+  currencyCode: CurrencyCodeSchema,
+  plannedMinor: NonNegativeAmountMinorSchema,
+  settledMinor: NonNegativeAmountMinorSchema,
+  varianceMinor: AmountMinorSchema,
+  variancePercent: z.string().nullable(),
+});
+export type PlannedVsActualRowDto = z.infer<typeof PlannedVsActualRowDtoSchema>;
+
+// Transfers
+export const CreateTransferRequestSchema = z
+  .object({
+    sourceAccountId: UuidSchema,
+    targetAccountId: UuidSchema,
+    sourceAmountMinor: PositiveAmountMinorSchema,
+    targetAmountMinor: PositiveAmountMinorSchema.optional(),
+    exchangeRate: ExchangeRateStringSchema.optional(),
+    isCustomRate: z.boolean().optional().default(false),
+    transferDate: CivilDateSchema,
+    description: z.string().trim().max(250).default(""),
+    notes: z.string().trim().max(1000).nullable().optional(),
+  })
+  .refine((data) => data.sourceAccountId !== data.targetAccountId, {
+    message: "Source and target accounts must be different",
+    path: ["targetAccountId"],
+  });
+export type CreateTransferRequest = z.infer<typeof CreateTransferRequestSchema>;
+
+export const ReverseTransferRequestSchema = z.object({
+  reason: z.string().trim().min(3).max(500),
+});
+export type ReverseTransferRequest = z.infer<
+  typeof ReverseTransferRequestSchema
+>;
+
+export const TransferDtoSchema = z.object({
+  id: UuidSchema,
+  organizationId: UuidSchema,
+  sourceContextId: UuidSchema,
+  targetContextId: UuidSchema,
+  sourceAccountId: UuidSchema,
+  targetAccountId: UuidSchema,
+  sourceAmountMinor: PositiveAmountMinorSchema,
+  sourceCurrencyCode: CurrencyCodeSchema,
+  targetAmountMinor: PositiveAmountMinorSchema,
+  targetCurrencyCode: CurrencyCodeSchema,
+  appliedExchangeRate: ExchangeRateStringSchema,
+  exchangeRateId: UuidSchema.nullable(),
+  isCustomRate: z.boolean(),
+  transferDate: CivilDateSchema,
+  isIntercontext: z.boolean(),
+  description: z.string(),
+  notes: z.string().nullable(),
+  status: TransferStatusSchema,
+  reversedAt: IsoTimestampSchema.nullable(),
+  reversalReason: z.string().nullable(),
+  createdByUserId: UuidSchema,
+  createdAt: IsoTimestampSchema,
+});
+export type TransferDto = z.infer<typeof TransferDtoSchema>;
+
+// Bank Reconciliations
+export const ReconciliationPreviewRequestSchema = z.object({
+  referenceDate: CivilDateSchema,
+  reportedBalanceMinor: AmountMinorSchema,
+});
+export type ReconciliationPreviewRequest = z.infer<
+  typeof ReconciliationPreviewRequestSchema
+>;
+
+export const ReconciliationPreviewResponseSchema = z.object({
+  accountId: UuidSchema,
+  referenceDate: CivilDateSchema,
+  currencyCode: CurrencyCodeSchema,
+  calculatedBalanceMinor: AmountMinorSchema,
+  reportedBalanceMinor: AmountMinorSchema,
+  divergenceMinor: AmountMinorSchema,
+  requiresAdjustment: z.boolean(),
+});
+export type ReconciliationPreviewResponse = z.infer<
+  typeof ReconciliationPreviewResponseSchema
+>;
+
+export const ConfirmReconciliationRequestSchema = z.object({
+  referenceDate: CivilDateSchema,
+  reportedBalanceMinor: AmountMinorSchema,
+  impactMode: ReconciliationImpactModeSchema,
+  justification: z.string().trim().min(3).max(500),
+  closedCycleOverrideReason: z.string().trim().min(5).max(500).optional(),
+});
+export type ConfirmReconciliationRequest = z.infer<
+  typeof ConfirmReconciliationRequestSchema
+>;
+
+export const BankReconciliationDtoSchema = z.object({
+  id: UuidSchema,
+  organizationId: UuidSchema,
+  contextId: UuidSchema,
+  accountId: UuidSchema,
+  referenceDate: CivilDateSchema,
+  calculatedBalanceMinor: AmountMinorSchema,
+  reportedBalanceMinor: AmountMinorSchema,
+  divergenceMinor: AmountMinorSchema,
+  impactMode: ReconciliationImpactModeSchema,
+  justification: z.string(),
+  createdEntryId: UuidSchema.nullable(),
+  createdByUserId: UuidSchema,
+  createdAt: IsoTimestampSchema,
+});
+export type BankReconciliationDto = z.infer<typeof BankReconciliationDtoSchema>;
+
+export const ConfirmReconciliationResponseSchema = z.object({
+  reconciliation: BankReconciliationDtoSchema,
+  adjustmentMovement: LedgerMovementDtoSchema.nullable(),
+  createdEntry: FinancialEntryDtoSchema.nullable(),
+  newAccountBalanceMinor: AmountMinorSchema,
+});
+export type ConfirmReconciliationResponse = z.infer<
+  typeof ConfirmReconciliationResponseSchema
+>;

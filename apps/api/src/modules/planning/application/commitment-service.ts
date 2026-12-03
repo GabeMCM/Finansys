@@ -1,0 +1,1361 @@
+import type {
+  AnticipateInstallmentsRequest,
+  CancelCommitmentRequest,
+  CommitmentDetailDto,
+  CreateCommitmentRequest,
+  EarlyPayoffCommitmentRequest,
+  FinancialCommitmentDto,
+  FinancialEntryDto,
+  RenegotiateCommitmentRequest,
+} from "@finance/contracts";
+import {
+  CivilDate,
+  computeOperationalWindowEnd,
+  convertMoney,
+  CurrencyRegistry,
+  Money,
+} from "@finance/money";
+import { and, asc, eq, inArray } from "drizzle-orm";
+import type { AuthorizationService } from "../../../shared/application/authorization.ts";
+import type {
+  TenantTransaction,
+  UnitOfWork,
+} from "../../../shared/application/unit-of-work.ts";
+import { type ClockPort, SystemClock } from "../../../shared/domain/clock.ts";
+import { generateUuidV7 } from "../../../shared/domain/entity-id.ts";
+import {
+  DomainInvariantError,
+  ResourceNotFoundError,
+} from "../../../shared/domain/errors.ts";
+import type { AuditService } from "../../audit/application/audit-service.ts";
+import type { CurrencyService } from "../../currency/application/currency-service.ts";
+import { organizations } from "../../identity/infrastructure/schema.ts";
+import { computeEffectiveEntryStatus } from "../../ledger/domain/balance-calculator.ts";
+import {
+  financialAccounts,
+  financialEntries,
+  ledgerMovements,
+} from "../../ledger/infrastructure/schema.ts";
+import { validateCostCenterInContextInTx } from "../../organization/application/cost-center-validator.ts";
+import {
+  categories,
+  financialContexts,
+} from "../../organization/infrastructure/schema.ts";
+import { buildCommitmentSchedule } from "../domain/commitment-calculator.ts";
+import {
+  annualCycles,
+  financialCommitments,
+} from "../infrastructure/schema.ts";
+import type { ClosedCycleGuard } from "./closed-cycle-guard.ts";
+
+function entryStatusLabelPt(status: string): string {
+  switch (status) {
+    case "SETTLED":
+      return "liquidada";
+    case "PARTIALLY_SETTLED":
+      return "parcialmente quitada";
+    case "CANCELLED":
+      return "cancelada";
+    case "PENDING":
+      return "pendente";
+    case "PLANNED":
+      return "prevista";
+    default:
+      return "indisponível";
+  }
+}
+
+function toCommitmentDto(
+  row: typeof financialCommitments.$inferSelect,
+  stats?: {
+    paidInstallmentsCount: number;
+    openInstallmentsCount: number;
+    remainingAmountMinor: number;
+  },
+): FinancialCommitmentDto {
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    contextId: row.contextId,
+    name: row.name,
+    commitmentType: row
+      .commitmentType as FinancialCommitmentDto["commitmentType"],
+    direction: row.direction as FinancialCommitmentDto["direction"],
+    currencyCode: row.currencyCode.trim(),
+    totalAmountMinor: Number(row.totalAmountMinor),
+    installmentsCount: row.installmentsCount,
+    defaultInstallmentMinor: Number(row.defaultInstallmentMinor),
+    frequency: row.frequency as FinancialCommitmentDto["frequency"],
+    customIntervalUnit: row.customIntervalUnit as
+      | FinancialCommitmentDto["customIntervalUnit"]
+      | null,
+    customIntervalValue: row.customIntervalValue,
+    nominalDay: row.nominalDay,
+    shortMonthPolicy: row.shortMonthPolicy as FinancialCommitmentDto[
+      "shortMonthPolicy"
+    ],
+    weekendPolicy: row.weekendPolicy as FinancialCommitmentDto["weekendPolicy"],
+    startDate: row.startDate,
+    endDate: row.endDate,
+    expectedAccountId: row.expectedAccountId,
+    categoryId: row.categoryId,
+    subcategoryId: row.subcategoryId,
+    costCenterId: row.costCenterId ?? null,
+    scheduleVersion: row.scheduleVersion,
+    status: row.status as FinancialCommitmentDto["status"],
+    notes: row.notes,
+    ...(stats ?? {}),
+    createdByUserId: row.createdByUserId,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+function toEntryDto(
+  row: typeof financialEntries.$inferSelect,
+  today: string,
+): FinancialEntryDto {
+  const status = row.status as FinancialEntryDto["status"];
+  const remaining = row.plannedAmountMinor > row.settledAmountMinor
+    ? row.plannedAmountMinor - row.settledAmountMinor
+    : 0n;
+  return {
+    id: row.id,
+    organizationId: row.organizationId,
+    contextId: row.contextId,
+    entryKind: row.entryKind as FinancialEntryDto["entryKind"],
+    originType: row.originType as FinancialEntryDto["originType"],
+    description: row.description,
+    notes: row.notes,
+    currencyCode: row.currencyCode.trim(),
+    plannedAmountMinor: Number(row.plannedAmountMinor),
+    settledAmountMinor: Number(row.settledAmountMinor),
+    remainingAmountMinor: Number(remaining),
+    categoryId: row.categoryId,
+    subcategoryId: row.subcategoryId,
+    costCenterId: row.costCenterId ?? null,
+    expectedAccountId: row.expectedAccountId,
+    competenceDate: row.competenceDate,
+    dueDate: row.dueDate,
+    lastSettlementDate: row.lastSettlementDate,
+    status,
+    effectiveStatus: computeEffectiveEntryStatus(status, row.dueDate, today),
+    dreEligible: row.dreEligible,
+    recurrenceRuleId: row.recurrenceRuleId,
+    isRecurrenceOverride: row.isRecurrenceOverride,
+    commitmentId: row.commitmentId,
+    commitmentScheduleVersion: row.commitmentScheduleVersion,
+    commitmentInstallmentNo: row.commitmentInstallmentNo,
+    annualCycleId: row.annualCycleId,
+    closedCycleOverrideReason: row.closedCycleOverrideReason,
+    createdByUserId: row.createdByUserId,
+    cancelledAt: row.cancelledAt ? row.cancelledAt.toISOString() : null,
+    cancellationReason: row.cancellationReason,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+export class CommitmentService {
+  constructor(
+    private readonly uow: UnitOfWork,
+    private readonly authz: AuthorizationService,
+    private readonly audit: AuditService,
+    private readonly currencyService: CurrencyService,
+    private readonly closedCycleGuard?: ClosedCycleGuard,
+    private readonly clock: ClockPort = new SystemClock(),
+  ) {}
+
+  async listCommitments(
+    organizationId: string,
+    userId: string,
+    contextId: string,
+    status?: string,
+  ): Promise<FinancialCommitmentDto[]> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      await this.authz.requireContextPermission(
+        tx,
+        contextId,
+        "recurrence:read",
+      );
+
+      const conditions = [
+        eq(financialCommitments.organizationId, tx.organizationId),
+        eq(financialCommitments.contextId, contextId),
+      ];
+      if (status) {
+        conditions.push(eq(financialCommitments.status, status));
+      }
+
+      const rows = await tx.db
+        .select()
+        .from(financialCommitments)
+        .where(and(...conditions))
+        .orderBy(asc(financialCommitments.startDate));
+
+      if (rows.length === 0) return [];
+
+      const entries = await tx.db
+        .select()
+        .from(financialEntries)
+        .where(
+          and(
+            eq(financialEntries.organizationId, tx.organizationId),
+            eq(financialEntries.contextId, contextId),
+            inArray(
+              financialEntries.commitmentId,
+              rows.map((r) => r.id),
+            ),
+          ),
+        );
+
+      return rows.map((row) => {
+        const linked = entries.filter((e) =>
+          e.commitmentId === row.id && e.status !== "CANCELLED"
+        );
+        let paid = 0;
+        let open = 0;
+        let remaining = 0n;
+        for (const e of linked) {
+          if (e.status === "SETTLED") {
+            paid += 1;
+          } else {
+            open += 1;
+            if (e.plannedAmountMinor > e.settledAmountMinor) {
+              remaining += e.plannedAmountMinor - e.settledAmountMinor;
+            }
+          }
+        }
+        return toCommitmentDto(row, {
+          paidInstallmentsCount: paid,
+          openInstallmentsCount: open,
+          remainingAmountMinor: Number(remaining),
+        });
+      });
+    });
+  }
+
+  async createCommitment(
+    organizationId: string,
+    userId: string,
+    contextId: string,
+    input: CreateCommitmentRequest,
+  ): Promise<CommitmentDetailDto> {
+    const currencyCode = CurrencyRegistry.get(input.currencyCode).code;
+    Money.fromMinor(input.totalAmountMinor, currencyCode);
+
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      await this.authz.requireContextPermission(
+        tx,
+        contextId,
+        "recurrence:manage",
+      );
+
+      const entryKind = input.direction === "RECEIVABLE" ? "INCOME" : "EXPENSE";
+      await this.validateReferencesInTx(tx, {
+        contextId,
+        entryKind,
+        categoryId: input.categoryId,
+        subcategoryId: input.subcategoryId ?? null,
+        expectedAccountId: input.expectedAccountId ?? null,
+      });
+      await validateCostCenterInContextInTx(
+        tx,
+        contextId,
+        input.costCenterId ?? null,
+      );
+
+      const schedule = buildCommitmentSchedule({
+        totalAmountMinor: BigInt(input.totalAmountMinor),
+        installmentsCount: input.installmentsCount,
+        customInstallmentsMinor: input.customInstallmentsMinor,
+        calendarSpec: {
+          frequency: input.frequency,
+          customIntervalUnit: input.customIntervalUnit ?? null,
+          customIntervalValue: input.customIntervalValue ?? null,
+          nominalDay: input.nominalDay,
+          shortMonthPolicy: input.shortMonthPolicy,
+          weekendPolicy: input.weekendPolicy,
+          startDate: CivilDate.parse(input.startDate),
+        },
+      });
+
+      const commitmentId = generateUuidV7();
+      const [created] = await tx.db
+        .insert(financialCommitments)
+        .values({
+          id: commitmentId,
+          organizationId: tx.organizationId,
+          contextId,
+          name: input.name,
+          commitmentType: input.commitmentType,
+          direction: input.direction,
+          currencyCode,
+          totalAmountMinor: BigInt(input.totalAmountMinor),
+          installmentsCount: input.installmentsCount,
+          defaultInstallmentMinor: schedule.defaultInstallmentMinor,
+          frequency: input.frequency,
+          customIntervalUnit: input.customIntervalUnit ?? null,
+          customIntervalValue: input.customIntervalValue ?? null,
+          nominalDay: input.nominalDay,
+          shortMonthPolicy: input.shortMonthPolicy,
+          weekendPolicy: input.weekendPolicy,
+          startDate: input.startDate,
+          endDate: schedule.endDate,
+          expectedAccountId: input.expectedAccountId ?? null,
+          categoryId: input.categoryId,
+          subcategoryId: input.subcategoryId ?? null,
+          costCenterId: input.costCenterId ?? null,
+          scheduleVersion: 1,
+          status: "ACTIVE",
+          notes: input.notes ?? null,
+          createdByUserId: tx.userId,
+        })
+        .returning();
+
+      const insertedEntries = await this.insertInstallmentEntriesInTx(tx, {
+        commitment: created,
+        entryKind,
+        scheduleVersion: 1,
+        installments: schedule.installments,
+      });
+
+      const today = await this.getContextTodayInTx(tx, contextId);
+
+      await this.audit.log(tx, {
+        contextId,
+        action: "COMMITMENT_CREATED",
+        entityType: "financial_commitment",
+        entityId: commitmentId,
+        afterState: {
+          name: created.name,
+          totalAmountMinor: Number(created.totalAmountMinor),
+          installmentsCount: created.installmentsCount,
+          endDate: created.endDate,
+        },
+      });
+
+      return {
+        commitment: toCommitmentDto(created, {
+          paidInstallmentsCount: 0,
+          openInstallmentsCount: insertedEntries.length,
+          remainingAmountMinor: Number(created.totalAmountMinor),
+        }),
+        installments: insertedEntries.map((e) => toEntryDto(e, today)),
+      };
+    });
+  }
+
+  async getCommitmentDetail(
+    organizationId: string,
+    userId: string,
+    commitmentId: string,
+  ): Promise<CommitmentDetailDto> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const commitment = await this.findCommitmentOrAuditAnomaly(
+        tx,
+        commitmentId,
+      );
+      await this.authz.requireContextPermission(
+        tx,
+        commitment.contextId,
+        "recurrence:read",
+      );
+
+      const today = await this.getContextTodayInTx(tx, commitment.contextId);
+      const rows = await tx.db
+        .select()
+        .from(financialEntries)
+        .where(
+          and(
+            eq(financialEntries.organizationId, tx.organizationId),
+            eq(financialEntries.commitmentId, commitmentId),
+          ),
+        )
+        .orderBy(
+          asc(financialEntries.commitmentScheduleVersion),
+          asc(financialEntries.commitmentInstallmentNo),
+          asc(financialEntries.dueDate),
+        );
+
+      let paid = 0;
+      let open = 0;
+      let remaining = 0n;
+      for (const e of rows) {
+        if (e.status === "CANCELLED") continue;
+        if (e.status === "SETTLED") {
+          paid += 1;
+        } else {
+          open += 1;
+          if (e.plannedAmountMinor > e.settledAmountMinor) {
+            remaining += e.plannedAmountMinor - e.settledAmountMinor;
+          }
+        }
+      }
+
+      return {
+        commitment: toCommitmentDto(commitment, {
+          paidInstallmentsCount: paid,
+          openInstallmentsCount: open,
+          remainingAmountMinor: Number(remaining),
+        }),
+        installments: rows.map((e) => toEntryDto(e, today)),
+      };
+    });
+  }
+
+  async anticipateInstallments(
+    organizationId: string,
+    userId: string,
+    commitmentId: string,
+    input: AnticipateInstallmentsRequest,
+  ): Promise<CommitmentDetailDto> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const commitment = await this.findCommitmentOrAuditAnomaly(
+        tx,
+        commitmentId,
+        true,
+      );
+      await this.authz.requireContextPermission(
+        tx,
+        commitment.contextId,
+        "entry:settle",
+      );
+
+      if (commitment.status !== "ACTIVE") {
+        throw new DomainInvariantError(
+          "Apenas compromissos ativos permitem antecipação de parcelas.",
+          "COMMITMENT_ALREADY_SETTLED",
+        );
+      }
+
+      const account = await this.ensureActiveAccountInContextInTx(
+        tx,
+        input.accountId,
+        commitment.contextId,
+      );
+
+      const entries = await tx.db
+        .select()
+        .from(financialEntries)
+        .where(
+          and(
+            eq(financialEntries.organizationId, tx.organizationId),
+            eq(financialEntries.commitmentId, commitmentId),
+            inArray(financialEntries.id, input.installmentEntryIds),
+          ),
+        )
+        .for("update");
+
+      if (entries.length !== new Set(input.installmentEntryIds).size) {
+        throw new ResourceNotFoundError(
+          "Uma ou mais parcelas selecionadas não pertencem a este compromisso.",
+        );
+      }
+
+      const settlementYm = input.settlementDate.slice(0, 7);
+
+      for (const entry of entries) {
+        if (entry.status === "PARTIALLY_SETTLED") {
+          throw new DomainInvariantError(
+            `A parcela ${
+              entry.commitmentInstallmentNo ?? ""
+            } está parcialmente quitada e não pode ser antecipada em lote; utilize a liquidação individual do saldo restante.`,
+          );
+        }
+        if (entry.status !== "PLANNED" && entry.status !== "PENDING") {
+          throw new DomainInvariantError(
+            `A parcela ${entry.commitmentInstallmentNo ?? ""} já está ${
+              entryStatusLabelPt(entry.status)
+            } e não pode ser antecipada.`,
+          );
+        }
+
+        const nextCompetence = entry.competenceDate.slice(0, 7) > settlementYm
+          ? input.settlementDate
+          : entry.competenceDate;
+
+        const datesToCheck = nextCompetence !== entry.competenceDate
+          ? [entry.competenceDate, nextCompetence]
+          : [entry.competenceDate];
+        const closedOverride = await this.assertCommitmentPeriodsWritableInTx(
+          tx,
+          {
+            contextId: commitment.contextId,
+            commitmentId,
+            competenceDates: datesToCheck,
+            overrideReason: input.closedCycleOverrideReason,
+            actionSummary: `Antecipação de parcela ${
+              entry.commitmentInstallmentNo ?? ""
+            } do compromisso "${commitment.name}"`,
+          },
+        );
+
+        const customMinor = input.customAmountsMinor?.[entry.id];
+        const payMinor = customMinor !== undefined
+          ? BigInt(customMinor)
+          : entry.plannedAmountMinor;
+
+        await this.recordSettlementMovementInTx(tx, {
+          entry,
+          account,
+          amountMinor: payMinor,
+          settlementDate: input.settlementDate,
+          notes: input.discountReason
+            ? `Antecipação: ${input.discountReason}`
+            : "Antecipação de parcela",
+        });
+
+        await tx.db
+          .update(financialEntries)
+          .set({
+            settledAmountMinor: payMinor,
+            lastSettlementDate: input.settlementDate,
+            competenceDate: nextCompetence,
+            status: "SETTLED",
+            ...(closedOverride
+              ? { closedCycleOverrideReason: closedOverride }
+              : {}),
+            updatedAt: new Date(),
+          })
+          .where(eq(financialEntries.id, entry.id));
+      }
+
+      await this.refreshCommitmentSettledStatusInTx(tx, commitment.id);
+
+      await this.audit.log(tx, {
+        contextId: commitment.contextId,
+        action: "COMMITMENT_INSTALLMENTS_ANTICIPATED",
+        entityType: "financial_commitment",
+        entityId: commitmentId,
+        metadata: {
+          installmentEntryIds: input.installmentEntryIds,
+          settlementDate: input.settlementDate,
+          discountReason: input.discountReason ?? null,
+        },
+      });
+
+      return await this.loadDetailInTx(tx, commitmentId);
+    });
+  }
+
+  /**
+   * Early full payoff of remaining commitment balance (RF-033.3, ADR-010).
+   */
+  async earlyPayoff(
+    organizationId: string,
+    userId: string,
+    commitmentId: string,
+    input: EarlyPayoffCommitmentRequest,
+  ): Promise<CommitmentDetailDto> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const commitment = await this.findCommitmentOrAuditAnomaly(
+        tx,
+        commitmentId,
+        true,
+      );
+      await this.authz.requireContextPermission(
+        tx,
+        commitment.contextId,
+        "entry:settle",
+      );
+      await this.authz.requireContextPermission(
+        tx,
+        commitment.contextId,
+        "recurrence:manage",
+      );
+
+      if (commitment.status !== "ACTIVE") {
+        throw new DomainInvariantError(
+          "Este compromisso já foi quitado ou encerrado.",
+          "COMMITMENT_ALREADY_SETTLED",
+        );
+      }
+
+      const account = await this.ensureActiveAccountInContextInTx(
+        tx,
+        input.accountId,
+        commitment.contextId,
+      );
+
+      const openEntries = await tx.db
+        .select()
+        .from(financialEntries)
+        .where(
+          and(
+            eq(financialEntries.organizationId, tx.organizationId),
+            eq(financialEntries.commitmentId, commitmentId),
+            inArray(financialEntries.status, ["PLANNED", "PENDING"]),
+          ),
+        )
+        .for("update");
+
+      if (openEntries.length === 0) {
+        throw new DomainInvariantError(
+          "Não há parcelas em aberto para quitação antecipada.",
+          "COMMITMENT_ALREADY_SETTLED",
+        );
+      }
+
+      let nominalRemaining = 0n;
+      for (const e of openEntries) {
+        nominalRemaining += e.plannedAmountMinor - e.settledAmountMinor;
+      }
+
+      const closedOverride = await this.assertCommitmentPeriodsWritableInTx(
+        tx,
+        {
+          contextId: commitment.contextId,
+          commitmentId,
+          competenceDates: [
+            ...openEntries.map((e) => e.competenceDate),
+            input.settlementDate,
+          ],
+          overrideReason: input.closedCycleOverrideReason,
+          actionSummary:
+            `Quitação antecipada do compromisso "${commitment.name}"`,
+        },
+      );
+
+      await tx.db
+        .update(financialEntries)
+        .set({
+          status: "CANCELLED",
+          cancelledAt: new Date(),
+          cancelledByUserId: tx.userId,
+          cancellationReason:
+            `Substituída por quitação antecipada: ${input.reason}`,
+          ...(closedOverride
+            ? { closedCycleOverrideReason: closedOverride }
+            : {}),
+          updatedAt: new Date(),
+        })
+        .where(inArray(financialEntries.id, openEntries.map((e) => e.id)));
+
+      const entryKind = commitment.direction === "RECEIVABLE"
+        ? "INCOME"
+        : "EXPENSE";
+      const payoffEntryId = generateUuidV7();
+      const payoffMinor = BigInt(input.payoffAmountMinor);
+
+      const cycleRows = await tx.db
+        .select({ id: annualCycles.id })
+        .from(annualCycles)
+        .where(
+          and(
+            eq(annualCycles.organizationId, tx.organizationId),
+            eq(annualCycles.contextId, commitment.contextId),
+            eq(annualCycles.year, Number(input.settlementDate.slice(0, 4))),
+          ),
+        )
+        .limit(1);
+
+      const [payoffEntry] = await tx.db
+        .insert(financialEntries)
+        .values({
+          id: payoffEntryId,
+          organizationId: tx.organizationId,
+          contextId: commitment.contextId,
+          entryKind,
+          originType: "COMMITMENT",
+          description: `Quitação antecipada: ${commitment.name}`,
+          notes: input.reason,
+          currencyCode: commitment.currencyCode.trim(),
+          plannedAmountMinor: nominalRemaining,
+          settledAmountMinor: payoffMinor,
+          categoryId: commitment.categoryId,
+          subcategoryId: commitment.subcategoryId,
+          costCenterId: commitment.costCenterId ?? null,
+          expectedAccountId: account.id,
+          competenceDate: input.settlementDate,
+          dueDate: input.settlementDate,
+          lastSettlementDate: input.settlementDate,
+          status: "SETTLED",
+          dreEligible: true,
+          commitmentId: commitment.id,
+          commitmentScheduleVersion: commitment.scheduleVersion,
+          commitmentInstallmentNo: null,
+          annualCycleId: cycleRows[0]?.id ?? null,
+          closedCycleOverrideReason: closedOverride,
+          createdByUserId: tx.userId,
+        })
+        .returning();
+
+      await this.recordSettlementMovementInTx(tx, {
+        entry: payoffEntry,
+        account,
+        amountMinor: payoffMinor,
+        settlementDate: input.settlementDate,
+        notes: input.reason,
+      });
+
+      await tx.db
+        .update(financialCommitments)
+        .set({ status: "SETTLED", updatedAt: new Date() })
+        .where(eq(financialCommitments.id, commitmentId));
+
+      await this.audit.log(tx, {
+        contextId: commitment.contextId,
+        action: "COMMITMENT_EARLY_PAYOFF",
+        entityType: "financial_commitment",
+        entityId: commitmentId,
+        beforeState: {
+          status: commitment.status,
+          nominalRemainingMinor: Number(nominalRemaining),
+          cancelledInstallmentsCount: openEntries.length,
+        },
+        afterState: {
+          status: "SETTLED",
+          payoffAmountMinor: input.payoffAmountMinor,
+          discountMinor: Number(nominalRemaining - payoffMinor),
+          payoffEntryId,
+        },
+        metadata: { reason: input.reason },
+      });
+
+      return await this.loadDetailInTx(tx, commitmentId);
+    });
+  }
+
+  /**
+   * Contractual renegotiation preserving settled installments and versioning new schedule (RF-033.4, ADR-010).
+   */
+  async renegotiate(
+    organizationId: string,
+    userId: string,
+    commitmentId: string,
+    input: RenegotiateCommitmentRequest,
+  ): Promise<CommitmentDetailDto> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const commitment = await this.findCommitmentOrAuditAnomaly(
+        tx,
+        commitmentId,
+        true,
+      );
+      await this.authz.requireContextPermission(
+        tx,
+        commitment.contextId,
+        "recurrence:manage",
+      );
+
+      if (commitment.status !== "ACTIVE") {
+        throw new DomainInvariantError(
+          "Apenas compromissos ativos podem ser renegociados.",
+        );
+      }
+
+      const openEntries = await tx.db
+        .select()
+        .from(financialEntries)
+        .where(
+          and(
+            eq(financialEntries.organizationId, tx.organizationId),
+            eq(financialEntries.commitmentId, commitmentId),
+            inArray(financialEntries.status, ["PLANNED", "PENDING"]),
+          ),
+        )
+        .for("update");
+
+      const nextVersion = commitment.scheduleVersion + 1;
+      const schedule = buildCommitmentSchedule({
+        totalAmountMinor: BigInt(input.newTotalRemainingMinor),
+        installmentsCount: input.newInstallmentsCount,
+        customInstallmentsMinor: input.customInstallmentsMinor,
+        calendarSpec: {
+          frequency: input.frequency,
+          customIntervalUnit: input.customIntervalUnit ?? null,
+          customIntervalValue: input.customIntervalValue ?? null,
+          nominalDay: input.nominalDay,
+          shortMonthPolicy: input.shortMonthPolicy,
+          weekendPolicy: input.weekendPolicy,
+          startDate: CivilDate.parse(input.startDate),
+        },
+      });
+
+      const closedOverride = await this.assertCommitmentPeriodsWritableInTx(
+        tx,
+        {
+          contextId: commitment.contextId,
+          commitmentId,
+          competenceDates: [
+            ...openEntries.map((e) => e.competenceDate),
+            ...schedule.installments.map((i) => i.competenceDate),
+          ],
+          overrideReason: input.closedCycleOverrideReason,
+          actionSummary: `Renegociação do compromisso "${commitment.name}"`,
+        },
+      );
+
+      if (openEntries.length > 0) {
+        await tx.db
+          .update(financialEntries)
+          .set({
+            status: "CANCELLED",
+            cancelledAt: new Date(),
+            cancelledByUserId: tx.userId,
+            cancellationReason: `Renegociado: ${input.reason}`,
+            ...(closedOverride
+              ? { closedCycleOverrideReason: closedOverride }
+              : {}),
+            updatedAt: new Date(),
+          })
+          .where(inArray(financialEntries.id, openEntries.map((e) => e.id)));
+      }
+
+      const [updatedCommitment] = await tx.db
+        .update(financialCommitments)
+        .set({
+          totalAmountMinor: BigInt(input.newTotalRemainingMinor),
+          installmentsCount: input.newInstallmentsCount,
+          defaultInstallmentMinor: schedule.defaultInstallmentMinor,
+          frequency: input.frequency,
+          customIntervalUnit: input.customIntervalUnit ?? null,
+          customIntervalValue: input.customIntervalValue ?? null,
+          nominalDay: input.nominalDay,
+          shortMonthPolicy: input.shortMonthPolicy,
+          weekendPolicy: input.weekendPolicy,
+          startDate: input.startDate,
+          endDate: schedule.endDate,
+          scheduleVersion: nextVersion,
+          updatedAt: new Date(),
+        })
+        .where(eq(financialCommitments.id, commitmentId))
+        .returning();
+
+      const entryKind = commitment.direction === "RECEIVABLE"
+        ? "INCOME"
+        : "EXPENSE";
+      await this.insertInstallmentEntriesInTx(tx, {
+        commitment: updatedCommitment,
+        entryKind,
+        scheduleVersion: nextVersion,
+        installments: schedule.installments,
+        closedCycleOverrideReason: closedOverride,
+      });
+
+      await this.audit.log(tx, {
+        contextId: commitment.contextId,
+        action: "COMMITMENT_RENEGOTIATED",
+        entityType: "financial_commitment",
+        entityId: commitmentId,
+        beforeState: {
+          scheduleVersion: commitment.scheduleVersion,
+          totalAmountMinor: Number(commitment.totalAmountMinor),
+          installmentsCount: commitment.installmentsCount,
+        },
+        afterState: {
+          scheduleVersion: nextVersion,
+          totalAmountMinor: input.newTotalRemainingMinor,
+          installmentsCount: input.newInstallmentsCount,
+          endDate: schedule.endDate,
+        },
+        metadata: { reason: input.reason },
+      });
+
+      return await this.loadDetailInTx(tx, commitmentId);
+    });
+  }
+
+  async cancelCommitment(
+    organizationId: string,
+    userId: string,
+    commitmentId: string,
+    input: CancelCommitmentRequest,
+  ): Promise<CommitmentDetailDto> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const commitment = await this.findCommitmentOrAuditAnomaly(
+        tx,
+        commitmentId,
+        true,
+      );
+      await this.authz.requireContextPermission(
+        tx,
+        commitment.contextId,
+        "recurrence:manage",
+      );
+
+      if (commitment.status === "CANCELLED") {
+        throw new DomainInvariantError("Este compromisso já está cancelado.");
+      }
+
+      const openEntries = await tx.db
+        .select()
+        .from(financialEntries)
+        .where(
+          and(
+            eq(financialEntries.organizationId, tx.organizationId),
+            eq(financialEntries.commitmentId, commitmentId),
+            inArray(financialEntries.status, ["PLANNED", "PENDING"]),
+          ),
+        );
+
+      if (openEntries.length > 0) {
+        const closedOverride = await this.assertCommitmentPeriodsWritableInTx(
+          tx,
+          {
+            contextId: commitment.contextId,
+            commitmentId,
+            competenceDates: openEntries.map((e) => e.competenceDate),
+            overrideReason: input.closedCycleOverrideReason,
+            actionSummary: `Cancelamento do compromisso "${commitment.name}"`,
+          },
+        );
+
+        await tx.db
+          .update(financialEntries)
+          .set({
+            status: "CANCELLED",
+            cancelledAt: new Date(),
+            cancelledByUserId: tx.userId,
+            cancellationReason: input.reason,
+            ...(closedOverride
+              ? { closedCycleOverrideReason: closedOverride }
+              : {}),
+            updatedAt: new Date(),
+          })
+          .where(inArray(financialEntries.id, openEntries.map((e) => e.id)));
+      }
+
+      await tx.db
+        .update(financialCommitments)
+        .set({ status: "CANCELLED", updatedAt: new Date() })
+        .where(eq(financialCommitments.id, commitmentId));
+
+      await this.audit.log(tx, {
+        contextId: commitment.contextId,
+        action: "COMMITMENT_CANCELLED",
+        entityType: "financial_commitment",
+        entityId: commitmentId,
+        beforeState: { status: commitment.status },
+        afterState: {
+          status: "CANCELLED",
+          cancelledInstallmentsCount: openEntries.length,
+        },
+        metadata: { reason: input.reason },
+      });
+
+      return await this.loadDetailInTx(tx, commitmentId);
+    });
+  }
+
+  private async insertInstallmentEntriesInTx(
+    tx: TenantTransaction,
+    params: {
+      commitment: typeof financialCommitments.$inferSelect;
+      entryKind: "INCOME" | "EXPENSE";
+      scheduleVersion: number;
+      installments: ReadonlyArray<{
+        installmentNo: number;
+        amountMinor: bigint;
+        competenceDate: string;
+        dueDate: string;
+      }>;
+      closedCycleOverrideReason?: string | null;
+    },
+  ) {
+    const [ctxRows, orgRows, cycleRows] = await Promise.all([
+      tx.db
+        .select({ timezone: financialContexts.timezone })
+        .from(financialContexts)
+        .where(
+          and(
+            eq(financialContexts.id, params.commitment.contextId),
+            eq(financialContexts.organizationId, tx.organizationId),
+          ),
+        )
+        .limit(1),
+      tx.db
+        .select({ committedHorizonMode: organizations.committedHorizonMode })
+        .from(organizations)
+        .where(eq(organizations.id, tx.organizationId))
+        .limit(1),
+      tx.db
+        .select({ id: annualCycles.id, year: annualCycles.year })
+        .from(annualCycles)
+        .where(
+          and(
+            eq(annualCycles.organizationId, tx.organizationId),
+            eq(annualCycles.contextId, params.commitment.contextId),
+          ),
+        ),
+    ]);
+
+    const today = this.clock.today(ctxRows[0]?.timezone ?? "America/Sao_Paulo");
+    const mode = (orgRows[0]?.committedHorizonMode ?? "END_OF_MONTH") as
+      | "END_OF_MONTH"
+      | "NEXT_30_DAYS";
+    const windowEnd = computeOperationalWindowEnd(today, mode);
+    const cycleByYear = new Map(cycleRows.map((c) => [c.year, c.id]));
+
+    const totalCount = params.installments.length;
+    const values = params.installments.map((inst) => {
+      const due = CivilDate.parse(inst.dueDate);
+      const yr = Number(inst.competenceDate.slice(0, 4));
+      return {
+        id: generateUuidV7(),
+        organizationId: tx.organizationId,
+        contextId: params.commitment.contextId,
+        entryKind: params.entryKind,
+        originType: "COMMITMENT",
+        description:
+          `${params.commitment.name} (${inst.installmentNo}/${totalCount})`,
+        notes: params.commitment.notes,
+        currencyCode: params.commitment.currencyCode.trim(),
+        plannedAmountMinor: inst.amountMinor,
+        settledAmountMinor: 0n,
+        categoryId: params.commitment.categoryId,
+        subcategoryId: params.commitment.subcategoryId,
+        costCenterId: params.commitment.costCenterId ?? null,
+        expectedAccountId: params.commitment.expectedAccountId,
+        competenceDate: inst.competenceDate,
+        dueDate: inst.dueDate,
+        status: due.isOnOrBefore(windowEnd) ? "PENDING" : "PLANNED",
+        dreEligible: true,
+        commitmentId: params.commitment.id,
+        commitmentScheduleVersion: params.scheduleVersion,
+        commitmentInstallmentNo: inst.installmentNo,
+        annualCycleId: cycleByYear.get(yr) ?? null,
+        closedCycleOverrideReason: params.closedCycleOverrideReason ?? null,
+        createdByUserId: tx.userId,
+      };
+    });
+
+    return await tx.db.insert(financialEntries).values(values).returning();
+  }
+
+  private async recordSettlementMovementInTx(
+    tx: TenantTransaction,
+    params: {
+      entry: typeof financialEntries.$inferSelect;
+      account: typeof financialAccounts.$inferSelect;
+      amountMinor: bigint;
+      settlementDate: string;
+      notes: string;
+    },
+  ) {
+    const entryCurrency = params.entry.currencyCode.trim();
+    const accCurrency = params.account.currencyCode.trim();
+    const moneyInEntry = Money.fromMinor(params.amountMinor, entryCurrency);
+
+    let appliedRate = "1.00000000";
+    let accountMoney = moneyInEntry;
+    if (entryCurrency !== accCurrency) {
+      const resolved = await this.currencyService.resolveRateInTx(
+        tx,
+        entryCurrency,
+        accCurrency,
+        params.settlementDate,
+      );
+      appliedRate = resolved.rate;
+      accountMoney = convertMoney(moneyInEntry, accCurrency, resolved.rate);
+    }
+
+    const orgRows = await tx.db
+      .select({ baseCurrencyCode: organizations.baseCurrencyCode })
+      .from(organizations)
+      .where(eq(organizations.id, tx.organizationId))
+      .limit(1);
+    const baseCurrency = orgRows[0]?.baseCurrencyCode?.trim() ?? "BRL";
+
+    let baseMinor = accountMoney.amountMinor;
+    if (accCurrency !== baseCurrency && !accountMoney.isZero()) {
+      // RF-077.1 / PD-04: Never fallback silently to 1:1 on missing exchange rate
+      const resolvedBase = await this.currencyService.resolveRateInTx(
+        tx,
+        accCurrency,
+        baseCurrency,
+        params.settlementDate,
+      );
+      baseMinor = convertMoney(accountMoney, baseCurrency, resolvedBase.rate)
+        .amountMinor;
+    }
+
+    await tx.db.insert(ledgerMovements).values({
+      id: generateUuidV7(),
+      organizationId: tx.organizationId,
+      contextId: params.entry.contextId,
+      accountId: params.account.id,
+      movementType: "ENTRY_SETTLEMENT",
+      direction: params.entry.entryKind === "INCOME" ? "IN" : "OUT",
+      amountMinor: accountMoney.amountMinor,
+      currencyCode: accCurrency,
+      baseAmountMinor: baseMinor > 0n ? baseMinor : accountMoney.amountMinor,
+      baseCurrencyCode: baseCurrency,
+      appliedExchangeRate: appliedRate,
+      movementDate: params.settlementDate,
+      financialEntryId: params.entry.id,
+      description: `${params.entry.description} (${params.notes})`,
+      createdByUserId: tx.userId,
+    });
+  }
+
+  private async refreshCommitmentSettledStatusInTx(
+    tx: TenantTransaction,
+    commitmentId: string,
+  ) {
+    const remainingOpen = await tx.db
+      .select({ id: financialEntries.id })
+      .from(financialEntries)
+      .where(
+        and(
+          eq(financialEntries.organizationId, tx.organizationId),
+          eq(financialEntries.commitmentId, commitmentId),
+          inArray(financialEntries.status, [
+            "PLANNED",
+            "PENDING",
+            "PARTIALLY_SETTLED",
+          ]),
+        ),
+      )
+      .limit(1);
+
+    if (remainingOpen.length === 0) {
+      await tx.db
+        .update(financialCommitments)
+        .set({ status: "SETTLED", updatedAt: new Date() })
+        .where(eq(financialCommitments.id, commitmentId));
+    }
+  }
+
+  private async loadDetailInTx(
+    tx: TenantTransaction,
+    commitmentId: string,
+  ): Promise<CommitmentDetailDto> {
+    const commitment = await this.findCommitmentOrAuditAnomaly(
+      tx,
+      commitmentId,
+    );
+    const today = await this.getContextTodayInTx(tx, commitment.contextId);
+    const rows = await tx.db
+      .select()
+      .from(financialEntries)
+      .where(
+        and(
+          eq(financialEntries.organizationId, tx.organizationId),
+          eq(financialEntries.commitmentId, commitmentId),
+        ),
+      )
+      .orderBy(
+        asc(financialEntries.commitmentScheduleVersion),
+        asc(financialEntries.commitmentInstallmentNo),
+        asc(financialEntries.dueDate),
+      );
+
+    let paid = 0;
+    let open = 0;
+    let remaining = 0n;
+    for (const e of rows) {
+      if (e.status === "CANCELLED") continue;
+      if (e.status === "SETTLED") paid += 1;
+      else {
+        open += 1;
+        if (e.plannedAmountMinor > e.settledAmountMinor) {
+          remaining += e.plannedAmountMinor - e.settledAmountMinor;
+        }
+      }
+    }
+
+    return {
+      commitment: toCommitmentDto(commitment, {
+        paidInstallmentsCount: paid,
+        openInstallmentsCount: open,
+        remainingAmountMinor: Number(remaining),
+      }),
+      installments: rows.map((e) => toEntryDto(e, today)),
+    };
+  }
+
+  private async findCommitmentOrAuditAnomaly(
+    tx: TenantTransaction,
+    commitmentId: string,
+    forUpdate = false,
+  ) {
+    const q = tx.db
+      .select()
+      .from(financialCommitments)
+      .where(
+        and(
+          eq(financialCommitments.id, commitmentId),
+          eq(financialCommitments.organizationId, tx.organizationId),
+        ),
+      );
+    const rows = forUpdate ? await q.for("update") : await q.limit(1);
+    if (!rows[0]) {
+      await this.audit.recordSecurityEvent({
+        organizationId: tx.organizationId,
+        actorUserId: tx.userId,
+        action: "ANOMALOUS_RESOURCE_ACCESS",
+        entityType: "financial_commitment",
+        entityId: commitmentId,
+      });
+      throw new ResourceNotFoundError("Compromisso financeiro não encontrado.");
+    }
+    return rows[0];
+  }
+
+  private async ensureActiveAccountInContextInTx(
+    tx: TenantTransaction,
+    accountId: string,
+    contextId: string,
+  ) {
+    const rows = await tx.db
+      .select()
+      .from(financialAccounts)
+      .where(
+        and(
+          eq(financialAccounts.id, accountId),
+          eq(financialAccounts.organizationId, tx.organizationId),
+          eq(financialAccounts.contextId, contextId),
+        ),
+      )
+      .limit(1);
+    if (!rows[0]) {
+      throw new ResourceNotFoundError(
+        "Conta financeira não encontrada neste contexto.",
+      );
+    }
+    if (rows[0].status !== "ACTIVE") {
+      throw new DomainInvariantError(
+        "Contas arquivadas não aceitam movimentações.",
+        "ACCOUNT_ARCHIVED",
+      );
+    }
+    return rows[0];
+  }
+
+  private async validateReferencesInTx(
+    tx: TenantTransaction,
+    params: {
+      contextId: string;
+      entryKind: "INCOME" | "EXPENSE";
+      categoryId: string;
+      subcategoryId: string | null;
+      expectedAccountId: string | null;
+    },
+  ) {
+    const ctxRows = await tx.db
+      .select({ id: financialContexts.id, status: financialContexts.status })
+      .from(financialContexts)
+      .where(
+        and(
+          eq(financialContexts.id, params.contextId),
+          eq(financialContexts.organizationId, tx.organizationId),
+        ),
+      )
+      .limit(1);
+    if (!ctxRows[0]) {
+      throw new ResourceNotFoundError("Contexto financeiro não encontrado.");
+    }
+    if (ctxRows[0].status !== "ACTIVE") {
+      throw new DomainInvariantError(
+        "Contextos arquivados não aceitam novos compromissos.",
+        "CONTEXT_ARCHIVED",
+      );
+    }
+
+    const catRows = await tx.db
+      .select()
+      .from(categories)
+      .where(
+        and(
+          eq(categories.id, params.categoryId),
+          eq(categories.organizationId, tx.organizationId),
+          eq(categories.contextId, params.contextId),
+        ),
+      )
+      .limit(1);
+    const cat = catRows[0];
+    if (!cat) {
+      throw new ResourceNotFoundError(
+        "Categoria não encontrada neste contexto financeiro.",
+      );
+    }
+    if (cat.nature !== params.entryKind) {
+      const natureLabel = cat.nature === "INCOME" ? "Receita" : "Despesa";
+      const kindLabel = params.entryKind === "INCOME" ? "Receita" : "Despesa";
+      throw new DomainInvariantError(
+        `Categoria "${cat.name}" (${natureLabel}) incompatível com compromisso do tipo ${kindLabel}.`,
+      );
+    }
+    if (params.subcategoryId) {
+      const subRows = await tx.db
+        .select()
+        .from(categories)
+        .where(
+          and(
+            eq(categories.id, params.subcategoryId),
+            eq(categories.organizationId, tx.organizationId),
+            eq(categories.contextId, params.contextId),
+          ),
+        )
+        .limit(1);
+      if (!subRows[0] || subRows[0].parentId !== params.categoryId) {
+        throw new DomainInvariantError(
+          "Subcategoria inválida ou não pertence à categoria principal.",
+        );
+      }
+    }
+    if (params.expectedAccountId) {
+      await this.ensureActiveAccountInContextInTx(
+        tx,
+        params.expectedAccountId,
+        params.contextId,
+      );
+    }
+  }
+
+  private async assertCommitmentPeriodsWritableInTx(
+    tx: TenantTransaction,
+    params: {
+      contextId: string;
+      commitmentId: string;
+      competenceDates: readonly string[];
+      overrideReason?: string;
+      actionSummary: string;
+    },
+  ): Promise<string | null> {
+    if (!this.closedCycleGuard || params.competenceDates.length === 0) {
+      return null;
+    }
+
+    const seenYears = new Set<string>();
+    let anyClosed = false;
+    for (const dt of params.competenceDates) {
+      const year = dt.slice(0, 4);
+      if (seenYears.has(year)) continue;
+      seenYears.add(year);
+
+      const check = await this.closedCycleGuard.assertPeriodWritable(tx, {
+        contextId: params.contextId,
+        competenceDate: dt,
+        overrideReason: params.overrideReason,
+        entityType: "financial_commitment",
+        entityId: params.commitmentId,
+        actionSummary: params.actionSummary,
+      });
+      if (check.isClosedCycle) {
+        anyClosed = true;
+      }
+    }
+
+    return anyClosed ? (params.overrideReason?.trim() ?? null) : null;
+  }
+
+  private async getContextTodayInTx(
+    tx: TenantTransaction,
+    contextId: string,
+  ): Promise<string> {
+    const rows = await tx.db
+      .select({ timezone: financialContexts.timezone })
+      .from(financialContexts)
+      .where(
+        and(
+          eq(financialContexts.id, contextId),
+          eq(financialContexts.organizationId, tx.organizationId),
+        ),
+      )
+      .limit(1);
+    return this.clock.today(rows[0]?.timezone ?? "America/Sao_Paulo")
+      .toString();
+  }
+}
