@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check, CheckCircle2, Copy, Download, ShieldAlert } from "lucide-react";
 import { Button } from "@/shared/ui/Button.tsx";
+import { HelpTip } from "@/shared/ui/HelpTip.tsx";
 
 export interface RecoveryCodesCardProps {
   codes: string[];
@@ -84,9 +85,10 @@ export function RecoveryCodesCard({
 
       <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--semantic-warning-bg)] border border-[var(--semantic-warning-border)] flex items-start gap-2 text-[12px] text-[var(--semantic-warning)]">
         <ShieldAlert className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
-        <span>
+        <span className="flex-1">
           <strong>Exibidos uma única vez:</strong> por segurança, estes códigos não poderão ser visualizados novamente depois que você sair desta tela.
         </span>
+        <HelpTip topicId="profile.recoveryCodes" />
       </div>
 
       <div

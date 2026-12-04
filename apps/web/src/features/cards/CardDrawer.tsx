@@ -19,6 +19,7 @@ import {
 import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
+import { LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import {
   formatPercentRateForInput,
   normalizePercentRateInput,
@@ -391,12 +392,11 @@ export function CardDrawer({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="cc-currency"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Moeda principal
-              </label>
+                label="Moeda principal"
+                topicId="card.currency"
+              />
               <select
                 id="cc-currency"
                 value={currencyCode}
@@ -421,6 +421,7 @@ export function CardDrawer({
               <CurrencyInput
                 id="cc-limit"
                 label="Limite total de crédito"
+                helpId="card.creditLimit"
                 required
                 allowZero
                 currencyCode={currencyCode}
@@ -433,13 +434,12 @@ export function CardDrawer({
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="cc-closing-day"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Dia de fechamento (1–31){" "}
-                <span className="text-[var(--semantic-expense)]">*</span>
-              </label>
+                label="Dia de fechamento (1–31)"
+                required
+                topicId="card.closingDay"
+              />
               <input
                 id="cc-closing-day"
                 type="number"
@@ -457,13 +457,12 @@ export function CardDrawer({
             </div>
 
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="cc-due-day"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Dia de vencimento (1–31){" "}
-                <span className="text-[var(--semantic-expense)]">*</span>
-              </label>
+                label="Dia de vencimento (1–31)"
+                required
+                topicId="card.dueDay"
+              />
               <input
                 id="cc-due-day"
                 type="number"
@@ -505,12 +504,11 @@ export function CardDrawer({
           )}
 
           <div>
-            <label
+            <LabelWithHelp
               htmlFor="cc-default-account"
-              className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-            >
-              Conta padrão para pagamento
-            </label>
+              label="Conta padrão para pagamento"
+              topicId="card.defaultPaymentAccount"
+            />
             <select
               id="cc-default-account"
               value={defaultPaymentAccountId}
@@ -558,12 +556,12 @@ export function CardDrawer({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label
+                  <LabelWithHelp
                     htmlFor="cc-rate-interest"
-                    className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
-                  >
-                    Juros rotativo mensal (%)
-                  </label>
+                    label="Juros rotativo mensal (%)"
+                    topicId="card.rolloverRates"
+                    labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
+                  />
                   <input
                     id="cc-rate-interest"
                     type="text"

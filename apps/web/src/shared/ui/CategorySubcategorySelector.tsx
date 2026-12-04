@@ -8,6 +8,8 @@ import {
   sortCategoriesDeterministic,
 } from "@/features/settings/categoryVisuals.tsx";
 import type { CategoryViewDto } from "@/shared/api/services.ts";
+import type { HelpTopicId } from "@/shared/help/helpCatalog.ts";
+import { HelpTip } from "@/shared/ui/HelpTip.tsx";
 import { InlineCategoryCreatePopover } from "./InlineCategoryCreatePopover.tsx";
 
 export function useMergedInlineCategories(
@@ -60,6 +62,8 @@ export interface CategorySubcategorySelectorProps {
   subcategorySelectId?: string;
   disabled?: boolean;
   hideCreateButtons?: boolean;
+  categoryHelpId?: HelpTopicId | null;
+  subcategoryHelpId?: HelpTopicId | null;
 }
 
 export function CategorySubcategorySelector({
@@ -83,6 +87,8 @@ export function CategorySubcategorySelector({
   subcategorySelectId: propSubId,
   disabled = false,
   hideCreateButtons = false,
+  categoryHelpId = "entry.categorySubcategory",
+  subcategoryHelpId = null,
 }: CategorySubcategorySelectorProps) {
   const { hasPermission } = useAuth();
   const { contexts, upsertCategoryInContext, refreshWorkspace } =
@@ -179,20 +185,23 @@ export function CategorySubcategorySelector({
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
       <div>
         <div className="flex items-center justify-between gap-2 mb-1">
-          <label
-            htmlFor={categorySelectId}
-            className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--text-primary)] min-w-0"
-          >
-            {selectedRoot?.colorToken && (
-              <CategoryColorDot colorToken={selectedRoot.colorToken} size="xs" />
-            )}
-            <span className="truncate">
-              {categoryLabel}{" "}
-              {required && (
-                <span className="text-[var(--semantic-expense)]">*</span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <label
+              htmlFor={categorySelectId}
+              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[var(--text-primary)] min-w-0"
+            >
+              {selectedRoot?.colorToken && (
+                <CategoryColorDot colorToken={selectedRoot.colorToken} size="xs" />
               )}
-            </span>
-          </label>
+              <span className="truncate">
+                {categoryLabel}{" "}
+                {required && (
+                  <span className="text-[var(--semantic-expense)]">*</span>
+                )}
+              </span>
+            </label>
+            {categoryHelpId && <HelpTip topicId={categoryHelpId} />}
+          </div>
 
           {canManage && (
             <button
@@ -246,12 +255,15 @@ export function CategorySubcategorySelector({
       {selectedRoot && (
         <div>
           <div className="flex items-center justify-between gap-2 mb-1">
-            <label
-              htmlFor={subcategorySelectId}
-              className="block text-[13px] font-medium text-[var(--text-primary)] truncate"
-            >
-              {subcategoryLabel}
-            </label>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <label
+                htmlFor={subcategorySelectId}
+                className="block text-[13px] font-medium text-[var(--text-primary)] truncate"
+              >
+                {subcategoryLabel}
+              </label>
+              {subcategoryHelpId && <HelpTip topicId={subcategoryHelpId} />}
+            </div>
 
             {canManage && (
               <button

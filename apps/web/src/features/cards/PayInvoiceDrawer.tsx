@@ -21,6 +21,7 @@ import { NeutralDreBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
+import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import { formatInvoiceMonthLabel } from "./cardLabels.tsx";
 
 export interface PayInvoiceDrawerProps {
@@ -385,6 +386,7 @@ export function PayInvoiceDrawer({
               <CurrencyInput
                 id="pi-amount"
                 label="Valor pago agora"
+                helpId="entry.amount"
                 required
                 allowZero
                 size="lg"
@@ -412,15 +414,12 @@ export function PayInvoiceDrawer({
         {/* Conta debitada e Data do pagamento */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label
+            <LabelWithHelp
               htmlFor="pi-account"
-              className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-            >
-              Conta bancária debitada{" "}
-              {effectivePaidMinor > 0 && (
-                <span className="text-[var(--semantic-expense)]">*</span>
-              )}
-            </label>
+              label="Conta bancária debitada"
+              required={effectivePaidMinor > 0}
+              topicId="payInvoice.account"
+            />
             <select
               id="pi-account"
               value={accountId}
@@ -442,13 +441,12 @@ export function PayInvoiceDrawer({
           </div>
 
           <div>
-            <label
+            <LabelWithHelp
               htmlFor="pi-date"
-              className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-            >
-              Data do pagamento{" "}
-              <span className="text-[var(--semantic-expense)]">*</span>
-            </label>
+              label="Data do pagamento"
+              required
+              topicId="entryAction.settlementDate"
+            />
             <input
               id="pi-date"
               type="date"
@@ -464,25 +462,28 @@ export function PayInvoiceDrawer({
           eligibleReserves.length > 0 &&
           effectivePaidMinor > 0 && (
           <div className="p-3.5 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] space-y-2.5">
-            <label className="flex items-center gap-2 text-[13px] font-medium text-[var(--text-primary)] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={useReserve}
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  setUseReserve(checked);
-                  if (checked && !selectedReserveId && eligibleReserves[0]) {
-                    setSelectedReserveId(eligibleReserves[0].id);
-                  }
-                }}
-                className="accent-[var(--accent-primary)]"
-              />
-              <PiggyBank
-                className="w-4 h-4 text-[var(--flow-neutral)]"
-                aria-hidden="true"
-              />
-              <span>Quitar utilizando uma Reserva Financeira</span>
-            </label>
+            <div className="flex items-center gap-1.5">
+              <label className="flex items-center gap-2 text-[13px] font-medium text-[var(--text-primary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={useReserve}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setUseReserve(checked);
+                    if (checked && !selectedReserveId && eligibleReserves[0]) {
+                      setSelectedReserveId(eligibleReserves[0].id);
+                    }
+                  }}
+                  className="accent-[var(--accent-primary)]"
+                />
+                <PiggyBank
+                  className="w-4 h-4 text-[var(--flow-neutral)]"
+                  aria-hidden="true"
+                />
+                <span>Quitar utilizando uma Reserva Financeira</span>
+              </label>
+              <HelpTip topicId="payInvoice.useReserve" />
+            </div>
 
             {useReserve && (
               <div className="space-y-2 pt-1">
@@ -525,12 +526,15 @@ export function PayInvoiceDrawer({
         {isPartial && (
           <div className="p-3.5 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)]/50 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[13px] font-semibold text-[var(--text-primary)]">
-                Saldo restante após pagamento:{" "}
-                <span className="tabular-nums">
-                  {formatMinor(rolledPrincipalMinor, invoice.currencyCode)}
+              <div className="flex items-center gap-1.5">
+                <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                  Saldo restante após pagamento:{" "}
+                  <span className="tabular-nums">
+                    {formatMinor(rolledPrincipalMinor, invoice.currencyCode)}
+                  </span>
                 </span>
-              </span>
+                <HelpTip topicId="payInvoice.partialVsRollover" />
+              </div>
             </div>
 
             {canKeepPartial && (
@@ -594,14 +598,17 @@ export function PayInvoiceDrawer({
                 {/* 4 Encargos Editáveis Linha a Linha */}
                 <div className="space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-[12px] font-semibold text-[var(--text-primary)]">
-                      Encargos financeiros sugeridos (100% editáveis)
-                      {loadingPreview && (
-                        <span className="ml-2 text-[11px] font-normal text-[var(--text-muted)]">
-                          Calculando...
-                        </span>
-                      )}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[12px] font-semibold text-[var(--text-primary)]">
+                        Encargos financeiros sugeridos (100% editáveis)
+                        {loadingPreview && (
+                          <span className="ml-2 text-[11px] font-normal text-[var(--text-muted)]">
+                            Calculando...
+                          </span>
+                        )}
+                      </span>
+                      <HelpTip topicId="payInvoice.rolloverCharges" />
+                    </div>
                     <div className="flex items-center gap-2">
                       {rolloverPreview && (
                         <button

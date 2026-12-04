@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   BarChart3,
+  BookOpen,
   Building2,
   CalendarClock,
   CalendarRange,
@@ -48,6 +49,8 @@ import {
   getContextColorVar,
 } from "@/shared/ui/Badge.tsx";
 import { UncoveredReserveBanner } from "@/shared/ui/UncoveredReserveBanner.tsx";
+import { closeAllHelpTips } from "@/shared/ui/HelpTip.tsx";
+import { UserGuideDrawer } from "@/shared/ui/UserGuideDrawer.tsx";
 import { QuickEntryDrawer } from "@/features/ledger/QuickEntryDrawer.tsx";
 import { FXConverterDrawer } from "@/features/fx/FXConverterWidget.tsx";
 
@@ -105,6 +108,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [ctxPopoverOpen, setCtxPopoverOpen] = useState(false);
   const [alertsPopoverOpen, setAlertsPopoverOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [userGuideOpen, setUserGuideOpen] = useState(false);
   const [switchingOrgId, setSwitchingOrgId] = useState<string | null>(null);
 
   const hasCtxPerm = (
@@ -668,6 +672,19 @@ export function AppShell({ children }: { children: ReactNode }) {
                   role="menuitem"
                   onClick={() => {
                     setUserMenuOpen(false);
+                    closeAllHelpTips();
+                    setUserGuideOpen(true);
+                  }}
+                  className="w-full px-3 py-2 text-left text-[13px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] flex items-center gap-2 cursor-pointer"
+                >
+                  <BookOpen className="w-4 h-4 text-[var(--accent-link)]" aria-hidden="true" />
+                  Guia de Uso
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setUserMenuOpen(false);
                     void logout(false);
                   }}
                   className="w-full px-3 py-2 text-left text-[13px] text-[var(--semantic-expense)] hover:bg-[var(--semantic-expense-bg)] flex items-center gap-2 cursor-pointer"
@@ -1095,6 +1112,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Drawers Transversais */}
       <QuickEntryDrawer />
       <FXConverterDrawer />
+      <UserGuideDrawer
+        open={userGuideOpen}
+        onClose={() => setUserGuideOpen(false)}
+      />
     </div>
   );
 }

@@ -12,6 +12,7 @@ import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import { formatDateTimeBR } from "@/shared/money/moneyFormatters.ts";
 import { ToneBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
+import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import { RecoveryCodesCard } from "../auth/RecoveryCodesCard.tsx";
 
 export function ProfileSettingsPage() {
@@ -202,24 +203,27 @@ export function ProfileSettingsPage() {
           </div>
         </div>
 
-        <label className="flex items-start gap-2.5 pt-2 border-t border-[var(--border-hairline)] cursor-pointer">
-          <input
-            type="checkbox"
-            checked={singleKeyShortcutsEnabled}
-            onChange={(e) => setSingleKeyShortcutsEnabled(e.target.checked)}
-            className="mt-0.5 accent-[var(--accent-primary)]"
-          />
-          <span className="text-[13px]">
-            <strong className="block text-[var(--text-primary)]">
-              Habilitar atalho rápido de tecla única (tecla N para novo
-              lançamento)
-            </strong>
-            <span className="text-[12px] text-[var(--text-secondary)]">
-              Desative esta opção caso utilize leitores de tela ou prefira
-              evitar atalhos sem modificador.
+        <div className="flex items-start justify-between gap-2 pt-2 border-t border-[var(--border-hairline)]">
+          <label className="flex items-start gap-2.5 cursor-pointer flex-1">
+            <input
+              type="checkbox"
+              checked={singleKeyShortcutsEnabled}
+              onChange={(e) => setSingleKeyShortcutsEnabled(e.target.checked)}
+              className="mt-0.5 accent-[var(--accent-primary)]"
+            />
+            <span className="text-[13px]">
+              <strong className="block text-[var(--text-primary)]">
+                Habilitar atalho rápido de tecla única (tecla N para novo
+                lançamento)
+              </strong>
+              <span className="text-[12px] text-[var(--text-secondary)]">
+                Desative esta opção caso utilize leitores de tela ou prefira
+                evitar atalhos sem modificador.
+              </span>
             </span>
-          </span>
-        </label>
+          </label>
+          <HelpTip topicId="profile.singleKeyShortcuts" />
+        </div>
       </section>
 
       {/* Configurações da Organização (OWNER) */}
@@ -248,12 +252,11 @@ export function ProfileSettingsPage() {
               </div>
 
               <div>
-                <label
+                <LabelWithHelp
                   htmlFor="prof-horizon"
-                  className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-                >
-                  Horizonte do Saldo Comprometido
-                </label>
+                  label="Horizonte do Saldo Comprometido"
+                  topicId="profile.committedHorizon"
+                />
                 <select
                   id="prof-horizon"
                   value={horizonMode}
@@ -334,6 +337,7 @@ export function ProfileSettingsPage() {
             <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
               Códigos Pessoais de Recuperação
             </h2>
+            <HelpTip topicId="profile.recoveryCodes" />
           </div>
           {codesStatus && (
             <ToneBadge

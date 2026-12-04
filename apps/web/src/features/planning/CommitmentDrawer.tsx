@@ -30,6 +30,7 @@ import {
 } from "@/shared/ui/CategorySubcategorySelector.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
+import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 
 type CommitmentFreqOption =
   | "MONTHLY"
@@ -289,36 +290,43 @@ export function CommitmentDrawer({
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-1 p-1 bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] rounded-[var(--radius-sm)]">
-          {(
-            [
-              { id: "PAYABLE", label: "A Pagar (Despesa)" },
-              { id: "RECEIVABLE", label: "A Receber (Receita)" },
-            ] as const
-          ).map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              onClick={() => setDirection(opt.id)}
-              className={`py-1.5 text-[12px] font-medium rounded-[4px] cursor-pointer ${
-                direction === opt.id
-                  ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
-                  : "text-[var(--text-secondary)]"
-              }`}
-            >
-              {opt.label}
-            </button>
-          ))}
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+              Direção do compromisso
+            </span>
+            <HelpTip topicId="commitment.typeAndDirection" />
+          </div>
+          <div className="grid grid-cols-2 gap-1 p-1 bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] rounded-[var(--radius-sm)]">
+            {(
+              [
+                { id: "PAYABLE", label: "A Pagar (Despesa)" },
+                { id: "RECEIVABLE", label: "A Receber (Receita)" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setDirection(opt.id)}
+                className={`py-1.5 text-[12px] font-medium rounded-[4px] cursor-pointer ${
+                  direction === opt.id
+                    ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
+                    : "text-[var(--text-secondary)]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label
+            <LabelWithHelp
               htmlFor="comm-type"
-              className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-            >
-              Modalidade
-            </label>
+              label="Modalidade"
+              topicId="commitment.typeAndDirection"
+            />
             <select
               id="comm-type"
               value={commitmentType}

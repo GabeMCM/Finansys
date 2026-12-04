@@ -23,6 +23,7 @@ import {
 } from "@/shared/ui/CategorySubcategorySelector.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
+import { HelpTip } from "@/shared/ui/HelpTip.tsx";
 
 export interface ReserveRedemptionDrawerProps {
   reserve: ReserveDto | null;
@@ -471,7 +472,14 @@ export function ReserveRedemptionDrawer({
         className="space-y-4"
       >
         {/* Seletor de Operação */}
-        <div className="grid grid-cols-2 gap-2 p-1 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)]">
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+              Finalidade do resgate
+            </span>
+            <HelpTip topicId="reserveRedemption.purpose" />
+          </div>
+          <div className="grid grid-cols-2 gap-2 p-1 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)]">
           <button
             type="button"
             onClick={() => {
@@ -502,6 +510,7 @@ export function ReserveRedemptionDrawer({
             <ReceiptText className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Utilizar em Despesa Real</span>
           </button>
+          </div>
         </div>
 
         {tab === "FREE" ? (
@@ -936,32 +945,35 @@ export function ReserveRedemptionDrawer({
                 </div>
               </div>
 
-              <label className="flex items-start gap-2 text-[12px] text-[var(--text-primary)] cursor-pointer pt-1">
-                <input
-                  type="checkbox"
-                  checked={useMixedPayment}
-                  onChange={(e) => {
-                    const checked = e.target.checked;
-                    setUseMixedPayment(checked);
-                    if (!checked) {
-                      setTotalSettlementMinor(reserveUseMinor);
-                    } else if (
-                      selectedEntry &&
-                      selectedEntry.remainingAmountMinor >
-                        (reserveUseMinor ?? 0)
-                    ) {
-                      setTotalSettlementMinor(
-                        selectedEntry.remainingAmountMinor,
-                      );
-                    }
-                  }}
-                  className="mt-0.5 accent-[var(--accent-primary)]"
-                />
-                <span>
-                  Pagamento misto: complementar valor maior usando meu Saldo
-                  Livre
-                </span>
-              </label>
+              <div className="flex items-start gap-1.5 pt-1">
+                <label className="flex items-start gap-2 text-[12px] text-[var(--text-primary)] cursor-pointer flex-1">
+                  <input
+                    type="checkbox"
+                    checked={useMixedPayment}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setUseMixedPayment(checked);
+                      if (!checked) {
+                        setTotalSettlementMinor(reserveUseMinor);
+                      } else if (
+                        selectedEntry &&
+                        selectedEntry.remainingAmountMinor >
+                          (reserveUseMinor ?? 0)
+                      ) {
+                        setTotalSettlementMinor(
+                          selectedEntry.remainingAmountMinor,
+                        );
+                      }
+                    }}
+                    className="mt-0.5 accent-[var(--accent-primary)]"
+                  />
+                  <span>
+                    Pagamento misto: complementar valor maior usando meu Saldo
+                    Livre
+                  </span>
+                </label>
+                <HelpTip topicId="reserveRedemption.mixedPayment" />
+              </div>
 
               {useMixedPayment && (
                 <CurrencyInput

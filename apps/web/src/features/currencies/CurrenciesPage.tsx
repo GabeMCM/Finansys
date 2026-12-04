@@ -17,6 +17,7 @@ import {
 import { ToneBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
+import { LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
 import { FXConverterPanel } from "@/features/fx/FXConverterWidget.tsx";
 
@@ -346,12 +347,11 @@ export function CurrenciesPage() {
         <form onSubmit={(e) => void handleSaveCustomRate(e)} className="space-y-3.5">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="cust-base"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Moeda base
-              </label>
+                label="Moeda base"
+                topicId="currency.pairAndDate"
+              />
               <select
                 id="cust-base"
                 value={customBase}
@@ -367,12 +367,11 @@ export function CurrenciesPage() {
             </div>
 
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="cust-quote"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Moeda destino
-              </label>
+                label="Moeda destino"
+                topicId="currency.pairAndDate"
+              />
               <select
                 id="cust-quote"
                 value={customQuote}
@@ -390,12 +389,11 @@ export function CurrenciesPage() {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="cust-date"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Data civil
-              </label>
+                label="Data civil"
+                topicId="currency.pairAndDate"
+              />
               <input
                 id="cust-date"
                 type="date"
@@ -407,12 +405,11 @@ export function CurrenciesPage() {
             </div>
 
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="cust-rate"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Taxa (1 {customBase} em {customQuote})
-              </label>
+                label={`Taxa (1 ${customBase} em ${customQuote})`}
+                topicId="currency.customRate"
+              />
               <input
                 id="cust-rate"
                 type="text"

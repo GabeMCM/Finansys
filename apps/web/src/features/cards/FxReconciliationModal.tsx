@@ -179,6 +179,7 @@ export function FxReconciliationModal({
                   <CurrencyInput
                     id={`fx-final-${p.purchaseId}`}
                     label="Valor final cobrado na fatura"
+                    helpId="fxReconcile.finalAmount"
                     required
                     currencyCode={cardCurrencyCode}
                     valueMinor={finalVal}

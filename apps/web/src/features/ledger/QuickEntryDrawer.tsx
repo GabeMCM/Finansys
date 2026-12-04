@@ -53,6 +53,7 @@ import {
 } from "@/shared/ui/CategorySubcategorySelector.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
+import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import { IndexedExpenseConfigFields } from "@/features/planning/IndexedExpenseConfigFields.tsx";
 
 type DrawerTab = "EXPENSE" | "INCOME" | "TRANSFER";
@@ -888,11 +889,18 @@ export function QuickEntryDrawer() {
         )}
 
         {/* Abas de Intenção */}
-        <div
-          role="tablist"
-          aria-label="Tipo de lançamento"
-          className="grid grid-cols-3 p-1 bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] rounded-[var(--radius-sm)] gap-1"
-        >
+        <div className="space-y-1.5">
+          <div className="flex items-center gap-1.5">
+            <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+              Tipo de lançamento
+            </span>
+            <HelpTip topicId="entry.kind" />
+          </div>
+          <div
+            role="tablist"
+            aria-label="Tipo de lançamento"
+            className="grid grid-cols-3 p-1 bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] rounded-[var(--radius-sm)] gap-1"
+          >
           {(
             [
               ["EXPENSE", "Despesa"],
@@ -922,32 +930,39 @@ export function QuickEntryDrawer() {
               </button>
             );
           })}
+          </div>
         </div>
 
         {/* Seletor explícito de Contexto quando estiver na Visão Consolidada */}
-        {tab !== "TRANSFER" && (isConsolidated || contexts.length > 1) && (
-          <div>
-            <label
-              htmlFor="qe-context"
-              className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
-            >
-              Contexto financeiro destino{" "}
-              <span className="text-[var(--semantic-expense)]">*</span>
-            </label>
-            <select
-              id="qe-context"
-              value={targetContextId}
-              onChange={(e) => setTargetContextId(e.target.value)}
-              className="ledger-input text-[13px]"
-            >
-              {contexts.map((ctx) => (
-                <option key={ctx.id} value={ctx.id}>
-                  {ctx.name} ({ctx.defaultCurrencyCode})
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
+        {(() => {
+          const contextHelpTopicId =
+            tab === "TRANSFER"
+              ? "entry.transferTargetContext"
+              : "entry.consolidatedTargetContext";
+          return tab !== "TRANSFER" && (isConsolidated || contexts.length > 1) ? (
+            <div>
+              <LabelWithHelp
+                htmlFor="qe-context"
+                label="Contexto financeiro destino"
+                required
+                topicId={contextHelpTopicId}
+                labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
+              />
+              <select
+                id="qe-context"
+                value={targetContextId}
+                onChange={(e) => setTargetContextId(e.target.value)}
+                className="ledger-input text-[13px]"
+              >
+                {contexts.map((ctx) => (
+                  <option key={ctx.id} value={ctx.id}>
+                    {ctx.name} ({ctx.defaultCurrencyCode})
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null;
+        })()}
 
         {/* Seletor 1-clique Valor fixo vs % sobre receita (somente Despesa) */}
         {tab === "EXPENSE" && targetContextId && (
@@ -996,6 +1011,7 @@ export function QuickEntryDrawer() {
                       ? "Valor pago agora (ajustável se divergir)"
                       : "Valor"
                   }
+                  helpId="entry.amount"
                   required
                   size="lg"
                   currencyCode={activeCurrencyForInput}
@@ -1012,19 +1028,22 @@ export function QuickEntryDrawer() {
                   }
                 />
               </div>
-              <Button
-                variant="subtle"
-                size="lg"
-                onClick={() =>
-                  openFxConverter({
-                    amountMinor: amountMinor ?? undefined,
-                    fromCurrency: activeCurrencyForInput,
-                  })}
-                title="Abrir conversor interno de moedas"
-                aria-label="Abrir conversor interno de moedas"
-              >
-                FX
-              </Button>
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="subtle"
+                  size="lg"
+                  onClick={() =>
+                    openFxConverter({
+                      amountMinor: amountMinor ?? undefined,
+                      fromCurrency: activeCurrencyForInput,
+                    })}
+                  title="Abrir conversor interno de moedas"
+                  aria-label="Abrir conversor interno de moedas"
+                >
+                  FX
+                </Button>
+                <HelpTip topicId="entry.fxConverter" />
+              </div>
             </div>
           </div>
         )}
@@ -1089,9 +1108,12 @@ export function QuickEntryDrawer() {
             {/* 4. Liquidação Imediata vs Previsto + Conta + Data */}
             <div className="p-3 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)]/50 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[12px] font-medium text-[var(--text-secondary)]">
-                  Situação inicial:
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+                    Situação inicial:
+                  </span>
+                  <HelpTip topicId="entry.settledNow" />
+                </div>
                 <div className="inline-flex rounded-[var(--radius-xs)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
                   <button
                     type="button"
@@ -1120,12 +1142,12 @@ export function QuickEntryDrawer() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
-                  <label
+                  <LabelWithHelp
                     htmlFor="qe-account"
-                    className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
-                  >
-                    {settledNow ? "Conta movimentada" : "Conta prevista"}
-                  </label>
+                    label={settledNow ? "Conta movimentada" : "Conta prevista"}
+                    topicId="entry.account"
+                    labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
+                  />
                   <select
                     id="qe-account"
                     value={accountId}
@@ -1156,12 +1178,14 @@ export function QuickEntryDrawer() {
                 </div>
 
                 <div>
-                  <label
+                  <LabelWithHelp
                     htmlFor="qe-action-date"
-                    className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
-                  >
-                    {settledNow ? "Data da liquidação" : "Data de vencimento"}
-                  </label>
+                    label={
+                      settledNow ? "Data da liquidação" : "Data de vencimento"
+                    }
+                    topicId="entry.dueDateOrSettlementDate"
+                    labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
+                  />
                   <input
                     id="qe-action-date"
                     type="date"
@@ -1178,34 +1202,37 @@ export function QuickEntryDrawer() {
                 canManageReserves &&
                 eligibleReserves.length > 0 && (
                 <div className="pt-2.5 border-t border-[var(--border-hairline)] space-y-2.5">
-                  <label className="flex items-center gap-2 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={useReserve}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setUseReserve(checked);
-                        if (checked) {
-                          const res = selectedReserve ?? eligibleReserves[0];
-                          if (res) {
-                            setSelectedReserveId(res.id);
-                            setReserveUseMinor(
-                              Math.min(
-                                res.accumulatedBalanceMinor,
-                                amountMinor ?? res.accumulatedBalanceMinor,
-                              ),
-                            );
+                  <div className="flex items-center gap-1.5">
+                    <label className="flex items-center gap-2 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={useReserve}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setUseReserve(checked);
+                          if (checked) {
+                            const res = selectedReserve ?? eligibleReserves[0];
+                            if (res) {
+                              setSelectedReserveId(res.id);
+                              setReserveUseMinor(
+                                Math.min(
+                                  res.accumulatedBalanceMinor,
+                                  amountMinor ?? res.accumulatedBalanceMinor,
+                                ),
+                              );
+                            }
                           }
-                        }
-                      }}
-                      className="accent-[var(--accent-primary)]"
-                    />
-                    <PiggyBank
-                      className="w-3.5 h-3.5 text-[var(--flow-neutral)]"
-                      aria-hidden="true"
-                    />
-                    <span>Pagar utilizando uma reserva financeira</span>
-                  </label>
+                        }}
+                        className="accent-[var(--accent-primary)]"
+                      />
+                      <PiggyBank
+                        className="w-3.5 h-3.5 text-[var(--flow-neutral)]"
+                        aria-hidden="true"
+                      />
+                      <span>Pagar utilizando uma reserva financeira</span>
+                    </label>
+                    <HelpTip topicId="entry.useReserve" />
+                  </div>
 
                   {useReserve && selectedReserve && (
                     <div className="space-y-2 pl-1">
@@ -1311,12 +1338,12 @@ export function QuickEntryDrawer() {
                 <div className="mt-3 pt-3 border-t border-[var(--border-hairline)] space-y-3">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label
+                      <LabelWithHelp
                         htmlFor="qe-competence"
-                        className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
-                      >
-                        Data de competência
-                      </label>
+                        label="Data de competência"
+                        topicId="entry.competenceDate"
+                        labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
+                      />
                       <input
                         id="qe-competence"
                         type="date"
@@ -1328,12 +1355,12 @@ export function QuickEntryDrawer() {
 
                     {!settledNow && (
                       <div>
-                        <label
+                        <LabelWithHelp
                           htmlFor="qe-initial-status"
-                          className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
-                        >
-                          Estágio
-                        </label>
+                          label="Estágio"
+                          topicId="entry.initialStatus"
+                          labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
+                        />
                         <select
                           id="qe-initial-status"
                           value={initialStatus}
@@ -1354,6 +1381,7 @@ export function QuickEntryDrawer() {
                     <CurrencyInput
                       id="qe-planned-distinct"
                       label="Valor planejado original (opcional se diferente do pago)"
+                      helpId="entry.distinctPlannedAmount"
                       currencyCode={currencyCode}
                       valueMinor={distinctPlannedMinor}
                       onChangeMinor={setDistinctPlannedMinor}
@@ -1363,12 +1391,12 @@ export function QuickEntryDrawer() {
                   )}
 
                   <div>
-                    <label
+                    <LabelWithHelp
                       htmlFor="qe-cost-center"
-                      className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
-                    >
-                      Centro de custo (opcional)
-                    </label>
+                      label="Centro de custo (opcional)"
+                      topicId="entry.costCenter"
+                      labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
+                    />
                     <select
                       id="qe-cost-center"
                       value={costCenterId}
@@ -1403,12 +1431,12 @@ export function QuickEntryDrawer() {
                   </div>
 
                   <div>
-                    <label
+                    <LabelWithHelp
                       htmlFor="qe-attachment"
-                      className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
-                    >
-                      Comprovante (PDF, PNG, JPEG ou WEBP até 10 MB)
-                    </label>
+                      label="Comprovante (PDF, PNG, JPEG ou WEBP até 10 MB)"
+                      topicId="entry.attachment"
+                      labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
+                    />
                     <label
                       htmlFor="qe-attachment"
                       className="flex items-center gap-2 px-3 py-2 border border-dashed border-[var(--border-input)] rounded-[var(--radius-sm)] text-[12px] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
@@ -1534,6 +1562,7 @@ export function QuickEntryDrawer() {
               <div className="p-3 rounded-[var(--radius-md)] bg-[var(--flow-neutral-bg)] border border-[var(--flow-neutral-border)] text-[12px] text-[var(--flow-neutral)] space-y-1">
                 <div className="flex items-center gap-2">
                   <NeutralDreBadge label="Transferência Intercontexto · Neutra no DRE" />
+                  <HelpTip topicId="entry.transferTargetContext" />
                 </div>
                 <p>
                   Esta transferência cruza contextos distintos. Para manter a
@@ -1578,15 +1607,18 @@ export function QuickEntryDrawer() {
                   </div>
                 )}
 
-                <label className="inline-flex items-center gap-2 text-[12px] text-[var(--text-primary)] cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={transferCustomRate}
-                    onChange={(e) => setTransferCustomRate(e.target.checked)}
-                    className="accent-[var(--accent-primary)]"
-                  />
-                  Informar taxa efetiva negociada
-                </label>
+                <div className="flex items-center gap-1.5">
+                  <label className="inline-flex items-center gap-2 text-[12px] text-[var(--text-primary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={transferCustomRate}
+                      onChange={(e) => setTransferCustomRate(e.target.checked)}
+                      className="accent-[var(--accent-primary)]"
+                    />
+                    Informar taxa efetiva negociada
+                  </label>
+                  <HelpTip topicId="entry.transferCustomRate" />
+                </div>
 
                 {transferCustomRate && (
                   <div>
@@ -1666,13 +1698,14 @@ export function QuickEntryDrawer() {
           <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--semantic-warning-bg)] border border-[var(--semantic-warning-border)] space-y-2">
             {canOverrideClosedCycle || forceClosedReason ? (
               <>
-                <label
+                <LabelWithHelp
                   htmlFor="qe-closed-override"
-                  className="block text-[12px] font-semibold text-[var(--semantic-warning)]"
-                >
-                  Justificativa da intervenção excepcional em ciclo fechado{" "}
-                  <span className="text-[var(--semantic-expense)]">*</span>
-                </label>
+                  label="Justificativa da intervenção excepcional em ciclo fechado"
+                  required
+                  topicId="entry.closedCycleOverrideReason"
+                  className="flex items-center gap-1.5"
+                  labelClassName="block text-[12px] font-semibold text-[var(--semantic-warning)]"
+                />
                 <p className="text-[11px] text-[var(--semantic-warning)]">
                   A competência pertence ao ciclo encerrado de{" "}
                   {effectiveCompetenceYear}. O ajuste ficará destacado na

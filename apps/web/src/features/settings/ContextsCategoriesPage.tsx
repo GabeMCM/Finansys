@@ -11,6 +11,7 @@ import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import { ContextDot, ContextTypeLabel, ToneBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
+import { LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
 
 const FALLBACK_CURRENCIES = CurrencyRegistry.list(true);
@@ -281,13 +282,12 @@ export function ContextsCategoriesPage() {
       >
         <form onSubmit={(e) => void handleSaveContext(e)} className="space-y-3.5">
           <div>
-            <label
+            <LabelWithHelp
               htmlFor="ctx-name"
-              className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-            >
-              Nome do contexto{" "}
-              <span className="text-[var(--semantic-expense)]">*</span>
-            </label>
+              label="Nome do contexto"
+              required
+              topicId="context.nameAndType"
+            />
             <input
               id="ctx-name"
               type="text"
@@ -301,12 +301,11 @@ export function ContextsCategoriesPage() {
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="ctx-type"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Finalidade
-              </label>
+                label="Finalidade"
+                topicId="context.nameAndType"
+              />
               <select
                 id="ctx-type"
                 value={ctxType}
@@ -321,12 +320,11 @@ export function ContextsCategoriesPage() {
               </select>
             </div>
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="ctx-cur"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Moeda padrão
-              </label>
+                label="Moeda padrão"
+                topicId="context.defaultCurrency"
+              />
               <select
                 id="ctx-cur"
                 value={ctxCurrency}

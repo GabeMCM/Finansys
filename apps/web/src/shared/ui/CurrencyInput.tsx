@@ -1,10 +1,12 @@
 import { type ClipboardEvent, useEffect, useState } from "react";
 import { CurrencyRegistry } from "@finance/money";
+import type { HelpTopicId } from "@/shared/help/helpCatalog.ts";
 import {
   formatMinorForInput,
   getCurrencySymbol,
   parseUserMoneyToMinor,
 } from "@/shared/money/moneyFormatters.ts";
+import { HelpTip } from "@/shared/ui/HelpTip.tsx";
 
 export interface CurrencyInputProps {
   id?: string;
@@ -21,6 +23,7 @@ export interface CurrencyInputProps {
   hint?: string;
   size?: "md" | "lg";
   autoFocus?: boolean;
+  helpId?: HelpTopicId;
 }
 
 export function CurrencyInput({
@@ -38,6 +41,7 @@ export function CurrencyInput({
   hint,
   size = "md",
   autoFocus,
+  helpId,
 }: CurrencyInputProps) {
   const [textValue, setTextValue] = useState<string>(() =>
     valueMinor !== null ? formatMinorForInput(valueMinor, currencyCode) : ""
@@ -125,15 +129,18 @@ export function CurrencyInput({
   return (
     <div className="w-full">
       {label && (
-        <label
-          htmlFor={id}
-          className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-        >
-          {label}
-          {required && (
-            <span className="text-[var(--semantic-expense)] ml-0.5">*</span>
-          )}
-        </label>
+        <div className="flex items-center gap-1.5 mb-1">
+          <label
+            htmlFor={id}
+            className="text-[13px] font-medium text-[var(--text-primary)]"
+          >
+            {label}
+            {required && (
+              <span className="text-[var(--semantic-expense)] ml-0.5">*</span>
+            )}
+          </label>
+          {helpId && <HelpTip topicId={helpId} />}
+        </div>
       )}
       <div
         className={`flex items-center rounded-[var(--radius-sm)] border bg-[var(--bg-surface)] transition-colors duration-150 ${

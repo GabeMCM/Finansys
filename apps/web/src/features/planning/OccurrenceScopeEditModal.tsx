@@ -25,6 +25,7 @@ import {
   useMergedInlineCategories,
 } from "@/shared/ui/CategorySubcategorySelector.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
+import { HelpTip } from "@/shared/ui/HelpTip.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
 import { IndexedExpenseConfigFields } from "./IndexedExpenseConfigFields.tsx";
 
@@ -349,9 +350,12 @@ export function OccurrenceScopeEditModal({
         ) : (
           <>
             <fieldset className="space-y-2">
-              <legend className="text-[12px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1">
-                Escopo da alteração
-              </legend>
+              <div className="flex items-center gap-1.5 mb-1">
+                <legend className="text-[12px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
+                  Escopo da alteração
+                </legend>
+                <HelpTip topicId="scopeEdit.scope" />
+              </div>
 
               <label
                 className={`block p-3 rounded-[var(--radius-sm)] border cursor-pointer transition-colors ${
@@ -455,18 +459,21 @@ export function OccurrenceScopeEditModal({
                       nesta série. Por segurança, elas são preservadas por padrão.
                     </span>
                   </div>
-                  <label className="flex items-center gap-2 text-[var(--text-primary)] cursor-pointer pl-6">
-                    <input
-                      type="checkbox"
-                      checked={overwriteOverrides}
-                      onChange={(e) => setOverwriteOverrides(e.target.checked)}
-                      className="accent-[var(--accent-primary)]"
-                    />
-                    <span>
-                      Aplicar também sobre os {detectedOverridesCount} ajuste(s)
-                      manual(is) futuro(s)
-                    </span>
-                  </label>
+                  <div className="flex items-center gap-1.5 pl-6">
+                    <label className="flex items-center gap-2 text-[var(--text-primary)] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={overwriteOverrides}
+                        onChange={(e) => setOverwriteOverrides(e.target.checked)}
+                        className="accent-[var(--accent-primary)]"
+                      />
+                      <span>
+                        Aplicar também sobre os {detectedOverridesCount} ajuste(s)
+                        manual(is) futuro(s)
+                      </span>
+                    </label>
+                    <HelpTip topicId="scopeEdit.overwriteOverrides" />
+                  </div>
                 </div>
               )}
 

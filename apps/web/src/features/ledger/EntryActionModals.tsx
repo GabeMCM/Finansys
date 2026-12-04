@@ -16,6 +16,7 @@ import {
 } from "@/shared/money/moneyFormatters.ts";
 import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
+import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
 
 export function SettleEntryModal({
@@ -296,6 +297,7 @@ export function SettleEntryModal({
         <CurrencyInput
           id="settle-amount"
           label="Valor efetivo pago / recebido"
+          helpId="entry.amount"
           required
           currencyCode={entry.currencyCode}
           valueMinor={amountMinor}
@@ -314,12 +316,12 @@ export function SettleEntryModal({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <label
+            <LabelWithHelp
               htmlFor="settle-account"
-              className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-            >
-              Conta financeira
-            </label>
+              label="Conta financeira"
+              topicId="entryAction.account"
+              labelClassName="block text-[13px] font-medium text-[var(--text-primary)]"
+            />
             <select
               id="settle-account"
               value={accountId}
@@ -335,12 +337,12 @@ export function SettleEntryModal({
           </div>
 
           <div>
-            <label
+            <LabelWithHelp
               htmlFor="settle-date"
-              className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-            >
-              Data da liquidação
-            </label>
+              label="Data da liquidação"
+              topicId="entryAction.settlementDate"
+              labelClassName="block text-[13px] font-medium text-[var(--text-primary)]"
+            />
             <input
               id="settle-date"
               type="date"
@@ -353,8 +355,9 @@ export function SettleEntryModal({
 
         {isLessThanPlanned && (
           <div className="space-y-2 p-3 rounded-[var(--radius-sm)] border border-[var(--border-hairline)]">
-            <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-              Como tratar a diferença abaixo do valor em aberto?
+            <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)]">
+              <span>Como tratar a diferença abaixo do valor em aberto?</span>
+              <HelpTip topicId="entryAction.settlementMode" />
             </div>
             <label className="flex items-start gap-2 text-[12px] cursor-pointer">
               <input
@@ -387,29 +390,32 @@ export function SettleEntryModal({
 
         {entry.entryKind === "EXPENSE" && activeReserves.length > 0 && (
           <div className="p-3 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)]/50 space-y-2.5">
-            <label className="flex items-center gap-2 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={useReserve}
-                onChange={(e) => {
-                  const checked = e.target.checked;
-                  setUseReserve(checked);
-                  if (checked && selectedReserve) {
-                    const maxCap = Math.min(
-                      selectedReserve.accumulatedBalanceMinor,
-                      amountMinor ?? entry.remainingAmountMinor,
-                    );
-                    setReserveAmountMinor(maxCap > 0 ? maxCap : null);
-                  }
-                }}
-                className="accent-[var(--accent-primary)]"
-              />
-              <PiggyBank
-                className="w-3.5 h-3.5 text-[var(--flow-neutral)]"
-                aria-hidden="true"
-              />
-              <span>Pagar utilizando uma reserva financeira</span>
-            </label>
+            <div className="flex items-center gap-1.5">
+              <label className="flex items-center gap-2 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={useReserve}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setUseReserve(checked);
+                    if (checked && selectedReserve) {
+                      const maxCap = Math.min(
+                        selectedReserve.accumulatedBalanceMinor,
+                        amountMinor ?? entry.remainingAmountMinor,
+                      );
+                      setReserveAmountMinor(maxCap > 0 ? maxCap : null);
+                    }
+                  }}
+                  className="accent-[var(--accent-primary)]"
+                />
+                <PiggyBank
+                  className="w-3.5 h-3.5 text-[var(--flow-neutral)]"
+                  aria-hidden="true"
+                />
+                <span>Pagar utilizando uma reserva financeira</span>
+              </label>
+              <HelpTip topicId="entry.useReserve" />
+            </div>
 
             {useReserve && selectedReserve && (
               <div className="space-y-2.5 pt-2 border-t border-[var(--border-hairline)]">
@@ -611,12 +617,12 @@ export function ReasonActionModal({
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-3">
         <div>
-          <label
+          <LabelWithHelp
             htmlFor="reason-input"
-            className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-          >
-            Justificativa auditável <span className="text-[var(--semantic-expense)]">*</span>
-          </label>
+            label="Justificativa auditável"
+            required
+            topicId="entryAction.auditReason"
+          />
           <textarea
             id="reason-input"
             rows={3}
@@ -629,12 +635,13 @@ export function ReasonActionModal({
         </div>
         {needsClosedOverride && (
           <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--semantic-warning-bg)] border border-[var(--semantic-warning-border)] space-y-1.5">
-            <label
+            <LabelWithHelp
               htmlFor="closed-override-modal-input"
-              className="block text-[12px] font-semibold text-[var(--semantic-warning)]"
-            >
-              Justificativa da intervenção excepcional em ciclo fechado *
-            </label>
+              label="Justificativa da intervenção excepcional em ciclo fechado *"
+              topicId="entry.closedCycleOverrideReason"
+              className="flex items-center gap-1.5"
+              labelClassName="block text-[12px] font-semibold text-[var(--semantic-warning)]"
+            />
             <textarea
               id="closed-override-modal-input"
               rows={2}

@@ -40,6 +40,7 @@ import {
 } from "@/shared/ui/CategorySubcategorySelector.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
+import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import { IndexedExpenseConfigFields } from "./IndexedExpenseConfigFields.tsx";
 import {
   ACCOUNT_NATURE_OPTIONS,
@@ -550,39 +551,47 @@ export function RecurrenceRuleDrawer({
           </h3>
 
           {!editingRule && (
-            <div
-              role="radiogroup"
-              aria-label="Tipo da recorrência"
-              className="grid grid-cols-3 gap-1 p-1 bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] rounded-[var(--radius-sm)]"
-            >
-              {(
-                [
-                  { id: "EXPENSE", label: "Despesa" },
-                  { id: "INCOME", label: "Receita" },
-                  { id: "PLANNED_RESERVE", label: "Reserva (Info.)" },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={entryKind === opt.id}
-                  onClick={() => {
-                    setEntryKind(opt.id);
-                    if (opt.id !== "EXPENSE") {
-                      setAmountMode("FIXED");
-                    }
-                    setFieldErrors({});
-                  }}
-                  className={`py-1.5 px-2 text-[12px] font-medium rounded-[4px] cursor-pointer transition-colors ${
-                    entryKind === opt.id
-                      ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
-                      : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+                  Tipo da recorrência
+                </span>
+                <HelpTip topicId="recurrence.entryKind" />
+              </div>
+              <div
+                role="radiogroup"
+                aria-label="Tipo da recorrência"
+                className="grid grid-cols-3 gap-1 p-1 bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] rounded-[var(--radius-sm)]"
+              >
+                {(
+                  [
+                    { id: "EXPENSE", label: "Despesa" },
+                    { id: "INCOME", label: "Receita" },
+                    { id: "PLANNED_RESERVE", label: "Reserva (Info.)" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="radio"
+                    aria-checked={entryKind === opt.id}
+                    onClick={() => {
+                      setEntryKind(opt.id);
+                      if (opt.id !== "EXPENSE") {
+                        setAmountMode("FIXED");
+                      }
+                      setFieldErrors({});
+                    }}
+                    className={`py-1.5 px-2 text-[12px] font-medium rounded-[4px] cursor-pointer transition-colors ${
+                      entryKind === opt.id
+                        ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
+                        : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -657,6 +666,7 @@ export function RecurrenceRuleDrawer({
               <CurrencyInput
                 id="rec-amount"
                 label="Valor padrão"
+                helpId="entry.amount"
                 required
                 allowZero
                 currencyCode={editingRule?.currencyCode ?? context.defaultCurrencyCode}
@@ -667,12 +677,11 @@ export function RecurrenceRuleDrawer({
             )}
 
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="rec-nature"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Natureza orçamentária
-              </label>
+                label="Natureza orçamentária"
+                topicId="recurrence.accountNature"
+              />
               <select
                 id="rec-nature"
                 value={accountNature}
@@ -722,12 +731,11 @@ export function RecurrenceRuleDrawer({
           />
 
           <div>
-            <label
+            <LabelWithHelp
               htmlFor="rec-account"
-              className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-            >
-              Conta prevista (opcional)
-            </label>
+              label="Conta prevista (opcional)"
+              topicId="recurrence.expectedAccount"
+            />
             <select
               id="rec-account"
               value={expectedAccountId}
@@ -752,12 +760,11 @@ export function RecurrenceRuleDrawer({
 
           {!editingRule && (
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="rec-freq"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Frequência
-              </label>
+                label="Frequência"
+                topicId="recurrence.frequencyBiweekly"
+              />
               <select
                 id="rec-freq"
                 value={freqGroup}
@@ -886,14 +893,16 @@ export function RecurrenceRuleDrawer({
               }`}
             >
               <div>
-                <label
+                <LabelWithHelp
                   htmlFor="rec-nom-day"
-                  className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
-                >
-                  {effectiveFrequency === "SEMI_MONTHLY"
-                    ? "1º dia do mês"
-                    : "Dia fixo de vencimento"}
-                </label>
+                  label={
+                    effectiveFrequency === "SEMI_MONTHLY"
+                      ? "1º dia do mês"
+                      : "Dia fixo de vencimento"
+                  }
+                  topicId="recurrence.nominalDayShortMonth"
+                  labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
+                />
                 <input
                   id="rec-nom-day"
                   type="number"
@@ -935,12 +944,12 @@ export function RecurrenceRuleDrawer({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="rec-start"
-                className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
-              >
-                Data inicial
-              </label>
+                label="Data inicial"
+                topicId="recurrence.dateRange"
+                labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
+              />
               <input
                 id="rec-start"
                 type="date"
@@ -959,12 +968,12 @@ export function RecurrenceRuleDrawer({
             </div>
 
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="rec-end"
-                className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
-              >
-                Data final (opcional)
-              </label>
+                label="Data final (opcional)"
+                topicId="recurrence.dateRange"
+                labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
+              />
               <input
                 id="rec-end"
                 type="date"
@@ -982,9 +991,12 @@ export function RecurrenceRuleDrawer({
 
           {usesNominalDay && (
             <div className="space-y-1.5">
-              <span className="block text-[12px] font-medium text-[var(--text-primary)]">
-                Quando o mês for mais curto (dias 29, 30 ou 31)
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="block text-[12px] font-medium text-[var(--text-primary)]">
+                  Quando o mês for mais curto (dias 29, 30 ou 31)
+                </span>
+                <HelpTip topicId="recurrence.nominalDayShortMonth" />
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <label className="flex items-start gap-2 p-2.5 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] text-[12px] cursor-pointer">
                   <input
@@ -1022,12 +1034,12 @@ export function RecurrenceRuleDrawer({
           )}
 
           <div>
-            <label
+            <LabelWithHelp
               htmlFor="rec-weekend-policy"
-              className="block text-[12px] font-medium text-[var(--text-primary)] mb-1"
-            >
-              Se o vencimento cair em sábado ou domingo
-            </label>
+              label="Se o vencimento cair em sábado ou domingo"
+              topicId="recurrence.weekendPolicy"
+              labelClassName="block text-[12px] font-medium text-[var(--text-primary)]"
+            />
             <select
               id="rec-weekend-policy"
               value={weekendPolicy}

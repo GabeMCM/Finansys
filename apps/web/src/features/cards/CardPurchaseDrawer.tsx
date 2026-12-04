@@ -35,6 +35,7 @@ import {
 } from "@/shared/ui/CategorySubcategorySelector.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
+import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import {
   computeInstallmentsPreview,
   formatInvoiceMonthLabel,
@@ -604,13 +605,12 @@ export function CardPurchaseDrawer({
             </div>
 
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="cp-date"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Data da compra{" "}
-                <span className="text-[var(--semantic-expense)]">*</span>
-              </label>
+                label="Data da compra"
+                required
+                topicId="cardPurchase.purchaseDate"
+              />
               <input
                 id="cp-date"
                 type="date"
@@ -625,9 +625,12 @@ export function CardPurchaseDrawer({
         {/* 2. Moeda e Valor (Nacional vs Internacional — PD-04) */}
         <div className="p-3.5 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)]/40 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[12px] font-semibold text-[var(--text-primary)]">
-              Moeda da compra
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[12px] font-semibold text-[var(--text-primary)]">
+                Moeda da compra
+              </span>
+              <HelpTip topicId="cardPurchase.internationalFx" />
+            </div>
             <div
               role="radiogroup"
               aria-label="Moeda da compra"
@@ -805,12 +808,13 @@ export function CardPurchaseDrawer({
         {/* 3. Parcelamento Determinístico 1..120x sem Dízimas (PD-05) */}
         <div className="space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <label
+            <LabelWithHelp
               htmlFor="cp-installments"
-              className="text-[13px] font-medium text-[var(--text-primary)]"
-            >
-              Parcelamento (1 a 120x)
-            </label>
+              label="Parcelamento (1 a 120x)"
+              topicId="cardPurchase.installments"
+              className="flex items-center gap-1.5"
+              labelClassName="text-[13px] font-medium text-[var(--text-primary)]"
+            />
             <div className="flex items-center gap-1.5 flex-wrap">
               {QUICK_INSTALLMENT_PRESETS.map((n) => (
                 <button
@@ -969,13 +973,16 @@ export function CardPurchaseDrawer({
         {/* 5. Fatura Alvo Inteligente & Retroativa (PD-01 + Diretriz PO) */}
         <div className="p-3.5 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)]">
-              <CalendarCheck2
-                className="w-4 h-4 text-[var(--accent-link)]"
-                aria-hidden="true"
-              />
-              <span>Fatura de destino &amp; Competência DRE</span>
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)]">
+                <CalendarCheck2
+                  className="w-4 h-4 text-[var(--accent-link)]"
+                  aria-hidden="true"
+                />
+                <span>Fatura de destino &amp; Competência DRE</span>
+              </span>
+              <HelpTip topicId="cardPurchase.targetInvoice" />
+            </div>
             {loadingTarget && (
               <span className="text-[11px] text-[var(--text-muted)]">
                 Calculando...

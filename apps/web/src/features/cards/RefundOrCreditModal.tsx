@@ -13,6 +13,7 @@ import {
 } from "@/shared/money/moneyFormatters.ts";
 import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
+import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
 import { formatInvoiceMonthLabel } from "./cardLabels.tsx";
 
@@ -227,31 +228,39 @@ export function RefundOrCreditModal({
               fatura aberta atual.
             </p>
 
-            <div
-              role="radiogroup"
-              aria-label="Modalidade do estorno"
-              className="grid grid-cols-2 gap-2"
-            >
-              <label className="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[13px] cursor-pointer">
-                <input
-                  type="radio"
-                  name="refund-type"
-                  checked={refundType === "FULL"}
-                  onChange={() => setRefundType("FULL")}
-                  className="accent-[var(--accent-primary)]"
-                />
-                <span>Estorno integral</span>
-              </label>
-              <label className="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[13px] cursor-pointer">
-                <input
-                  type="radio"
-                  name="refund-type"
-                  checked={refundType === "PARTIAL"}
-                  onChange={() => setRefundType("PARTIAL")}
-                  className="accent-[var(--accent-primary)]"
-                />
-                <span>Estorno parcial</span>
-              </label>
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+                  Modalidade do estorno
+                </span>
+                <HelpTip topicId="refund.fullVsPartial" />
+              </div>
+              <div
+                role="radiogroup"
+                aria-label="Modalidade do estorno"
+                className="grid grid-cols-2 gap-2"
+              >
+                <label className="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[13px] cursor-pointer">
+                  <input
+                    type="radio"
+                    name="refund-type"
+                    checked={refundType === "FULL"}
+                    onChange={() => setRefundType("FULL")}
+                    className="accent-[var(--accent-primary)]"
+                  />
+                  <span>Estorno integral</span>
+                </label>
+                <label className="flex items-center gap-2 p-2.5 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] text-[13px] cursor-pointer">
+                  <input
+                    type="radio"
+                    name="refund-type"
+                    checked={refundType === "PARTIAL"}
+                    onChange={() => setRefundType("PARTIAL")}
+                    className="accent-[var(--accent-primary)]"
+                  />
+                  <span>Estorno parcial</span>
+                </label>
+              </div>
             </div>
 
             {refundType === "PARTIAL" && (
@@ -375,13 +384,12 @@ export function RefundOrCreditModal({
             </div>
 
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="cr-category"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Categoria redutora no DRE{" "}
-                <span className="text-[var(--semantic-expense)]">*</span>
-              </label>
+                label="Categoria redutora no DRE"
+                required
+                topicId="refund.creditCategory"
+              />
               <select
                 id="cr-category"
                 value={categoryId}

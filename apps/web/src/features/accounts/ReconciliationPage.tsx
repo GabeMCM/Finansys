@@ -23,6 +23,7 @@ import { ToneBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
+import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 
 function impactModeLabel(mode: ReconciliationImpactMode): string {
   switch (mode) {
@@ -260,12 +261,12 @@ export function ReconciliationPage({ accountId }: { accountId: string }) {
           </div>
 
           <div>
-            <label
+            <LabelWithHelp
               htmlFor="rec-ref-date"
-              className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
-            >
-              Data de referência da conferência
-            </label>
+              label="Data de referência da conferência"
+              topicId="reconciliation.referenceDate"
+              labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
+            />
             <input
               id="rec-ref-date"
               type="date"
@@ -403,9 +404,12 @@ export function ReconciliationPage({ accountId }: { accountId: string }) {
               {/* Escolha PD-04: Operacional (DRE) vs Patrimonial Neutro */}
               {hasDivergence && (
                 <div className="space-y-2">
-                  <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-                    Natureza do ajuste contábil{" "}
-                    <span className="text-[var(--semantic-expense)]">*</span>
+                  <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--text-primary)]">
+                    <span>
+                      Natureza do ajuste contábil{" "}
+                      <span className="text-[var(--semantic-expense)]">*</span>
+                    </span>
+                    <HelpTip topicId="reconciliation.impactMode" />
                   </div>
 
                   <label
@@ -468,13 +472,12 @@ export function ReconciliationPage({ accountId }: { accountId: string }) {
               )}
 
               <div>
-                <label
+                <LabelWithHelp
                   htmlFor="rec-justification"
-                  className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-                >
-                  Justificativa para auditoria{" "}
-                  <span className="text-[var(--semantic-expense)]">*</span>
-                </label>
+                  label="Justificativa para auditoria"
+                  required
+                  topicId="reconciliation.justification"
+                />
                 <textarea
                   id="rec-justification"
                   rows={2}
@@ -502,12 +505,13 @@ export function ReconciliationPage({ accountId }: { accountId: string }) {
 
               {needsClosedOverride && (
                 <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--semantic-warning-bg)] border border-[var(--semantic-warning-border)] space-y-1.5">
-                  <label
+                  <LabelWithHelp
                     htmlFor="rec-closed-override"
-                    className="block text-[12px] font-semibold text-[var(--semantic-warning)]"
-                  >
-                    Justificativa da intervenção excepcional em ciclo fechado *
-                  </label>
+                    label="Justificativa da intervenção excepcional em ciclo fechado *"
+                    topicId="entry.closedCycleOverrideReason"
+                    className="flex items-center gap-1.5"
+                    labelClassName="block text-[12px] font-semibold text-[var(--semantic-warning)]"
+                  />
                   <textarea
                     id="rec-closed-override"
                     rows={2}

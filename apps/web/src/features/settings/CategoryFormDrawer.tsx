@@ -22,6 +22,7 @@ import {
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import { Button } from "@/shared/ui/Button.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
+import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 
 export type CategoryFormDrawerMode =
   | { kind: "CREATE_ROOT"; defaultNature: CategoryNature }
@@ -370,12 +371,11 @@ export function CategoryFormDrawer({
         {/* Categoria Pai quando subcategoria */}
         {isSubcategory && mode?.kind === "CREATE_SUBCATEGORY" && (
           <div>
-            <label
+            <LabelWithHelp
               htmlFor={parentSelectId}
-              className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-            >
-              Categoria principal
-            </label>
+              label="Categoria principal"
+              topicId="category.parentHierarchy"
+            />
             <select
               id={parentSelectId}
               value={selectedParentId}
@@ -407,9 +407,12 @@ export function CategoryFormDrawer({
 
         {isSubcategory && mode?.kind === "EDIT" && effectiveParent && (
           <div className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] flex items-center justify-between gap-2 text-[12px]">
-            <span className="text-[var(--text-secondary)]">
-              Categoria principal:
-            </span>
+            <div className="flex items-center gap-1.5">
+              <span className="text-[var(--text-secondary)]">
+                Categoria principal:
+              </span>
+              <HelpTip topicId="category.parentHierarchy" />
+            </div>
             <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary)]">
               <CategoryColorDot colorToken={effectiveParent.colorToken} size="xs" />
               {effectiveParent.name}
@@ -445,15 +448,24 @@ export function CategoryFormDrawer({
 
         {/* Classificação DRE (com herança/override na subcategoria - PD-03) */}
         <div className="space-y-2">
-          <label
-            htmlFor={dreSelectId}
-            className="block text-[13px] font-medium text-[var(--text-primary)]"
-          >
-            Classificação no DRE
-          </label>
+          <div className="flex items-center gap-1.5">
+            <label
+              htmlFor={dreSelectId}
+              className="block text-[13px] font-medium text-[var(--text-primary)]"
+            >
+              Classificação no DRE
+            </label>
+            <HelpTip topicId="category.dreClassification" />
+          </div>
 
           {isSubcategory && (
             <div className="space-y-1.5">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[11px] font-medium text-[var(--text-muted)]">
+                  Regra de classificação desta subcategoria
+                </span>
+                <HelpTip topicId="category.dreInheritVsOverride" />
+              </div>
               <label className="flex items-start gap-2 text-[12px] text-[var(--text-primary)] cursor-pointer">
                 <input
                   type="radio"
@@ -501,18 +513,21 @@ export function CategoryFormDrawer({
           )}
 
           {editingHasChildren && editingRootDreChanged && (
-            <label className="flex items-start gap-2 p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-secondary)] cursor-pointer">
-              <input
-                type="checkbox"
-                checked={propagateDreToChildren}
-                onChange={(e) => setPropagateDreToChildren(e.target.checked)}
-                className="mt-0.5 accent-[var(--accent-primary)]"
-              />
-              <span>
-                Atualizar também as subcategorias filhas que ainda seguem a
-                classificação anterior (ajustes individuais serão preservados).
-              </span>
-            </label>
+            <div className="flex items-start gap-2 p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)]">
+              <label className="flex items-start gap-2 text-[12px] text-[var(--text-secondary)] cursor-pointer flex-1">
+                <input
+                  type="checkbox"
+                  checked={propagateDreToChildren}
+                  onChange={(e) => setPropagateDreToChildren(e.target.checked)}
+                  className="mt-0.5 accent-[var(--accent-primary)]"
+                />
+                <span>
+                  Atualizar também as subcategorias filhas que ainda seguem a
+                  classificação anterior (ajustes individuais serão preservados).
+                </span>
+              </label>
+              <HelpTip topicId="category.propagateDreToChildren" />
+            </div>
           )}
         </div>
 
@@ -520,9 +535,12 @@ export function CategoryFormDrawer({
         {!isSubcategory && (
           <>
             <div>
-              <span className="block text-[13px] font-medium text-[var(--text-primary)] mb-1.5">
-                Cor identificadora (paleta editorial)
-              </span>
+              <div className="flex items-center gap-1.5 mb-1.5">
+                <span className="block text-[13px] font-medium text-[var(--text-primary)]">
+                  Cor identificadora (paleta editorial)
+                </span>
+                <HelpTip topicId="category.colorAndSortOrder" />
+              </div>
               <div
                 role="radiogroup"
                 aria-label="Cor identificadora da categoria"
@@ -616,12 +634,11 @@ export function CategoryFormDrawer({
 
         {/* Ordem de exibição (PD-05) */}
         <div>
-          <label
+          <LabelWithHelp
             htmlFor={sortInputId}
-            className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-          >
-            Ordem de exibição (opcional)
-          </label>
+            label="Ordem de exibição (opcional)"
+            topicId="category.colorAndSortOrder"
+          />
           <input
             id={sortInputId}
             type="number"

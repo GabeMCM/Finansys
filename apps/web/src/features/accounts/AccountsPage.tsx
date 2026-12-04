@@ -17,6 +17,7 @@ import { ContextDot, ToneBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
+import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
 
 const SUPPORTED_CURRENCIES = CurrencyRegistry.list(true);
@@ -462,12 +463,11 @@ export function AccountsPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="acc-type"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Tipo de conta
-              </label>
+                label="Tipo de conta"
+                topicId="account.type"
+              />
               <select
                 id="acc-type"
                 value={accountType}
@@ -526,6 +526,7 @@ export function AccountsPage() {
               <CurrencyInput
                 id="acc-init-bal"
                 label="Saldo inicial"
+                helpId="account.initialBalanceAndDate"
                 allowZero
                 allowNegative
                 currencyCode={currencyCode}
@@ -550,12 +551,11 @@ export function AccountsPage() {
 
           {!editingAccount && (
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="acc-init-date"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Data do saldo inicial
-              </label>
+                label="Data do saldo inicial"
+                topicId="account.initialBalanceAndDate"
+              />
               <input
                 id="acc-init-date"
                 type="date"
@@ -566,21 +566,24 @@ export function AccountsPage() {
             </div>
           )}
 
-          <label className="flex items-start gap-2.5 p-3 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={isLiquid}
-              onChange={(e) => setIsLiquid(e.target.checked)}
-              className="mt-0.5 accent-[var(--accent-primary)]"
-            />
-            <span className="text-[12px] text-[var(--text-secondary)]">
-              <strong className="block text-[var(--text-primary)]">
-                Conta de liquidez imediata
-              </strong>
-              Contas líquidas compõem a cobertura verificada contra reservas
-              financeiras acumuladas.
-            </span>
-          </label>
+          <div className="flex items-start justify-between gap-2 p-3 rounded-[var(--radius-sm)] border border-[var(--border-hairline)]">
+            <label className="flex items-start gap-2.5 cursor-pointer flex-1">
+              <input
+                type="checkbox"
+                checked={isLiquid}
+                onChange={(e) => setIsLiquid(e.target.checked)}
+                className="mt-0.5 accent-[var(--accent-primary)]"
+              />
+              <span className="text-[12px] text-[var(--text-secondary)]">
+                <strong className="block text-[var(--text-primary)]">
+                  Conta de liquidez imediata
+                </strong>
+                Contas líquidas compõem a cobertura verificada contra reservas
+                financeiras acumuladas.
+              </span>
+            </label>
+            <HelpTip topicId="account.isLiquid" />
+          </div>
 
           {formError && (
             <div

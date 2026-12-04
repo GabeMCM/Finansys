@@ -17,6 +17,7 @@ import { NeutralDreBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
+import { HelpTip } from "@/shared/ui/HelpTip.tsx";
 
 export interface ReserveContributionDrawerProps {
   reserve: ReserveDto | null;
@@ -211,9 +212,12 @@ export function ReserveContributionDrawer({
       >
         {/* Modo: Virtual vs Transferência */}
         <div className="space-y-1.5">
-          <span className="block text-[12px] font-medium text-[var(--text-secondary)]">
-            Modalidade do aporte
-          </span>
+          <div className="flex items-center gap-1.5">
+            <span className="block text-[12px] font-medium text-[var(--text-secondary)]">
+              Modalidade do aporte
+            </span>
+            <HelpTip topicId="reserveContribution.mode" />
+          </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <button
               type="button"

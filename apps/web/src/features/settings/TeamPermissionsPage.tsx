@@ -29,6 +29,7 @@ import { formatDateTimeBR } from "@/shared/money/moneyFormatters.ts";
 import { ContextDot, ToneBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
+import { HelpTip } from "@/shared/ui/HelpTip.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
 
 const ASSIGNABLE_MARCO1_PERMS: { code: PermissionCode; label: string }[] = [
@@ -642,12 +643,15 @@ export function TeamPermissionsPage() {
                 )}
 
                 <div>
-                  <label
-                    htmlFor="generated-invite-url"
-                    className="block text-[12px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
-                  >
-                    Link único de convite (exibido uma única vez)
-                  </label>
+                  <div className="flex items-center gap-1.5 mb-1">
+                    <label
+                      htmlFor="generated-invite-url"
+                      className="block text-[12px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]"
+                    >
+                      Link único de convite (exibido uma única vez)
+                    </label>
+                    <HelpTip topicId="team.singleUseLink" />
+                  </div>
                   <input
                     id="generated-invite-url"
                     type="text"
@@ -722,39 +726,47 @@ export function TeamPermissionsPage() {
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
             {!editingMember && (
               <>
-                <div
-                  role="tablist"
-                  aria-label="Modalidade de inclusão de membro"
-                  className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)]"
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={onboardingMode === "INVITE_LINK"}
-                    onClick={() => setOnboardingMode("INVITE_LINK")}
-                    className={`flex items-center justify-center gap-1.5 py-2 px-3 text-[12px] font-medium rounded-[4px] cursor-pointer ${
-                      onboardingMode === "INVITE_LINK"
-                        ? "bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)]"
-                        : "text-[var(--text-secondary)]"
-                    }`}
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+                      Modalidade de inclusão de membro
+                    </span>
+                    <HelpTip topicId="team.onboardingMode" />
+                  </div>
+                  <div
+                    role="tablist"
+                    aria-label="Modalidade de inclusão de membro"
+                    className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)]"
                   >
-                    <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    Link de convite (72h)
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={onboardingMode === "DIRECT_CREATE"}
-                    onClick={() => setOnboardingMode("DIRECT_CREATE")}
-                    className={`flex items-center justify-center gap-1.5 py-2 px-3 text-[12px] font-medium rounded-[4px] cursor-pointer ${
-                      onboardingMode === "DIRECT_CREATE"
-                        ? "bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)]"
-                        : "text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
-                    Criar c/ senha temporária (24h)
-                  </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={onboardingMode === "INVITE_LINK"}
+                      onClick={() => setOnboardingMode("INVITE_LINK")}
+                      className={`flex items-center justify-center gap-1.5 py-2 px-3 text-[12px] font-medium rounded-[4px] cursor-pointer ${
+                        onboardingMode === "INVITE_LINK"
+                          ? "bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)]"
+                          : "text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      Link de convite (72h)
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={onboardingMode === "DIRECT_CREATE"}
+                      onClick={() => setOnboardingMode("DIRECT_CREATE")}
+                      className={`flex items-center justify-center gap-1.5 py-2 px-3 text-[12px] font-medium rounded-[4px] cursor-pointer ${
+                        onboardingMode === "DIRECT_CREATE"
+                          ? "bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)]"
+                          : "text-[var(--text-secondary)]"
+                      }`}
+                    >
+                      <UserPlus className="w-3.5 h-3.5" aria-hidden="true" />
+                      Criar c/ senha temporária (24h)
+                    </button>
+                  </div>
                 </div>
 
                 {onboardingMode === "DIRECT_CREATE" && (
@@ -778,12 +790,15 @@ export function TeamPermissionsPage() {
                 )}
 
                 <div>
-                  <label
-                    htmlFor="inv-email"
-                    className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-                  >
-                    Identificador de login (e-mail) <span className="text-[var(--semantic-expense)]">*</span>
-                  </label>
+                  <div className="flex items-center gap-1.5 mb-1">
+                    <label
+                      htmlFor="inv-email"
+                      className="block text-[13px] font-medium text-[var(--text-primary)]"
+                    >
+                      Identificador de login (e-mail) <span className="text-[var(--semantic-expense)]">*</span>
+                    </label>
+                    <HelpTip topicId="team.loginEmail" />
+                  </div>
                   <input
                     id="inv-email"
                     type="email"
@@ -801,9 +816,12 @@ export function TeamPermissionsPage() {
             )}
 
             <div>
-              <span className="block text-[13px] font-medium text-[var(--text-primary)] mb-1.5">
-                Perfil base
-              </span>
+              <div className="flex items-center gap-1.5 mb-1.5">
+                <span className="block text-[13px] font-medium text-[var(--text-primary)]">
+                  Perfil base
+                </span>
+                <HelpTip topicId="team.roleAndContextPermissions" />
+              </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {(["MANAGER", "OPERATOR", "VIEWER", "CUSTOM"] as const).map(
                   (r) => (
@@ -825,9 +843,12 @@ export function TeamPermissionsPage() {
             </div>
 
             <div className="space-y-2.5">
-              <span className="block text-[12px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
-                Matriz de acesso por contexto
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="block text-[12px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
+                  Matriz de acesso por contexto
+                </span>
+                <HelpTip topicId="team.roleAndContextPermissions" />
+              </div>
 
               {contexts.map((ctx) => {
                 const ctxPerms = grantsByContext[ctx.id];

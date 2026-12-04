@@ -8,6 +8,7 @@ import {
 } from "@/shared/api/services.ts";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import { Button } from "@/shared/ui/Button.tsx";
+import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
 
 export interface ReorganizeCategoryModalProps {
@@ -190,68 +191,73 @@ export function ReorganizeCategoryModal({
                   </p>
                 )}
 
-                <div className="grid grid-cols-1 gap-2">
-                  <label
-                    className={`flex items-start gap-2.5 p-3 rounded-[var(--radius-sm)] border cursor-pointer ${
-                      actionMode === "MOVE_TO_PARENT"
-                        ? "border-[var(--accent-primary)] bg-[var(--accent-primary-subtle)]/40"
-                        : "border-[var(--border-hairline)] bg-[var(--bg-surface)]"
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="reorganize-mode"
-                      checked={actionMode === "MOVE_TO_PARENT"}
-                      onChange={() => setActionMode("MOVE_TO_PARENT")}
-                      className="mt-0.5 accent-[var(--accent-primary)]"
-                    />
-                    <div className="text-[13px]">
-                      <div className="font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
-                        <ArrowRightLeft className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Mover para outra categoria principal</span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+                      Ação desejada
+                    </span>
+                    <HelpTip topicId="category.reorganize" />
+                  </div>
+                  <div className="grid grid-cols-1 gap-2">
+                    <label
+                      className={`flex items-start gap-2.5 p-3 rounded-[var(--radius-sm)] border cursor-pointer ${
+                        actionMode === "MOVE_TO_PARENT"
+                          ? "border-[var(--accent-primary)] bg-[var(--accent-primary-subtle)]/40"
+                          : "border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="reorganize-mode"
+                        checked={actionMode === "MOVE_TO_PARENT"}
+                        onChange={() => setActionMode("MOVE_TO_PARENT")}
+                        className="mt-0.5 accent-[var(--accent-primary)]"
+                      />
+                      <div className="text-[13px]">
+                        <div className="font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                          <ArrowRightLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Mover para outra categoria principal</span>
+                        </div>
+                        <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+                          Transfere esta subcategoria e todos os lançamentos vinculados para outro pai de {category.nature === "INCOME" ? "Receita" : "Despesa"}.
+                        </p>
                       </div>
-                      <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                        Transfere esta subcategoria e todos os lançamentos vinculados para outro pai de {category.nature === "INCOME" ? "Receita" : "Despesa"}.
-                      </p>
-                    </div>
-                  </label>
+                    </label>
 
-                  <label
-                    className={`flex items-start gap-2.5 p-3 rounded-[var(--radius-sm)] border cursor-pointer ${
-                      actionMode === "PROMOTE_TO_ROOT"
-                        ? "border-[var(--accent-primary)] bg-[var(--accent-primary-subtle)]/40"
-                        : "border-[var(--border-hairline)] bg-[var(--bg-surface)]"
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="reorganize-mode"
-                      checked={actionMode === "PROMOTE_TO_ROOT"}
-                      onChange={() => setActionMode("PROMOTE_TO_ROOT")}
-                      className="mt-0.5 accent-[var(--accent-primary)]"
-                    />
-                    <div className="text-[13px]">
-                      <div className="font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
-                        <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Promover para categoria principal independente</span>
+                    <label
+                      className={`flex items-start gap-2.5 p-3 rounded-[var(--radius-sm)] border cursor-pointer ${
+                        actionMode === "PROMOTE_TO_ROOT"
+                          ? "border-[var(--accent-primary)] bg-[var(--accent-primary-subtle)]/40"
+                          : "border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="reorganize-mode"
+                        checked={actionMode === "PROMOTE_TO_ROOT"}
+                        onChange={() => setActionMode("PROMOTE_TO_ROOT")}
+                        className="mt-0.5 accent-[var(--accent-primary)]"
+                      />
+                      <div className="text-[13px]">
+                        <div className="font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
+                          <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Promover para categoria principal independente</span>
+                        </div>
+                        <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
+                          Torna "{category.name}" uma categoria raiz própria (passa a poder receber novas subcategorias).
+                        </p>
                       </div>
-                      <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                        Torna "{category.name}" uma categoria raiz própria (passa a poder receber novas subcategorias).
-                      </p>
-                    </div>
-                  </label>
+                    </label>
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
 
             {(!isSubcategory || actionMode === "MOVE_TO_PARENT") && (
               <div>
-                <label
+                <LabelWithHelp
                   htmlFor={targetParentSelectId}
-                  className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-                >
-                  Nova categoria principal de destino
-                </label>
+                  label="Nova categoria principal de destino"
+                  topicId="category.reorganize"
+                />
                 <select
                   id={targetParentSelectId}
                   value={targetParentId}

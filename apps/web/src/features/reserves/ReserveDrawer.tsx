@@ -19,6 +19,7 @@ import { NeutralDreBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
+import { HelpTip } from "@/shared/ui/HelpTip.tsx";
 import {
   previewSuggestedMonthlyMinor,
   RESERVE_FREQUENCY_OPTIONS,
@@ -390,8 +391,9 @@ export function ReserveDrawer({
 
         {/* Alocação: Global no Contexto vs Vinculada a Conta */}
         <div className="space-y-2 border border-[var(--border-hairline)] rounded-[var(--radius-sm)] p-3 bg-[var(--bg-surface-subtle)]/40">
-          <div className="text-[12px] font-medium text-[var(--text-secondary)]">
-            Alocação e Lastro Bancário
+          <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-secondary)]">
+            <span>Alocação e Lastro Bancário</span>
+            <HelpTip topicId="reserve.scopeAndAccount" />
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <button
@@ -507,6 +509,7 @@ export function ReserveDrawer({
           <CurrencyInput
             id="res-target-amount"
             label="Meta financeira (opcional)"
+            helpId="reserve.goalAndTargetDate"
             currencyCode={effectiveCurrency}
             valueMinor={targetAmountMinor}
             onChangeMinor={setTargetAmountMinor}
@@ -558,6 +561,7 @@ export function ReserveDrawer({
         <CurrencyInput
           id="res-planned-monthly"
           label="Referência mensal planejada (opcional)"
+          helpId="reserve.monthlySchedule"
           currencyCode={effectiveCurrency}
           valueMinor={plannedMonthlyMinor}
           onChangeMinor={setPlannedMonthlyMinor}
@@ -673,8 +677,8 @@ export function ReserveDrawer({
 
         {/* Cronograma recorrente opcional */}
         <div className="border border-[var(--border-hairline)] rounded-[var(--radius-sm)] p-3 space-y-3">
-          <label className="flex items-center justify-between gap-2 text-[13px] font-medium text-[var(--text-primary)] cursor-pointer">
-            <span className="inline-flex items-center gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-[13px] font-medium text-[var(--text-primary)] cursor-pointer">
               <input
                 type="checkbox"
                 checked={includeSchedule}
@@ -694,12 +698,15 @@ export function ReserveDrawer({
                 className="accent-[var(--accent-primary)]"
               />
               <span>Programar cronograma de aportes recorrentes</span>
-            </span>
-            <CalendarClock
-              className="w-4 h-4 text-[var(--text-muted)]"
-              aria-hidden="true"
-            />
-          </label>
+            </label>
+            <div className="flex items-center gap-1.5">
+              <HelpTip topicId="reserve.monthlySchedule" />
+              <CalendarClock
+                className="w-4 h-4 text-[var(--text-muted)]"
+                aria-hidden="true"
+              />
+            </div>
+          </div>
 
           {includeSchedule && (
             <div className="space-y-3 pt-2 border-t border-[var(--border-hairline)]">

@@ -11,6 +11,7 @@ import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import { formatCivilDateBR, formatMinor } from "@/shared/money/moneyFormatters.ts";
 import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
+import { LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
 import { formatInvoiceMonthLabel } from "./cardLabels.tsx";
 
@@ -246,12 +247,11 @@ export function AnticipateInstallmentsModal({
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         <div>
-          <label
+          <LabelWithHelp
             htmlFor="ant-target-invoice"
-            className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-          >
-            Fatura alvo (Aberta)
-          </label>
+            label="Fatura alvo (Aberta)"
+            topicId="anticipate.targetAndDiscount"
+          />
           <select
             id="ant-target-invoice"
             value={targetInvoiceId}
@@ -345,6 +345,7 @@ export function AnticipateInstallmentsModal({
         <CurrencyInput
           id="ant-discount"
           label="Desconto obtido na antecipação (opcional)"
+          helpId="anticipate.targetAndDiscount"
           allowZero
           currencyCode={card.currencyCode}
           valueMinor={discountMinor}

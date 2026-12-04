@@ -17,6 +17,7 @@ import {
   safeParsePercentageBps,
 } from "@/shared/money/moneyFormatters.ts";
 import { ToneBadge } from "@/shared/ui/Badge.tsx";
+import { HelpTip } from "@/shared/ui/HelpTip.tsx";
 import { MissingFxBanner } from "@/shared/ui/MissingFxBanner.tsx";
 
 export interface IndexedExpenseConfigFieldsProps {
@@ -308,9 +309,12 @@ export function IndexedExpenseConfigFields({
     <div className="space-y-3">
       {/* Alternador discreto em 1 clique: Valor fixo (padrão) vs % sobre receita */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-[12px] font-medium text-[var(--text-secondary)]">
-          Formato da despesa:
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+            Formato da despesa:
+          </span>
+          <HelpTip topicId="entry.amountMode" />
+        </div>
         <div
           role="radiogroup"
           aria-label="Modo de cálculo da despesa"
@@ -350,12 +354,15 @@ export function IndexedExpenseConfigFields({
         <div className="p-3.5 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)]/55 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-[150px_1fr] gap-3">
             <div>
-              <label
-                htmlFor={`${idPrefix}-pct`}
-                className="block text-[12px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Percentual (%) <span className="text-[var(--semantic-expense)]">*</span>
-              </label>
+              <div className="flex items-center gap-1.5 mb-1">
+                <label
+                  htmlFor={`${idPrefix}-pct`}
+                  className="block text-[12px] font-medium text-[var(--text-primary)]"
+                >
+                  Percentual (%) <span className="text-[var(--semantic-expense)]">*</span>
+                </label>
+                <HelpTip topicId="entry.percentageBps" />
+              </div>
               <div className="relative">
                 <input
                   id={`${idPrefix}-pct`}
@@ -389,10 +396,13 @@ export function IndexedExpenseConfigFields({
             </div>
 
             <div className="space-y-2">
-              <span className="block text-[12px] font-medium text-[var(--text-primary)]">
-                Receita base para o cálculo{" "}
-                <span className="text-[var(--semantic-expense)]">*</span>
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="block text-[12px] font-medium text-[var(--text-primary)]">
+                  Receita base para o cálculo{" "}
+                  <span className="text-[var(--semantic-expense)]">*</span>
+                </span>
+                <HelpTip topicId="entry.indexTargetType" />
+              </div>
 
               <div
                 role="radiogroup"

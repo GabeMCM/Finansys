@@ -10,6 +10,7 @@ import {
 } from "@/shared/api/services.ts";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import { Button } from "@/shared/ui/Button.tsx";
+import { HelpTip } from "@/shared/ui/HelpTip.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
 
 export interface MergeCategoryModalProps {
@@ -292,6 +293,7 @@ export function MergeCategoryModal({
             <span className="text-[12px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
               <Lock className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
               <span>Ciclos anuais fechados</span>
+              <HelpTip topicId="category.mergeClosedPolicy" />
             </span>
             {closedLinksCount > 0 && (
               <span className="text-[11px] font-medium text-[var(--semantic-warning)] tabular-nums">

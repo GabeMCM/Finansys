@@ -37,6 +37,7 @@ import {
 import { Button } from "@/shared/ui/Button.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
+import { LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
 import { ContextRequiredNotice } from "./ContextRequiredNotice.tsx";
 import {
@@ -1078,12 +1079,11 @@ export function AnnualCyclesPage() {
         <form onSubmit={(e) => void handleCreateCycle(e)} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="cycle-year-input"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Ano civil
-              </label>
+                label="Ano civil"
+                topicId="annualCycle.yearAndStatus"
+              />
               <input
                 id="cycle-year-input"
                 type="number"
@@ -1095,12 +1095,11 @@ export function AnnualCyclesPage() {
               />
             </div>
             <div>
-              <label
+              <LabelWithHelp
                 htmlFor="cycle-status-input"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Situação inicial
-              </label>
+                label="Situação inicial"
+                topicId="annualCycle.yearAndStatus"
+              />
               <select
                 id="cycle-status-input"
                 value={newCycleStatus}

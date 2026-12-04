@@ -6,6 +6,7 @@ import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
+import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 
 export interface CostCenterDrawerProps {
   open: boolean;
@@ -149,12 +150,11 @@ export function CostCenterDrawer({
         </div>
 
         <div>
-          <label
+          <LabelWithHelp
             htmlFor="cc-code"
-            className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-          >
-            Código curto (opcional)
-          </label>
+            label="Código curto (opcional)"
+            topicId="costCenter.code"
+          />
           <input
             id="cc-code"
             type="text"
@@ -169,6 +169,7 @@ export function CostCenterDrawer({
         <CurrencyInput
           id="cc-budget"
           label="Teto orçamentário mensal (opcional)"
+          helpId="costCenter.monthlyBudgetLimit"
           currencyCode={currencyCode}
           valueMinor={monthlyBudgetLimitMinor}
           onChangeMinor={setMonthlyBudgetLimitMinor}
@@ -194,15 +195,18 @@ export function CostCenterDrawer({
         </div>
 
         {editingCostCenter && (
-          <label className="flex items-center gap-2 text-[13px] text-[var(--text-primary)] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={isActive}
-              onChange={(e) => setIsActive(e.target.checked)}
-              className="accent-[var(--accent-primary)]"
-            />
-            <span>Centro de custo ativo para novos lançamentos</span>
-          </label>
+          <div className="flex items-center gap-1.5">
+            <label className="flex items-center gap-2 text-[13px] text-[var(--text-primary)] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={isActive}
+                onChange={(e) => setIsActive(e.target.checked)}
+                className="accent-[var(--accent-primary)]"
+              />
+              <span>Centro de custo ativo para novos lançamentos</span>
+            </label>
+            <HelpTip topicId="costCenter.isActive" />
+          </div>
         )}
 
         {error && (
