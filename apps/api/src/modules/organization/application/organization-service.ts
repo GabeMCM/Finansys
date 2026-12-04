@@ -1,5 +1,8 @@
 import type {
+  CategoryColorToken,
   CategoryDto,
+  CategoryIconName,
+  CategoryUsageBreakdownDto,
   ConsolidatedContextsSummaryDto,
   ConsolidatedContextsSummaryQuery,
   ContextBalanceBreakdownDto,
@@ -9,13 +12,19 @@ import type {
   CreateFinancialContextRequest,
   DreClassification,
   FinancialContextDto,
+  ListCategoriesQuery,
   ListCostCentersQuery,
+  MergeCategoryRequest,
+  MergeCategoryResponse,
+  ReorderCategoriesRequest,
+  ReorderCategoriesResponse,
+  ReparentCategoryResponse,
   UpdateCategoryRequest,
   UpdateCostCenterRequest,
   UpdateFinancialContextRequest,
 } from "@finance/contracts";
 import { CurrencyRegistry } from "@finance/money";
-import { and, asc, eq, gt, inArray, lte, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import type { AuthorizationService } from "../../../shared/application/authorization.ts";
 import type {
   TenantTransaction,
@@ -41,12 +50,29 @@ import {
   ledgerMovements,
   transfers,
 } from "../../ledger/infrastructure/schema.ts";
+import type { ClosedCycleGuard } from "../../planning/application/closed-cycle-guard.ts";
+import type {
+  RevenueAffectedScope,
+  RevenueIndexationCascadePort,
+} from "../../planning/application/revenue-indexation-port.ts";
 import { FxBatchResolver } from "../../reporting/application/fx-batch-resolver.ts";
 import {
   categories,
   costCenters,
   financialContexts,
 } from "../infrastructure/schema.ts";
+import {
+  addMutationCounts,
+  cascadeMergeDirectLinksInTx,
+  cascadeReparentLinksInTx,
+  emptyMutationCounts,
+  inspectSourceClosedCycleLinksInTx,
+  loadClosedCycleContextInfoInTx,
+} from "./category-cascade-helpers.ts";
+import {
+  computeCategoryUsageCountsInTx,
+  emptyUsageBreakdown,
+} from "./category-usage-queries.ts";
 import {
   resolveSmartDreClassification,
   seedDefaultCategoriesInTx,
@@ -69,7 +95,10 @@ function toContextDto(
   };
 }
 
-function toCategoryDto(row: typeof categories.$inferSelect): CategoryDto {
+function toCategoryDto(
+  row: typeof categories.$inferSelect,
+  usageCounts?: CategoryUsageBreakdownDto,
+): CategoryDto {
   return {
     id: row.id,
     organizationId: row.organizationId,
@@ -83,8 +112,12 @@ function toCategoryDto(row: typeof categories.$inferSelect): CategoryDto {
         name: row.name,
         systemCode: row.systemCode,
       }),
+    colorToken: (row.colorToken as CategoryColorToken | null) ?? null,
+    iconName: (row.iconName as CategoryIconName | null) ?? null,
+    sortOrder: row.sortOrder ?? 0,
     systemCode: row.systemCode,
     isActive: row.isActive,
+    ...(usageCounts !== undefined ? { usageCounts } : {}),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -144,6 +177,8 @@ export class OrganizationModuleService {
     private readonly audit: AuditService,
     private readonly currencyService: CurrencyService,
     private readonly clock: ClockPort = new SystemClock(),
+    private readonly closedCycleGuard?: ClosedCycleGuard,
+    private readonly revenueIndexationPort?: RevenueIndexationCascadePort,
   ) {}
 
   async listContexts(
@@ -653,12 +688,12 @@ export class OrganizationModuleService {
     });
   }
 
-  // Categories
+  // Categories (Etapa 9 — TASK-008)
   async listCategories(
     organizationId: string,
     userId: string,
     contextId: string,
-    options?: { nature?: "INCOME" | "EXPENSE"; includeInactive?: boolean },
+    options?: Partial<ListCategoriesQuery>,
   ): Promise<CategoryDto[]> {
     return await this.uow.withTenant(organizationId, userId, async (tx) => {
       await this.authz.requireContextPermission(tx, contextId, "category:read");
@@ -671,17 +706,72 @@ export class OrganizationModuleService {
       if (options?.nature) {
         conditions.push(eq(categories.nature, options.nature));
       }
-      if (!options?.includeInactive) {
-        conditions.push(eq(categories.isActive, true));
-      }
 
-      const rows = await tx.db
+      const allRows = await tx.db
         .select()
         .from(categories)
         .where(and(...conditions))
-        .orderBy(asc(categories.nature), asc(categories.name));
+        .orderBy(
+          asc(categories.nature),
+          asc(categories.sortOrder),
+          sql`lower(${categories.name}) ASC`,
+        );
 
-      return rows.map(toCategoryDto);
+      const includeUsageCounts = options?.includeUsageCounts !== false;
+      const usageMap = includeUsageCounts
+        ? await computeCategoryUsageCountsInTx(tx, contextId, allRows)
+        : undefined;
+
+      const includeInactive = options?.includeInactive === true;
+      const searchNorm = options?.search?.trim().toLowerCase() ?? "";
+      const dreFilter = options?.dreClassification;
+
+      // Resolve effective DRE classification for each row
+      const rowById = new Map(allRows.map((r) => [r.id, r]));
+      const effectiveDreById = new Map<string, DreClassification>();
+      for (const r of allRows) {
+        const parent = r.parentId ? rowById.get(r.parentId) : undefined;
+        const dre = (r.dreClassification as DreClassification | null) ??
+          (parent?.dreClassification as DreClassification | null) ??
+          resolveSmartDreClassification({
+            nature: r.nature as "INCOME" | "EXPENSE",
+            name: r.name,
+            systemCode: r.systemCode,
+          });
+        effectiveDreById.set(r.id, dre);
+      }
+
+      // First pass: apply active, search, and DRE filters to find directly matching rows
+      const matchingIds = new Set<string>();
+      const parentIdsToKeep = new Set<string>();
+
+      for (const r of allRows) {
+        if (!includeInactive && !r.isActive) continue;
+        if (searchNorm && !r.name.toLowerCase().includes(searchNorm)) continue;
+        if (dreFilter && effectiveDreById.get(r.id) !== dreFilter) continue;
+
+        matchingIds.add(r.id);
+        if (r.parentId) {
+          parentIdsToKeep.add(r.parentId);
+        }
+      }
+
+      const filteredRows = allRows.filter((r) => {
+        if (matchingIds.has(r.id)) return true;
+        if (parentIdsToKeep.has(r.id)) {
+          return includeInactive || r.isActive;
+        }
+        return false;
+      });
+
+      return filteredRows.map((row) =>
+        toCategoryDto(
+          row,
+          usageMap
+            ? (usageMap.get(row.id) ?? emptyUsageBreakdown())
+            : undefined,
+        )
+      );
     });
   }
 
@@ -691,14 +781,22 @@ export class OrganizationModuleService {
     contextId: string,
     input: CreateCategoryRequest,
   ): Promise<CategoryDto> {
+    const trimmedName = input.name.trim();
     return await this.uow.withTenant(organizationId, userId, async (tx) => {
       await this.authz.requireContextPermission(
         tx,
         contextId,
         "category:manage",
       );
-      await this.findContextOrThrow(tx, contextId);
+      const ctx = await this.findContextOrThrow(tx, contextId);
+      if (ctx.status !== "ACTIVE") {
+        throw new DomainInvariantError(
+          "Contextos arquivados não permitem criar categorias.",
+          "CONTEXT_ARCHIVED",
+        );
+      }
 
+      let parent: typeof categories.$inferSelect | undefined;
       if (input.parentId) {
         const parentRows = await tx.db
           .select()
@@ -712,27 +810,66 @@ export class OrganizationModuleService {
           )
           .limit(1);
 
-        const parent = parentRows[0];
+        parent = parentRows[0];
         if (!parent) {
+          await this.audit.recordSecurityEvent({
+            organizationId: tx.organizationId,
+            actorUserId: tx.userId,
+            action: "ANOMALOUS_RESOURCE_ACCESS",
+            entityType: "category",
+            entityId: input.parentId,
+          });
           throw new ResourceNotFoundError(
             "Categoria pai não encontrada neste contexto.",
           );
         }
+        if (parent.parentId !== null) {
+          throw new DomainInvariantError(
+            "O sistema organiza categorias em no máximo 2 níveis (Categoria Pai e Subcategoria). Selecione uma categoria principal.",
+            "CATEGORY_MAX_DEPTH_EXCEEDED",
+          );
+        }
+        if (!parent.isActive) {
+          throw new DomainInvariantError(
+            `A categoria pai "${parent.name}" está inativa/arquivada. Reative-a antes de adicionar novas subcategorias.`,
+            "CATEGORY_INACTIVE_PARENT",
+          );
+        }
         if (parent.nature !== input.nature) {
           throw new DomainInvariantError(
-            "A subcategoria deve possuir a mesma natureza (Receita/Despesa) da categoria pai.",
+            "A subcategoria deve possuir a mesma natureza (Receita ou Despesa) da categoria pai.",
+            "CATEGORY_NATURE_MISMATCH",
           );
         }
       }
 
-      const dreClassification = resolveSmartDreClassification({
+      await this.assertCategoryNameUniqueInTx(tx, {
+        contextId,
+        parentId: input.parentId ?? null,
         nature: input.nature,
-        name: input.name,
-        explicit: input.dreClassification ?? null,
+        name: trimmedName,
       });
+
+      const dreClassification = parent
+        ? (input.dreClassification ??
+          (parent.dreClassification as DreClassification | null) ??
+          resolveSmartDreClassification({
+            nature: parent.nature as "INCOME" | "EXPENSE",
+            name: parent.name,
+            systemCode: parent.systemCode,
+          }))
+        : resolveSmartDreClassification({
+          nature: input.nature,
+          name: trimmedName,
+          explicit: input.dreClassification ?? null,
+        });
       assertDreClassificationCompatible(input.nature, dreClassification);
 
       const id = generateUuidV7();
+      const colorToken = parent ? null : (input.colorToken ?? null);
+      const iconName = input.iconName ?? null;
+      const sortOrder = input.sortOrder ?? 0;
+
       try {
         const inserted = await tx.db
           .insert(categories)
@@ -741,9 +878,12 @@ export class OrganizationModuleService {
             organizationId: tx.organizationId,
             contextId,
             parentId: input.parentId ?? null,
-            name: input.name,
+            name: trimmedName,
             nature: input.nature,
             dreClassification,
+            colorToken,
+            iconName,
+            sortOrder,
             systemCode: null,
             isActive: true,
           })
@@ -755,14 +895,17 @@ export class OrganizationModuleService {
           entityType: "category",
           entityId: id,
           afterState: {
-            name: input.name,
+            name: trimmedName,
             nature: input.nature,
             dreClassification,
             parentId: input.parentId ?? null,
+            colorToken,
+            iconName,
+            sortOrder,
           },
         });
 
-        return toCategoryDto(inserted[0]);
+        return toCategoryDto(inserted[0], emptyUsageBreakdown());
       } catch (err) {
         if (err instanceof Error && err.message.includes("cat_")) {
           throw new DuplicateResourceError(
@@ -787,32 +930,67 @@ export class OrganizationModuleService {
         contextId,
         "category:manage",
       );
-
-      const rows = await tx.db
-        .select()
-        .from(categories)
-        .where(
-          and(
-            eq(categories.id, categoryId),
-            eq(categories.organizationId, tx.organizationId),
-            eq(categories.contextId, contextId),
-          ),
-        )
-        .limit(1);
-
-      const existing = rows[0];
-      if (!existing) {
-        throw new ResourceNotFoundError("Categoria não encontrada.");
-      }
-
-      if (existing.systemCode && input.isActive === false) {
+      const ctx = await this.findContextOrThrow(tx, contextId);
+      if (ctx.status !== "ACTIVE") {
         throw new DomainInvariantError(
-          "Categorias de sistema não podem ser desativadas.",
-          "SYSTEM_CATEGORY_IMMUTABLE",
+          "Contextos arquivados não permitem editar categorias.",
+          "CONTEXT_ARCHIVED",
         );
       }
 
-      const nextName = input.name ?? existing.name;
+      const existing = await this.lockCategoryInContextOrThrow(
+        tx,
+        contextId,
+        categoryId,
+      );
+
+      if (existing.systemCode !== null) {
+        if (input.isActive === false) {
+          throw new DomainInvariantError(
+            `A categoria padrão do sistema "${existing.name}" não pode ser desativada.`,
+            "SYSTEM_CATEGORY_IMMUTABLE",
+          );
+        }
+        if (
+          input.name !== undefined && input.name.trim() !== existing.name
+        ) {
+          throw new DomainInvariantError(
+            `A categoria padrão do sistema "${existing.name}" não pode ser renomeada.`,
+            "SYSTEM_CATEGORY_IMMUTABLE",
+          );
+        }
+        if (
+          input.dreClassification !== undefined &&
+          input.dreClassification !== existing.dreClassification
+        ) {
+          throw new DomainInvariantError(
+            `A classificação no DRE da categoria padrão do sistema "${existing.name}" é protegida.`,
+            "SYSTEM_CATEGORY_IMMUTABLE",
+          );
+        }
+      }
+
+      const nextName = input.name !== undefined
+        ? input.name.trim()
+        : existing.name;
+      if (nextName !== existing.name) {
+        await this.assertCategoryNameUniqueInTx(tx, {
+          contextId,
+          parentId: existing.parentId,
+          nature: existing.nature,
+          name: nextName,
+          excludeCategoryId: existing.id,
+        });
+      }
+
+      const oldEffectiveDre =
+        (existing.dreClassification as DreClassification | null) ??
+          resolveSmartDreClassification({
+            nature: existing.nature as "INCOME" | "EXPENSE",
+            name: existing.name,
+            systemCode: existing.systemCode,
+          });
+
       const nextDreClass = input.dreClassification !== undefined
         ? (input.dreClassification === null
           ? resolveSmartDreClassification({
@@ -821,21 +999,111 @@ export class OrganizationModuleService {
             systemCode: existing.systemCode,
           })
           : input.dreClassification)
-        : (existing.dreClassification as DreClassification | null) ??
-          resolveSmartDreClassification({
-            nature: existing.nature as "INCOME" | "EXPENSE",
-            name: nextName,
-            systemCode: existing.systemCode,
-          });
+        : oldEffectiveDre;
       assertDreClassificationCompatible(existing.nature, nextDreClass);
 
-      const updated = await tx.db
+      const now = this.clock.now();
+      const cascadedChildIds: string[] = [];
+      let reactivatedParentId: string | null = null;
+
+      // Coordinated cascade deactivation (children MUST be deactivated BEFORE parent for SQL trigger)
+      if (
+        input.isActive === false &&
+        existing.isActive === true &&
+        existing.parentId === null
+      ) {
+        const activeChildren = await tx.db
+          .select()
+          .from(categories)
+          .where(
+            and(
+              eq(categories.organizationId, tx.organizationId),
+              eq(categories.contextId, contextId),
+              eq(categories.parentId, existing.id),
+              eq(categories.isActive, true),
+            ),
+          )
+          .for("update");
+
+        if (activeChildren.length > 0) {
+          if (!input.cascadeInactive) {
+            throw new DomainInvariantError(
+              `A categoria "${existing.name}" possui ${activeChildren.length} subcategoria(s) ativa(s). Confirme a inativação em cascata para inativar todas em conjunto.`,
+              "CATEGORY_INACTIVE_PARENT",
+            );
+          }
+
+          await tx.db
+            .update(categories)
+            .set({ isActive: false, updatedAt: now })
+            .where(
+              and(
+                eq(categories.organizationId, tx.organizationId),
+                eq(categories.contextId, contextId),
+                eq(categories.parentId, existing.id),
+                eq(categories.isActive, true),
+              ),
+            );
+          for (const ch of activeChildren) {
+            cascadedChildIds.push(ch.id);
+          }
+        }
+      }
+
+      // Coordinated reactivation of child whose parent is inactive (parent MUST be activated BEFORE child)
+      if (
+        input.isActive === true &&
+        existing.isActive === false &&
+        existing.parentId !== null
+      ) {
+        const parent = await this.lockCategoryInContextOrThrow(
+          tx,
+          contextId,
+          existing.parentId,
+        );
+        if (!parent.isActive) {
+          if (!input.reactivateParent) {
+            throw new DomainInvariantError(
+              `A categoria pai "${parent.name}" está inativa. Reative a categoria pai em conjunto ou ative-a primeiro.`,
+              "CATEGORY_INACTIVE_PARENT",
+            );
+          }
+          await tx.db
+            .update(categories)
+            .set({ isActive: true, updatedAt: now })
+            .where(
+              and(
+                eq(categories.id, parent.id),
+                eq(categories.organizationId, tx.organizationId),
+                eq(categories.contextId, contextId),
+              ),
+            );
+          reactivatedParentId = parent.id;
+        }
+      }
+
+      const nextColorToken = existing.parentId !== null
+        ? null
+        : (input.colorToken !== undefined
+          ? input.colorToken
+          : existing.colorToken);
+      const nextIconName = input.iconName !== undefined
+        ? input.iconName
+        : existing.iconName;
+      const nextSortOrder = input.sortOrder !== undefined
+        ? input.sortOrder
+        : existing.sortOrder;
+
+      const [updated] = await tx.db
         .update(categories)
         .set({
           name: nextName,
           dreClassification: nextDreClass,
+          colorToken: nextColorToken,
+          iconName: nextIconName,
+          sortOrder: nextSortOrder,
           isActive: input.isActive ?? existing.isActive,
-          updatedAt: new Date(),
+          updatedAt: now,
         })
         .where(
           and(
@@ -846,6 +1114,25 @@ export class OrganizationModuleService {
         )
         .returning();
 
+      // Propagate DRE change to children that still matched the parent's previous DRE classification
+      if (
+        existing.parentId === null &&
+        nextDreClass !== oldEffectiveDre &&
+        input.propagateDreToChildren !== false
+      ) {
+        await tx.db
+          .update(categories)
+          .set({ dreClassification: nextDreClass, updatedAt: now })
+          .where(
+            and(
+              eq(categories.organizationId, tx.organizationId),
+              eq(categories.contextId, contextId),
+              eq(categories.parentId, existing.id),
+              sql`(${categories.dreClassification} IS NULL OR ${categories.dreClassification} = ${oldEffectiveDre})`,
+            ),
+          );
+      }
+
       await this.audit.log(tx, {
         contextId,
         action: "CATEGORY_UPDATED",
@@ -854,17 +1141,761 @@ export class OrganizationModuleService {
         beforeState: {
           name: existing.name,
           dreClassification: existing.dreClassification,
+          colorToken: existing.colorToken,
+          iconName: existing.iconName,
+          sortOrder: existing.sortOrder,
           isActive: existing.isActive,
         },
         afterState: {
-          name: updated[0].name,
-          dreClassification: updated[0].dreClassification,
-          isActive: updated[0].isActive,
+          name: updated.name,
+          dreClassification: updated.dreClassification,
+          colorToken: updated.colorToken,
+          iconName: updated.iconName,
+          sortOrder: updated.sortOrder,
+          isActive: updated.isActive,
+        },
+        metadata: {
+          ...(cascadedChildIds.length > 0 ? { cascadedChildIds } : {}),
+          ...(reactivatedParentId ? { reactivatedParentId } : {}),
         },
       });
 
-      return toCategoryDto(updated[0]);
+      const usageMap = await computeCategoryUsageCountsInTx(tx, contextId);
+      return toCategoryDto(
+        updated,
+        usageMap.get(updated.id) ?? emptyUsageBreakdown(),
+      );
     });
+  }
+
+  async reorderCategories(
+    organizationId: string,
+    userId: string,
+    contextId: string,
+    input: ReorderCategoriesRequest,
+  ): Promise<ReorderCategoriesResponse> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      await this.authz.requireContextPermission(
+        tx,
+        contextId,
+        "category:manage",
+      );
+      const ctx = await this.findContextOrThrow(tx, contextId);
+      if (ctx.status !== "ACTIVE") {
+        throw new DomainInvariantError(
+          "Contextos arquivados não permitem reordenar categorias.",
+          "CONTEXT_ARCHIVED",
+        );
+      }
+
+      const requestedIds = [...new Set(input.items.map((i) => i.categoryId))];
+      const existingRows = await tx.db
+        .select({ id: categories.id })
+        .from(categories)
+        .where(
+          and(
+            eq(categories.organizationId, tx.organizationId),
+            eq(categories.contextId, contextId),
+            inArray(categories.id, requestedIds),
+          ),
+        )
+        .orderBy(categories.id)
+        .for("update");
+
+      const foundIds = new Set(existingRows.map((r) => r.id));
+      for (const id of requestedIds) {
+        if (!foundIds.has(id)) {
+          await this.audit.recordSecurityEvent({
+            organizationId: tx.organizationId,
+            actorUserId: tx.userId,
+            action: "ANOMALOUS_RESOURCE_ACCESS",
+            entityType: "category",
+            entityId: id,
+          });
+          throw new ResourceNotFoundError(
+            "Uma ou mais categorias informadas não pertencem a este contexto.",
+          );
+        }
+      }
+
+      const now = this.clock.now();
+      for (const item of input.items) {
+        await tx.db
+          .update(categories)
+          .set({ sortOrder: item.sortOrder, updatedAt: now })
+          .where(
+            and(
+              eq(categories.id, item.categoryId),
+              eq(categories.organizationId, tx.organizationId),
+              eq(categories.contextId, contextId),
+            ),
+          );
+      }
+
+      await this.audit.log(tx, {
+        contextId,
+        action: "CATEGORIES_REORDERED",
+        entityType: "financial_context",
+        entityId: contextId,
+        afterState: { items: input.items },
+      });
+
+      return { updatedCount: input.items.length };
+    });
+  }
+
+  async reparentCategory(
+    organizationId: string,
+    userId: string,
+    contextId: string,
+    categoryId: string,
+    targetParentId: string | null,
+  ): Promise<ReparentCategoryResponse> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      await this.authz.requireContextPermission(
+        tx,
+        contextId,
+        "category:manage",
+      );
+      const ctx = await this.findContextOrThrow(tx, contextId);
+      if (ctx.status !== "ACTIVE") {
+        throw new DomainInvariantError(
+          "Contextos arquivados não permitem reorganizar categorias.",
+          "CONTEXT_ARCHIVED",
+        );
+      }
+
+      // Deterministic lock ordering when targetParentId !== null
+      let existing: typeof categories.$inferSelect;
+      let targetParent: typeof categories.$inferSelect | undefined;
+
+      if (targetParentId === null) {
+        existing = await this.lockCategoryInContextOrThrow(
+          tx,
+          contextId,
+          categoryId,
+        );
+      } else {
+        if (targetParentId === categoryId) {
+          throw new DomainInvariantError(
+            "Uma categoria não pode ser subcategoria de si mesma.",
+            "CATEGORY_MAX_DEPTH_EXCEEDED",
+          );
+        }
+        const idsToLock = [categoryId, targetParentId].sort();
+        const first = await this.lockCategoryInContextOrThrow(
+          tx,
+          contextId,
+          idsToLock[0],
+        );
+        const second = await this.lockCategoryInContextOrThrow(
+          tx,
+          contextId,
+          idsToLock[1],
+        );
+        existing = first.id === categoryId ? first : second;
+        targetParent = first.id === targetParentId ? first : second;
+      }
+
+      if (existing.systemCode !== null) {
+        throw new DomainInvariantError(
+          `A categoria padrão do sistema "${existing.name}" não pode ter sua hierarquia alterada.`,
+          "SYSTEM_CATEGORY_IMMUTABLE",
+        );
+      }
+
+      const oldParentId = existing.parentId;
+      if (oldParentId === targetParentId) {
+        const usageMap = await computeCategoryUsageCountsInTx(tx, contextId);
+        return {
+          category: toCategoryDto(
+            existing,
+            usageMap.get(existing.id) ?? emptyUsageBreakdown(),
+          ),
+          migratedCounts: emptyMutationCounts(),
+          closedCycleLinksUpdatedCount: 0,
+        };
+      }
+
+      if (targetParent) {
+        if (targetParent.parentId !== null) {
+          throw new DomainInvariantError(
+            "O sistema organiza categorias em no máximo 2 níveis (Categoria Pai e Subcategoria). Não é possível mover abaixo de outra subcategoria.",
+            "CATEGORY_MAX_DEPTH_EXCEEDED",
+          );
+        }
+        if (targetParent.nature !== existing.nature) {
+          throw new DomainInvariantError(
+            "Só é possível mover ou rebaixar para uma categoria pai da mesma natureza (Receita com Receita ou Despesa com Despesa).",
+            "CATEGORY_NATURE_MISMATCH",
+          );
+        }
+        if (!targetParent.isActive) {
+          throw new DomainInvariantError(
+            `A categoria pai de destino "${targetParent.name}" está inativa. Reative-a antes de mover subcategorias para ela.`,
+            "CATEGORY_INACTIVE_PARENT",
+          );
+        }
+        if (oldParentId === null) {
+          const childRows = await tx.db
+            .select({ id: categories.id })
+            .from(categories)
+            .where(
+              and(
+                eq(categories.organizationId, tx.organizationId),
+                eq(categories.contextId, contextId),
+                eq(categories.parentId, existing.id),
+              ),
+            )
+            .for("update");
+          if (childRows.length > 0) {
+            throw new DomainInvariantError(
+              `A categoria "${existing.name}" possui ${childRows.length} subcategoria(s) filha(s) e não pode ser rebaixada. O sistema permite no máximo 2 níveis.`,
+              "CATEGORY_MAX_DEPTH_EXCEEDED",
+            );
+          }
+        }
+      }
+
+      await this.assertCategoryNameUniqueInTx(tx, {
+        contextId,
+        parentId: targetParentId,
+        nature: existing.nature,
+        name: existing.name,
+        excludeCategoryId: existing.id,
+      });
+
+      const now = this.clock.now();
+      const closedInfo = await loadClosedCycleContextInfoInTx(tx, contextId);
+
+      // Update categories.parent_id FIRST so Stage 8 trigger `enforce_indexed_target_is_income()`
+      // validates the updated parent relationship on indexed tables.
+      const [updated] = await tx.db
+        .update(categories)
+        .set({
+          parentId: targetParentId,
+          colorToken: targetParentId !== null ? null : existing.colorToken,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(categories.id, existing.id),
+            eq(categories.organizationId, tx.organizationId),
+            eq(categories.contextId, contextId),
+          ),
+        )
+        .returning();
+
+      const cascadeResult = await cascadeReparentLinksInTx({
+        tx,
+        contextId,
+        nodeId: existing.id,
+        oldParentId,
+        newParentId: targetParentId,
+        closedInfo,
+        now,
+      });
+
+      if (
+        existing.nature === "INCOME" &&
+        this.revenueIndexationPort &&
+        cascadeResult.affectedIncomeMonths.length > 0
+      ) {
+        const scopes: RevenueAffectedScope[] = [];
+        const scopeCatIds = new Set<string>([existing.id]);
+        if (oldParentId) scopeCatIds.add(oldParentId);
+        if (targetParentId) scopeCatIds.add(targetParentId);
+
+        for (const ym of cascadeResult.affectedIncomeMonths) {
+          for (const catId of scopeCatIds) {
+            scopes.push({
+              contextId,
+              yearMonth: ym,
+              categoryId: catId,
+            });
+          }
+        }
+        await this.revenueIndexationPort.recalculateForRevenueMutationInTx(
+          tx,
+          scopes,
+        );
+      }
+
+      await this.audit.log(tx, {
+        contextId,
+        action: "CATEGORY_REPARENTED",
+        entityType: "category",
+        entityId: existing.id,
+        beforeState: { parentId: oldParentId },
+        afterState: { parentId: targetParentId },
+        metadata: {
+          migratedCounts: cascadeResult.migratedCounts,
+          closedCycleLinksUpdatedCount:
+            cascadeResult.closedCycleLinksUpdatedCount,
+        },
+      });
+
+      const usageMap = await computeCategoryUsageCountsInTx(tx, contextId);
+      return {
+        category: toCategoryDto(
+          updated,
+          usageMap.get(updated.id) ?? emptyUsageBreakdown(),
+        ),
+        migratedCounts: cascadeResult.migratedCounts,
+        closedCycleLinksUpdatedCount:
+          cascadeResult.closedCycleLinksUpdatedCount,
+      };
+    });
+  }
+
+  async deleteCategory(
+    organizationId: string,
+    userId: string,
+    contextId: string,
+    categoryId: string,
+  ): Promise<void> {
+    await this.uow.withTenant(organizationId, userId, async (tx) => {
+      await this.authz.requireContextPermission(
+        tx,
+        contextId,
+        "category:manage",
+      );
+      const ctx = await this.findContextOrThrow(tx, contextId);
+      if (ctx.status !== "ACTIVE") {
+        throw new DomainInvariantError(
+          "Contextos arquivados não permitem excluir categorias.",
+          "CONTEXT_ARCHIVED",
+        );
+      }
+
+      const existing = await this.lockCategoryInContextOrThrow(
+        tx,
+        contextId,
+        categoryId,
+      );
+
+      if (existing.systemCode !== null) {
+        throw new DomainInvariantError(
+          `A categoria padrão do sistema "${existing.name}" é protegida e não pode ser excluída.`,
+          "SYSTEM_CATEGORY_IMMUTABLE",
+        );
+      }
+
+      const usageMap = await computeCategoryUsageCountsInTx(tx, contextId);
+      const usage = usageMap.get(existing.id) ?? emptyUsageBreakdown();
+
+      if (usage.childrenCount > 0) {
+        throw new DomainInvariantError(
+          `Não é possível excluir "${existing.name}" porque ela possui ${usage.childrenCount} subcategoria(s) vinculada(s). Exclua, mova ou mescle as subcategorias antes de excluí-la.`,
+          "CATEGORY_HAS_LINKS",
+        );
+      }
+
+      if (usage.totalLinksCount > 0) {
+        throw new DomainInvariantError(
+          `Não é possível excluir "${existing.name}" porque existem ${usage.totalLinksCount} vínculo(s) ativo(s) ou histórico(s) associado(s). Você pode inativar ou mesclar/substituir para outra categoria.`,
+          "CATEGORY_HAS_LINKS",
+        );
+      }
+
+      await tx.db
+        .delete(categories)
+        .where(
+          and(
+            eq(categories.id, existing.id),
+            eq(categories.organizationId, tx.organizationId),
+            eq(categories.contextId, contextId),
+          ),
+        );
+
+      await this.audit.log(tx, {
+        contextId,
+        action: "CATEGORY_DELETED",
+        entityType: "category",
+        entityId: existing.id,
+        beforeState: {
+          name: existing.name,
+          nature: existing.nature,
+          parentId: existing.parentId,
+          dreClassification: existing.dreClassification,
+        },
+      });
+    });
+  }
+
+  async mergeCategory(
+    organizationId: string,
+    userId: string,
+    contextId: string,
+    sourceCategoryId: string,
+    input: MergeCategoryRequest,
+  ): Promise<MergeCategoryResponse> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      await this.authz.requireContextPermission(
+        tx,
+        contextId,
+        "category:manage",
+      );
+      const ctx = await this.findContextOrThrow(tx, contextId);
+      if (ctx.status !== "ACTIVE") {
+        throw new DomainInvariantError(
+          "Contextos arquivados não permitem mesclar categorias.",
+          "CONTEXT_ARCHIVED",
+        );
+      }
+
+      if (sourceCategoryId === input.targetCategoryId) {
+        throw new DomainInvariantError(
+          "Selecione uma categoria ou subcategoria de destino diferente da origem.",
+        );
+      }
+
+      const sortedIds = [sourceCategoryId, input.targetCategoryId].sort();
+      const lockedA = await this.lockCategoryInContextOrThrow(
+        tx,
+        contextId,
+        sortedIds[0],
+      );
+      const lockedB = await this.lockCategoryInContextOrThrow(
+        tx,
+        contextId,
+        sortedIds[1],
+      );
+      const source = lockedA.id === sourceCategoryId ? lockedA : lockedB;
+      const target = lockedA.id === input.targetCategoryId ? lockedA : lockedB;
+
+      if (source.systemCode !== null) {
+        throw new DomainInvariantError(
+          `A categoria padrão do sistema "${source.name}" não pode ser mesclada para outra categoria.`,
+          "SYSTEM_CATEGORY_IMMUTABLE",
+        );
+      }
+
+      if (!target.isActive) {
+        throw new DomainInvariantError(
+          `A categoria de destino "${target.name}" está inativa. Escolha uma categoria ou subcategoria ativa.`,
+          "CATEGORY_INACTIVE_PARENT",
+        );
+      }
+
+      if (source.nature !== target.nature) {
+        throw new DomainInvariantError(
+          "Só é possível mesclar categorias da mesma natureza (Receita com Receita ou Despesa com Despesa).",
+          "CATEGORY_NATURE_MISMATCH",
+        );
+      }
+
+      const now = this.clock.now();
+      const closedInfo = await loadClosedCycleContextInfoInTx(tx, contextId);
+
+      const children = await tx.db
+        .select()
+        .from(categories)
+        .where(
+          and(
+            eq(categories.organizationId, tx.organizationId),
+            eq(categories.contextId, contextId),
+            eq(categories.parentId, source.id),
+          ),
+        )
+        .orderBy(categories.id)
+        .for("update");
+
+      let totalMigratedCounts = emptyMutationCounts();
+      const allAffectedIncomeMonths = new Set<string>();
+
+      if (children.length > 0) {
+        if (target.parentId !== null) {
+          throw new DomainInvariantError(
+            `Não é possível mesclar "${source.name}" diretamente em uma subcategoria porque ela possui ${children.length} subcategoria(s) filha(s) e o sistema suporta no máximo 2 níveis. Mova ou mescle as subcategorias primeiro.`,
+            "CATEGORY_MAX_DEPTH_EXCEEDED",
+          );
+        }
+        if (input.childSubcategoriesPolicy !== "MOVE_TO_TARGET_PARENT") {
+          throw new DomainInvariantError(
+            `A categoria "${source.name}" possui ${children.length} subcategoria(s) filha(s). Mova ou mescle as subcategorias primeiro, ou confirme a transferência delas para "${target.name}".`,
+            "CATEGORY_HAS_LINKS",
+          );
+        }
+
+        for (const ch of children) {
+          await this.assertCategoryNameUniqueInTx(tx, {
+            contextId,
+            parentId: target.id,
+            nature: ch.nature,
+            name: ch.name,
+            excludeCategoryId: ch.id,
+          });
+        }
+
+        for (const ch of children) {
+          await tx.db
+            .update(categories)
+            .set({
+              parentId: target.id,
+              colorToken: null,
+              updatedAt: now,
+            })
+            .where(
+              and(
+                eq(categories.id, ch.id),
+                eq(categories.organizationId, tx.organizationId),
+                eq(categories.contextId, contextId),
+              ),
+            );
+
+          const reparentChildRes = await cascadeReparentLinksInTx({
+            tx,
+            contextId,
+            nodeId: ch.id,
+            oldParentId: source.id,
+            newParentId: target.id,
+            closedInfo,
+            now,
+          });
+          totalMigratedCounts = addMutationCounts(
+            totalMigratedCounts,
+            reparentChildRes.migratedCounts,
+          );
+          for (const ym of reparentChildRes.affectedIncomeMonths) {
+            allAffectedIncomeMonths.add(ym);
+          }
+        }
+      }
+
+      const destCategoryId = target.parentId ?? target.id;
+      const destSubcategoryId = target.parentId ? target.id : null;
+      const sourceIsSubcategory = source.parentId !== null;
+
+      const closedInspection = await inspectSourceClosedCycleLinksInTx({
+        tx,
+        contextId,
+        sourceId: source.id,
+        sourceIsSubcategory,
+        closedInfo,
+      });
+
+      const closedCyclesPolicy = input.closedCyclesPolicy ??
+        "PRESERVE_CLOSED_AND_ARCHIVE_SOURCE";
+      const afterMergeAction = input.afterMergeAction ?? "ARCHIVE";
+      const migrateClosed = closedCyclesPolicy === "MIGRATE_ALL_WITH_OVERRIDE";
+
+      if (!migrateClosed) {
+        if (
+          closedInspection.closedLinksCount > 0 &&
+          afterMergeAction === "DELETE"
+        ) {
+          throw new DomainInvariantError(
+            `Existem ${closedInspection.closedLinksCount} registro(s) preservado(s) em ciclos anuais fechados vinculados a "${source.name}". Para manter o histórico íntegro, arquive a categoria de origem ou solicite migração integral com justificativa.`,
+            "CLOSED_CYCLE_MODIFICATION_DENIED",
+          );
+        }
+      } else if (closedInspection.impactedClosedYears.length > 0) {
+        if (!this.closedCycleGuard) {
+          throw new DomainInvariantError(
+            "Guarda de ciclos fechados indisponível para autorizar intervenção excepcional.",
+            "CLOSED_CYCLE_MODIFICATION_DENIED",
+          );
+        }
+        for (const year of closedInspection.impactedClosedYears) {
+          await this.closedCycleGuard.assertPeriodWritable(tx, {
+            contextId,
+            competenceDate: `${year}-01-01`,
+            overrideReason: input.closedCycleOverrideReason,
+            entityType: "category",
+            entityId: source.id,
+            actionSummary:
+              `Mesclagem de categoria "${source.name}" para "${target.name}"`,
+            beforeState: {
+              sourceCategoryId: source.id,
+              sourceName: source.name,
+            },
+            afterState: {
+              targetCategoryId: target.id,
+              targetName: target.name,
+            },
+          });
+        }
+      }
+
+      const directMergeRes = await cascadeMergeDirectLinksInTx({
+        tx,
+        contextId,
+        sourceId: source.id,
+        sourceIsSubcategory,
+        destCategoryId,
+        destSubcategoryId,
+        destTargetId: target.id,
+        migrateClosed,
+        closedInfo,
+        now,
+      });
+
+      totalMigratedCounts = addMutationCounts(
+        totalMigratedCounts,
+        directMergeRes.migratedCounts,
+      );
+      for (const ym of directMergeRes.affectedIncomeMonths) {
+        allAffectedIncomeMonths.add(ym);
+      }
+
+      const preservedClosedCycleLinksCount = migrateClosed
+        ? 0
+        : closedInspection.closedLinksCount;
+
+      let sourceOutcome: "ARCHIVED" | "DELETED";
+      if (afterMergeAction === "DELETE") {
+        await tx.db
+          .delete(categories)
+          .where(
+            and(
+              eq(categories.id, source.id),
+              eq(categories.organizationId, tx.organizationId),
+              eq(categories.contextId, contextId),
+            ),
+          );
+        sourceOutcome = "DELETED";
+      } else {
+        await tx.db
+          .update(categories)
+          .set({ isActive: false, updatedAt: now })
+          .where(
+            and(
+              eq(categories.id, source.id),
+              eq(categories.organizationId, tx.organizationId),
+              eq(categories.contextId, contextId),
+            ),
+          );
+        sourceOutcome = "ARCHIVED";
+      }
+
+      if (
+        source.nature === "INCOME" &&
+        this.revenueIndexationPort &&
+        allAffectedIncomeMonths.size > 0
+      ) {
+        const scopeCatIds = new Set<string>([
+          destCategoryId,
+          source.parentId ?? source.id,
+        ]);
+        const scopes: RevenueAffectedScope[] = [];
+        for (const ym of allAffectedIncomeMonths) {
+          for (const catId of scopeCatIds) {
+            scopes.push({
+              contextId,
+              yearMonth: ym,
+              categoryId: catId,
+            });
+          }
+        }
+        await this.revenueIndexationPort.recalculateForRevenueMutationInTx(
+          tx,
+          scopes,
+        );
+      }
+
+      await this.audit.log(tx, {
+        contextId,
+        action: "CATEGORY_MERGED",
+        entityType: "category",
+        entityId: target.id,
+        beforeState: {
+          sourceId: source.id,
+          sourceName: source.name,
+          targetId: target.id,
+          targetName: target.name,
+        },
+        afterState: {
+          mergedIntoCategoryId: target.id,
+          sourceOutcome,
+        },
+        metadata: {
+          sourceId: source.id,
+          sourceName: source.name,
+          targetId: target.id,
+          targetName: target.name,
+          closedCyclesPolicy,
+          afterMergeAction,
+          preservedClosedCycleLinksCount,
+          migratedCounts: totalMigratedCounts,
+        },
+      });
+
+      return {
+        mergedIntoCategoryId: target.id,
+        sourceOutcome,
+        preservedClosedCycleLinksCount,
+        migratedCounts: totalMigratedCounts,
+      };
+    });
+  }
+
+  private async lockCategoryInContextOrThrow(
+    tx: TenantTransaction,
+    contextId: string,
+    categoryId: string,
+  ): Promise<typeof categories.$inferSelect> {
+    const rows = await tx.db
+      .select()
+      .from(categories)
+      .where(
+        and(
+          eq(categories.id, categoryId),
+          eq(categories.organizationId, tx.organizationId),
+          eq(categories.contextId, contextId),
+        ),
+      )
+      .for("update");
+
+    if (!rows[0]) {
+      await this.audit.recordSecurityEvent({
+        organizationId: tx.organizationId,
+        actorUserId: tx.userId,
+        action: "ANOMALOUS_RESOURCE_ACCESS",
+        entityType: "category",
+        entityId: categoryId,
+      });
+      throw new ResourceNotFoundError("Categoria não encontrada.");
+    }
+    return rows[0];
+  }
+
+  private async assertCategoryNameUniqueInTx(
+    tx: TenantTransaction,
+    params: {
+      contextId: string;
+      parentId: string | null;
+      nature: string;
+      name: string;
+      excludeCategoryId?: string;
+    },
+  ): Promise<void> {
+    const conds = [
+      eq(categories.organizationId, tx.organizationId),
+      eq(categories.contextId, params.contextId),
+      eq(categories.nature, params.nature),
+      params.parentId === null
+        ? isNull(categories.parentId)
+        : eq(categories.parentId, params.parentId),
+      sql`lower(${categories.name}) = lower(${params.name})`,
+    ];
+    if (params.excludeCategoryId) {
+      conds.push(ne(categories.id, params.excludeCategoryId));
+    }
+
+    const dup = await tx.db
+      .select({ id: categories.id })
+      .from(categories)
+      .where(and(...conds))
+      .limit(1);
+
+    if (dup.length > 0) {
+      throw new DuplicateResourceError(
+        `Já existe ${
+          params.parentId ? "uma subcategoria" : "uma categoria"
+        } com o nome "${params.name}" neste nível.`,
+      );
+    }
   }
 
   // =========================================================================
@@ -1110,6 +2141,13 @@ export class OrganizationModuleService {
       .limit(1);
 
     if (!rows[0]) {
+      await this.audit.recordSecurityEvent({
+        organizationId: tx.organizationId,
+        actorUserId: tx.userId,
+        action: "ANOMALOUS_RESOURCE_ACCESS",
+        entityType: "financial_context",
+        entityId: contextId,
+      });
       throw new ResourceNotFoundError("Contexto financeiro não encontrado.");
     }
     return rows[0];

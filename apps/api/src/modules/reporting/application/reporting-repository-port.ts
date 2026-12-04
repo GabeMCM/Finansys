@@ -71,6 +71,7 @@ export interface ReportingRawBudgetRow {
   readonly year: number;
   readonly monthNumber: number;
   readonly categoryId: string;
+  readonly subcategoryId: string | null;
   readonly currencyCode: string;
   readonly confirmedAmountMinor: bigint;
 }

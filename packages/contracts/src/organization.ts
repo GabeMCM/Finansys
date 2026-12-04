@@ -304,7 +304,73 @@ export type ConsolidatedContextsSummaryDto = z.infer<
   typeof ConsolidatedContextsSummaryDtoSchema
 >;
 
-// Categories
+// Categories (Etapa 9 — TASK-008)
+const booleanQueryParam = (defaultVal: boolean) =>
+  z.preprocess(
+    (v) => (v === "false" ? false : v === "true" ? true : v),
+    z.boolean(),
+  ).optional().default(defaultVal);
+
+export const CategoryColorTokenSchema = z.enum([
+  "slate",
+  "cobalt",
+  "teal",
+  "emerald",
+  "olive",
+  "amber",
+  "terracotta",
+  "rose",
+  "plum",
+  "graphite",
+]);
+export type CategoryColorToken = z.infer<typeof CategoryColorTokenSchema>;
+
+export const CategoryIconNameSchema = z.enum([
+  "home",
+  "utensils",
+  "car",
+  "heart-pulse",
+  "graduation-cap",
+  "zap",
+  "gamepad-2",
+  "briefcase",
+  "shopping-bag",
+  "wallet",
+  "landmark",
+  "piggy-bank",
+  "plane",
+  "paw-print",
+  "wrench",
+  "repeat",
+  "receipt",
+  "tag",
+  "percent",
+  "shield-check",
+]);
+export type CategoryIconName = z.infer<typeof CategoryIconNameSchema>;
+
+export const CategoryUsageBreakdownDtoSchema = z.object({
+  directLinksCount: z.number().int().nonnegative(),
+  totalLinksCount: z.number().int().nonnegative(),
+  childrenCount: z.number().int().nonnegative(),
+  activeChildrenCount: z.number().int().nonnegative(),
+  closedCycleLinksCount: z.number().int().nonnegative(),
+  entriesCount: z.number().int().nonnegative(),
+  recurrencesCount: z.number().int().nonnegative(),
+  commitmentsCount: z.number().int().nonnegative(),
+  cardPurchasesCount: z.number().int().nonnegative(),
+  cardInvoiceItemsCount: z.number().int().nonnegative(),
+  budgetsCount: z.number().int().nonnegative(),
+  simulationsCount: z.number().int().nonnegative(),
+  indexedReferencesCount: z.number().int().nonnegative(),
+});
+export type CategoryUsageBreakdownDto = z.infer<
+  typeof CategoryUsageBreakdownDtoSchema
+>;
+
+export const CategoryUsageCountsDtoSchema = CategoryUsageBreakdownDtoSchema;
+export type CategoryUsageCountsDto = CategoryUsageBreakdownDto;
+
 export const CategoryDtoSchema = z.object({
   id: UuidSchema,
   organizationId: UuidSchema,
@@ -313,8 +379,12 @@ export const CategoryDtoSchema = z.object({
   name: z.string(),
   nature: CategoryNatureSchema,
   dreClassification: DreClassificationSchema.nullable().optional(),
+  colorToken: CategoryColorTokenSchema.nullable().optional(),
+  iconName: CategoryIconNameSchema.nullable().optional(),
+  sortOrder: z.number().int().nonnegative().optional(),
   systemCode: z.string().nullable(),
   isActive: z.boolean(),
+  usageCounts: CategoryUsageBreakdownDtoSchema.optional(),
   createdAt: IsoTimestampSchema,
   updatedAt: IsoTimestampSchema,
 });
@@ -322,7 +392,10 @@ export type CategoryDto = z.infer<typeof CategoryDtoSchema>;
 
 export const ListCategoriesQuerySchema = z.object({
   nature: CategoryNatureSchema.optional(),
-  includeInactive: z.coerce.boolean().optional().default(false),
+  includeInactive: booleanQueryParam(false),
+  includeUsageCounts: booleanQueryParam(true),
+  search: z.string().trim().max(100).optional(),
+  dreClassification: DreClassificationSchema.optional(),
 });
 export type ListCategoriesQuery = z.infer<typeof ListCategoriesQuerySchema>;
 
@@ -331,15 +404,119 @@ export const CreateCategoryRequestSchema = z.object({
   nature: CategoryNatureSchema,
   parentId: UuidSchema.nullable().optional(),
   dreClassification: DreClassificationSchema.nullable().optional(),
+  colorToken: CategoryColorTokenSchema.nullable().optional(),
+  iconName: CategoryIconNameSchema.nullable().optional(),
+  sortOrder: z.number().int().nonnegative().max(100000).optional(),
 });
 export type CreateCategoryRequest = z.infer<typeof CreateCategoryRequestSchema>;
 
 export const UpdateCategoryRequestSchema = z.object({
   name: z.string().trim().min(1).max(100).optional(),
   dreClassification: DreClassificationSchema.nullable().optional(),
+  colorToken: CategoryColorTokenSchema.nullable().optional(),
+  iconName: CategoryIconNameSchema.nullable().optional(),
+  sortOrder: z.number().int().nonnegative().max(100000).optional(),
   isActive: z.boolean().optional(),
+  cascadeInactive: z.boolean().optional(),
+  reactivateParent: z.boolean().optional(),
+  propagateDreToChildren: z.boolean().optional(),
 });
 export type UpdateCategoryRequest = z.infer<typeof UpdateCategoryRequestSchema>;
+
+export const ReorderCategoriesRequestSchema = z.object({
+  items: z.array(
+    z.object({
+      categoryId: UuidSchema,
+      sortOrder: z.number().int().nonnegative().max(100000),
+    }),
+  ).min(1).max(500),
+});
+export type ReorderCategoriesRequest = z.infer<
+  typeof ReorderCategoriesRequestSchema
+>;
+
+export const ReorderCategoriesResponseSchema = z.object({
+  updatedCount: z.number().int().nonnegative(),
+});
+export type ReorderCategoriesResponse = z.infer<
+  typeof ReorderCategoriesResponseSchema
+>;
+
+export const CategoryMutationCountsDtoSchema = z.object({
+  entries: z.number().int().nonnegative(),
+  recurrences: z.number().int().nonnegative(),
+  commitments: z.number().int().nonnegative(),
+  cardPurchases: z.number().int().nonnegative(),
+  cardInvoiceItems: z.number().int().nonnegative(),
+  budgets: z.number().int().nonnegative(),
+  simulations: z.number().int().nonnegative(),
+  indexedReferences: z.number().int().nonnegative(),
+});
+export type CategoryMutationCountsDto = z.infer<
+  typeof CategoryMutationCountsDtoSchema
+>;
+
+export const ReparentCategoryRequestSchema = z.object({
+  targetParentId: UuidSchema.nullable(),
+});
+export type ReparentCategoryRequest = z.infer<
+  typeof ReparentCategoryRequestSchema
+>;
+
+export const ReparentCategoryResponseSchema = z.object({
+  category: CategoryDtoSchema,
+  migratedCounts: CategoryMutationCountsDtoSchema,
+  closedCycleLinksUpdatedCount: z.number().int().nonnegative(),
+});
+export type ReparentCategoryResponse = z.infer<
+  typeof ReparentCategoryResponseSchema
+>;
+
+export const MergeClosedCyclesPolicySchema = z.enum([
+  "PRESERVE_CLOSED_AND_ARCHIVE_SOURCE",
+  "MIGRATE_ALL_WITH_OVERRIDE",
+]);
+export type MergeClosedCyclesPolicy = z.infer<
+  typeof MergeClosedCyclesPolicySchema
+>;
+
+export const MergeAfterActionSchema = z.enum(["ARCHIVE", "DELETE"]);
+export type MergeAfterAction = z.infer<typeof MergeAfterActionSchema>;
+
+export const MergeChildSubcategoriesPolicySchema = z.enum([
+  "BLOCK_IF_HAS_CHILDREN",
+  "MOVE_TO_TARGET_PARENT",
+]);
+export type MergeChildSubcategoriesPolicy = z.infer<
+  typeof MergeChildSubcategoriesPolicySchema
+>;
+
+export const MergeCategoryRequestSchema = z.object({
+  targetCategoryId: UuidSchema,
+  afterMergeAction: MergeAfterActionSchema.optional().default("ARCHIVE"),
+  closedCyclesPolicy: MergeClosedCyclesPolicySchema.optional().default(
+    "PRESERVE_CLOSED_AND_ARCHIVE_SOURCE",
+  ),
+  closedCycleOverrideReason: z.string().trim().min(5).max(500).optional(),
+  childSubcategoriesPolicy: MergeChildSubcategoriesPolicySchema.optional()
+    .default("BLOCK_IF_HAS_CHILDREN"),
+});
+export type MergeCategoryRequest = z.infer<typeof MergeCategoryRequestSchema>;
+
+export const MergeCategoryResponseSchema = z.object({
+  mergedIntoCategoryId: UuidSchema,
+  sourceOutcome: z.enum(["ARCHIVED", "DELETED"]),
+  preservedClosedCycleLinksCount: z.number().int().nonnegative(),
+  migratedCounts: CategoryMutationCountsDtoSchema,
+});
+export type MergeCategoryResponse = z.infer<typeof MergeCategoryResponseSchema>;
+
+export const DeleteCategoryResponseSchema = z.object({
+  deletedCategoryId: UuidSchema,
+});
+export type DeleteCategoryResponse = z.infer<
+  typeof DeleteCategoryResponseSchema
+>;
 
 // Cost Centers (Etapa 6 - PD-02 opcional)
 export const CostCenterDtoSchema = z.object({

@@ -33,6 +33,7 @@ import { CashFlowPage } from "@/features/reporting/CashFlowPage.tsx";
 import { ConsolidatedAnalyticsPage } from "@/features/reporting/ConsolidatedAnalyticsPage.tsx";
 import { DreReportPage } from "@/features/reporting/DreReportPage.tsx";
 import { ExecutiveDashboardPage } from "@/features/reporting/ExecutiveDashboardPage.tsx";
+import { CategoriesPage } from "@/features/settings/CategoriesPage.tsx";
 import { ContextsCategoriesPage } from "@/features/settings/ContextsCategoriesPage.tsx";
 import { CostCentersPage } from "@/features/settings/CostCentersPage.tsx";
 import { ProfileSettingsPage } from "@/features/settings/ProfileSettingsPage.tsx";
@@ -116,11 +117,10 @@ function AuthenticatedRoutes() {
     page = <TransfersPage />;
   } else if (pathname === "/currencies") {
     page = <CurrenciesPage />;
-  } else if (
-    pathname === "/settings/contexts" ||
-    pathname === "/settings/categories"
-  ) {
+  } else if (pathname === "/settings/contexts") {
     page = <ContextsCategoriesPage />;
+  } else if (pathname === "/settings/categories") {
+    page = <CategoriesPage />;
   } else if (pathname === "/settings/cost-centers") {
     page = <CostCentersPage />;
   } else if (pathname === "/settings/team") {

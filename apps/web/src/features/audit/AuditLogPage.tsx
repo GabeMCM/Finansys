@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Lock, ShieldCheck } from "lucide-react";
 import type { AuditLogDto } from "@finance/contracts";
 import { useFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
+import { CATEGORY_ICON_OPTIONS } from "@/features/settings/categoryVisuals.tsx";
 import { auditApi } from "@/shared/api/services.ts";
 import {
   humanizeAuditAction,
@@ -150,6 +151,20 @@ const STATE_KEY_LABELS: Record<string, string> = {
   theoreticalAmountMinor: "Novo valor calculado",
   differenceMinor: "Diferença apurada",
   resolutionNotes: "Observação da resolução",
+  // Gestão de Categorias e Subcategorias (Etapa 9)
+  colorToken: "Cor identificadora",
+  iconName: "Ícone",
+  sortOrder: "Ordem de exibição",
+  cascadeInactive: "Arquivamento em cascata",
+  reactivateParent: "Reativação da categoria pai",
+  propagateDreToChildren: "Atualização automática nas subcategorias",
+  sourceName: "Categoria de origem",
+  targetName: "Categoria de destino",
+  afterMergeAction: "Ação após transferência",
+  sourceOutcome: "Situação final da origem",
+  closedCyclesPolicy: "Tratamento de ciclos fechados",
+  preservedClosedCycleLinksCount: "Vínculos preservados em ciclos fechados",
+  closedCycleLinksUpdatedCount: "Vínculos atualizados em ciclos fechados",
 };
 
 const ENUM_VALUE_LABELS: Record<string, string> = {
@@ -292,6 +307,26 @@ const ENUM_VALUE_LABELS: Record<string, string> = {
   DISMISSED: "Dispensada",
   AUTO_RESOLVED: "Resolvida automaticamente",
   REVENUE_INDEXED_FORMULA: "Calculado por regra percentual sobre receita",
+  // Gestão de Categorias e Subcategorias (Etapa 9)
+  ARCHIVE: "Arquivar origem",
+  DELETE: "Excluir origem definitivamente",
+  DELETED: "Excluída definitivamente",
+  PRESERVE_CLOSED_AND_ARCHIVE_SOURCE: "Preservar ciclos fechados intactos",
+  MIGRATE_ALL_WITH_OVERRIDE: "Migrar histórico integral (incluindo ciclos fechados)",
+  MOVE_TO_TARGET_PARENT: "Mover subcategorias para a categoria de destino",
+  slate: "Ardósia",
+  cobalt: "Azul Cobalto",
+  teal: "Azul Petróleo",
+  emerald: "Verde Sálvia",
+  olive: "Verde Oliva",
+  amber: "Ocre Âmbar",
+  terracotta: "Terracota",
+  rose: "Vinho Rosé",
+  plum: "Ameixa",
+  graphite: "Grafite",
+  ...Object.fromEntries(
+    CATEGORY_ICON_OPTIONS.map((opt) => [opt.value, opt.label]),
+  ),
 };
 
 function formatAuditValue(

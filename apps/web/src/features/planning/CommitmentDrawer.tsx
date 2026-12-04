@@ -24,6 +24,10 @@ import {
   todayCivilDate,
 } from "@/shared/money/moneyFormatters.ts";
 import { Button } from "@/shared/ui/Button.tsx";
+import {
+  CategorySubcategorySelector,
+  useMergedInlineCategories,
+} from "@/shared/ui/CategorySubcategorySelector.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 
@@ -104,19 +108,19 @@ export function CommitmentDrawer({
     [accounts],
   );
 
+  const {
+    categories: mergedCategories,
+    registerCreatedCategory: registerCreatedCommitmentCategory,
+  } = useMergedInlineCategories(categories);
+
   const filteredCategories = useMemo(() => {
     const nature = direction === "RECEIVABLE" ? "INCOME" : "EXPENSE";
-    return categories.filter((c) => c.isActive && c.nature === nature);
-  }, [categories, direction]);
+    return mergedCategories.filter((c) => c.isActive && c.nature === nature);
+  }, [mergedCategories, direction]);
 
   const parentCategories = useMemo(
     () => filteredCategories.filter((c) => !c.parentId),
     [filteredCategories],
-  );
-
-  const subcategories = useMemo(
-    () => filteredCategories.filter((c) => c.parentId === categoryId),
-    [filteredCategories, categoryId],
   );
 
   useEffect(() => {
@@ -558,77 +562,47 @@ export function CommitmentDrawer({
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label
-              htmlFor="comm-cat"
-              className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-            >
-              Categoria <span className="text-[var(--semantic-expense)]">*</span>
-            </label>
-            <select
-              id="comm-cat"
-              value={categoryId}
-              onChange={(e) => {
-                setCategoryId(e.target.value);
-                setSubcategoryId("");
-              }}
-              className="ledger-input text-[13px]"
-            >
-              {parentCategories.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
+        <CategorySubcategorySelector
+          contextId={context.id}
+          contextName={context.name}
+          nature={direction === "RECEIVABLE" ? "INCOME" : "EXPENSE"}
+          categories={mergedCategories}
+          categoryId={categoryId}
+          subcategoryId={subcategoryId}
+          onChangeCategoryId={(nextId) => {
+            setCategoryId(nextId);
+            setSubcategoryId("");
+          }}
+          onChangeSubcategoryId={setSubcategoryId}
+          onCategoryCreated={registerCreatedCommitmentCategory}
+          categorySelectId="comm-cat"
+          subcategorySelectId="comm-subcat"
+          categoryLabel="Categoria"
+          subcategoryLabel="Subcategoria (opcional)"
+          emptySubcategoryOptionLabel="Nenhuma"
+        />
 
-          <div>
-            <label
-              htmlFor="comm-acc"
-              className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-            >
-              Conta prevista (opcional)
-            </label>
-            <select
-              id="comm-acc"
-              value={expectedAccountId}
-              onChange={(e) => setExpectedAccountId(e.target.value)}
-              className="ledger-input text-[13px]"
-            >
-              <option value="">Definir no pagamento</option>
-              {activeAccounts.map((acc) => (
-                <option key={acc.id} value={acc.id}>
-                  {acc.name} ({acc.currencyCode})
-                </option>
-              ))}
-            </select>
-          </div>
+        <div>
+          <label
+            htmlFor="comm-acc"
+            className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
+          >
+            Conta prevista (opcional)
+          </label>
+          <select
+            id="comm-acc"
+            value={expectedAccountId}
+            onChange={(e) => setExpectedAccountId(e.target.value)}
+            className="ledger-input text-[13px]"
+          >
+            <option value="">Definir no pagamento</option>
+            {activeAccounts.map((acc) => (
+              <option key={acc.id} value={acc.id}>
+                {acc.name} ({acc.currencyCode})
+              </option>
+            ))}
+          </select>
         </div>
-
-        {subcategories.length > 0 && (
-          <div>
-            <label
-              htmlFor="comm-subcat"
-              className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
-            >
-              Subcategoria (opcional)
-            </label>
-            <select
-              id="comm-subcat"
-              value={subcategoryId}
-              onChange={(e) => setSubcategoryId(e.target.value)}
-              className="ledger-input text-[13px]"
-            >
-              <option value="">Nenhuma</option>
-              {subcategories.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>

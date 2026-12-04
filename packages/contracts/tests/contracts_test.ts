@@ -2,20 +2,29 @@ import { assertEquals, assertThrows } from "@std/assert";
 import { z } from "zod";
 import {
   ApiErrorResponseSchema,
+  CategoryColorTokenSchema,
+  CategoryDtoSchema,
+  CategoryIconNameSchema,
   CivilDateSchema,
   ConfirmReconciliationRequestSchema,
   ConvertCurrencyRequestSchema,
+  CreateCategoryRequestSchema,
   CreateCustomExchangeRateRequestSchema,
   CreateEntryRequestSchema,
   createPaginatedEnvelopeSchema,
   CreateRecurrenceRequestSchema,
   createSuccessEnvelopeSchema,
   CreateTransferRequestSchema,
+  ListCategoriesQuerySchema,
+  MergeCategoryRequestSchema,
   PERMISSION_CODES,
   PreviewIndexedExpenseRequestSchema,
   RegisterRequestSchema,
+  ReorderCategoriesRequestSchema,
+  ReparentCategoryRequestSchema,
   ROLE_PERMISSION_TEMPLATES,
   SettleEntryRequestSchema,
+  UpdateCategoryRequestSchema,
 } from "../src/index.ts";
 
 const VALID_UUID_1 = "01937b50-1111-7000-8000-000000000001";
@@ -253,4 +262,77 @@ Deno.test("TASK-007 indexed expense schemas enforce INCOME-only expense indexati
       },
     })
   );
+});
+
+Deno.test("TASK-008 category management schemas validate colors, icons, boolean query flags, reorder, reparent, and merge", () => {
+  assertEquals(CategoryColorTokenSchema.parse("teal"), "teal");
+  assertThrows(() => CategoryColorTokenSchema.parse("#00FF00"));
+
+  assertEquals(CategoryIconNameSchema.parse("home"), "home");
+  assertThrows(() => CategoryIconNameSchema.parse("unknown-icon"));
+
+  // Explicit false string query param MUST NOT coerce to true!
+  const qFalse = ListCategoriesQuerySchema.parse({
+    includeUsageCounts: "false",
+    includeInactive: "false",
+  });
+  assertEquals(qFalse.includeUsageCounts, false);
+  assertEquals(qFalse.includeInactive, false);
+
+  const qDefault = ListCategoriesQuerySchema.parse({});
+  assertEquals(qDefault.includeUsageCounts, true);
+  assertEquals(qDefault.includeInactive, false);
+
+  const created = CreateCategoryRequestSchema.parse({
+    name: "  Moradia  ",
+    nature: "EXPENSE",
+    colorToken: "teal",
+    iconName: "home",
+    sortOrder: 1,
+  });
+  assertEquals(created.name, "Moradia");
+
+  const updated = UpdateCategoryRequestSchema.parse({
+    isActive: false,
+    cascadeInactive: true,
+    propagateDreToChildren: false,
+  });
+  assertEquals(updated.cascadeInactive, true);
+
+  const reordered = ReorderCategoriesRequestSchema.parse({
+    items: [{ categoryId: VALID_UUID_1, sortOrder: 2 }],
+  });
+  assertEquals(reordered.items[0].sortOrder, 2);
+
+  const reparentNull = ReparentCategoryRequestSchema.parse({
+    targetParentId: null,
+  });
+  assertEquals(reparentNull.targetParentId, null);
+
+  const mergeDefault = MergeCategoryRequestSchema.parse({
+    targetCategoryId: VALID_UUID_2,
+  });
+  assertEquals(
+    mergeDefault.closedCyclesPolicy,
+    "PRESERVE_CLOSED_AND_ARCHIVE_SOURCE",
+  );
+  assertEquals(mergeDefault.afterMergeAction, "ARCHIVE");
+
+  const catDto = CategoryDtoSchema.parse({
+    id: VALID_UUID_1,
+    organizationId: VALID_UUID_2,
+    contextId: VALID_UUID_2,
+    parentId: null,
+    name: "Moradia",
+    nature: "EXPENSE",
+    dreClassification: "OPERATIONAL_FIXED",
+    colorToken: "teal",
+    iconName: "home",
+    sortOrder: 1,
+    systemCode: null,
+    isActive: true,
+    createdAt: "2026-12-04T12:00:00.000Z",
+    updatedAt: "2026-12-04T12:00:00.000Z",
+  });
+  assertEquals(catDto.colorToken, "teal");
 });

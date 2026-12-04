@@ -34,6 +34,10 @@ import {
   todayCivilDate,
 } from "@/shared/money/moneyFormatters.ts";
 import { Button } from "@/shared/ui/Button.tsx";
+import {
+  CategorySubcategorySelector,
+  useMergedInlineCategories,
+} from "@/shared/ui/CategorySubcategorySelector.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 import { IndexedExpenseConfigFields } from "./IndexedExpenseConfigFields.tsx";
@@ -224,19 +228,19 @@ export function RecurrenceRuleDrawer({
     [accounts],
   );
 
+  const {
+    categories: mergedCategories,
+    registerCreatedCategory: registerCreatedRecCategory,
+  } = useMergedInlineCategories(categories);
+
   const filteredCategories = useMemo(() => {
     const nature = entryKind === "INCOME" ? "INCOME" : "EXPENSE";
-    return categories.filter((c) => c.isActive && c.nature === nature);
-  }, [categories, entryKind]);
+    return mergedCategories.filter((c) => c.isActive && c.nature === nature);
+  }, [mergedCategories, entryKind]);
 
   const parentCategories = useMemo(
     () => filteredCategories.filter((c) => !c.parentId),
     [filteredCategories],
-  );
-
-  const subcategories = useMemo(
-    () => filteredCategories.filter((c) => c.parentId === categoryId),
-    [filteredCategories, categoryId],
   );
 
   useEffect(() => {
@@ -689,88 +693,55 @@ export function RecurrenceRuleDrawer({
             {ACCOUNT_NATURE_OPTIONS.find((o) => o.value === accountNature)?.hint}
           </p>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="rec-cat"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Categoria{" "}
-                {entryKind !== "PLANNED_RESERVE" && (
-                  <span className="text-[var(--semantic-expense)]">*</span>
-                )}
-              </label>
-              <select
-                id="rec-cat"
-                value={categoryId}
-                onChange={(e) => {
-                  setCategoryId(e.target.value);
-                  setSubcategoryId("");
-                }}
-                className="ledger-input text-[13px]"
-              >
-                {entryKind === "PLANNED_RESERVE" && (
-                  <option value="">Sem categoria (opcional)</option>
-                )}
-                {parentCategories.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-              {fieldErrors.categoryId && (
-                <p className="mt-1 text-[12px] text-[var(--semantic-expense)]">
-                  {fieldErrors.categoryId}
-                </p>
-              )}
-            </div>
+          <CategorySubcategorySelector
+            contextId={context.id}
+            contextName={context.name}
+            nature={entryKind === "INCOME" ? "INCOME" : "EXPENSE"}
+            categories={mergedCategories}
+            categoryId={categoryId}
+            subcategoryId={subcategoryId}
+            onChangeCategoryId={(nextId) => {
+              setCategoryId(nextId);
+              setSubcategoryId("");
+            }}
+            onChangeSubcategoryId={setSubcategoryId}
+            onCategoryCreated={registerCreatedRecCategory}
+            categorySelectId="rec-cat"
+            subcategorySelectId="rec-subcat"
+            categoryLabel="Categoria"
+            subcategoryLabel="Subcategoria (opcional)"
+            emptySubcategoryOptionLabel="Nenhuma"
+            emptyCategoryOptionLabel={
+              entryKind === "PLANNED_RESERVE"
+                ? "Sem categoria (opcional)"
+                : undefined
+            }
+            required={entryKind !== "PLANNED_RESERVE"}
+            hideCreateButtons={entryKind === "PLANNED_RESERVE"}
+            categoryError={fieldErrors.categoryId}
+          />
 
-            <div>
-              <label
-                htmlFor="rec-account"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Conta prevista (opcional)
-              </label>
-              <select
-                id="rec-account"
-                value={expectedAccountId}
-                onChange={(e) => setExpectedAccountId(e.target.value)}
-                className="ledger-input text-[13px]"
-              >
-                <option value="">Definir ao liquidar</option>
-                {activeAccounts.map((acc) => (
-                  <option key={acc.id} value={acc.id}>
-                    {acc.name} ({acc.currencyCode})
-                  </option>
-                ))}
-              </select>
-            </div>
+          <div>
+            <label
+              htmlFor="rec-account"
+              className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
+            >
+              Conta prevista (opcional)
+            </label>
+            <select
+              id="rec-account"
+              value={expectedAccountId}
+              onChange={(e) => setExpectedAccountId(e.target.value)}
+              className="ledger-input text-[13px]"
+            >
+              <option value="">Definir ao liquidar</option>
+              {activeAccounts.map((acc) => (
+                <option key={acc.id} value={acc.id}>
+                  {acc.name} ({acc.currencyCode})
+                </option>
+              ))}
+            </select>
           </div>
-
-          {subcategories.length > 0 && (
-            <div>
-              <label
-                htmlFor="rec-subcat"
-                className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
-              >
-                Subcategoria (opcional)
-              </label>
-              <select
-                id="rec-subcat"
-                value={subcategoryId}
-                onChange={(e) => setSubcategoryId(e.target.value)}
-                className="ledger-input text-[13px]"
-              >
-                <option value="">Nenhuma</option>
-                {subcategories.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
         </section>
 
         {/* Bloco 2: Frequência e Calendário Civil */}

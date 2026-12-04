@@ -24,6 +24,7 @@ import {
   Plus,
   Repeat,
   ShieldCheck,
+  SlidersHorizontal,
   Sun,
   Tag,
   UserCog,
@@ -220,9 +221,17 @@ export function AppShell({ children }: { children: ReactNode }) {
       },
       {
         to: "/settings/contexts",
-        label: "Contextos & Categorias",
-        icon: <FolderTree className="w-[18px] h-[18px]" aria-hidden="true" />,
+        label: "Contextos Financeiros",
+        icon: (
+          <SlidersHorizontal className="w-[18px] h-[18px]" aria-hidden="true" />
+        ),
         visible: true,
+      },
+      {
+        to: "/settings/categories",
+        label: "Categorias & Subcategorias",
+        icon: <FolderTree className="w-[18px] h-[18px]" aria-hidden="true" />,
+        visible: hasCtxPerm("category:read"),
       },
       {
         to: "/settings/cost-centers",

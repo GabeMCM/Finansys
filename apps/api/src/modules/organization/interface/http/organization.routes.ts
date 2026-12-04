@@ -7,6 +7,9 @@ import {
   ListCategoriesQuerySchema,
   ListContextsQuerySchema,
   ListCostCentersQuerySchema,
+  MergeCategoryRequestSchema,
+  ReorderCategoriesRequestSchema,
+  ReparentCategoryRequestSchema,
   UpdateCategoryRequestSchema,
   UpdateCostCenterRequestSchema,
   UpdateFinancialContextRequestSchema,
@@ -119,6 +122,19 @@ export function createOrganizationRoutes(
     return jsonSuccess(c, created, 201);
   });
 
+  router.put("/contexts/:contextId/categories/reorder", async (c) => {
+    const auth = requireAuth(c);
+    const contextId = parseUuidParam(c, "contextId");
+    const body = await parseJsonBody(c, ReorderCategoriesRequestSchema);
+    const result = await orgService.reorderCategories(
+      auth.organizationId,
+      auth.userId,
+      contextId,
+      body,
+    );
+    return jsonSuccess(c, result);
+  });
+
   router.patch("/contexts/:contextId/categories/:categoryId", async (c) => {
     const auth = requireAuth(c);
     const contextId = parseUuidParam(c, "contextId");
@@ -133,6 +149,55 @@ export function createOrganizationRoutes(
     );
     return jsonSuccess(c, updated);
   });
+
+  router.post(
+    "/contexts/:contextId/categories/:categoryId/reparent",
+    async (c) => {
+      const auth = requireAuth(c);
+      const contextId = parseUuidParam(c, "contextId");
+      const categoryId = parseUuidParam(c, "categoryId");
+      const body = await parseJsonBody(c, ReparentCategoryRequestSchema);
+      const result = await orgService.reparentCategory(
+        auth.organizationId,
+        auth.userId,
+        contextId,
+        categoryId,
+        body.targetParentId,
+      );
+      return jsonSuccess(c, result);
+    },
+  );
+
+  router.delete("/contexts/:contextId/categories/:categoryId", async (c) => {
+    const auth = requireAuth(c);
+    const contextId = parseUuidParam(c, "contextId");
+    const categoryId = parseUuidParam(c, "categoryId");
+    await orgService.deleteCategory(
+      auth.organizationId,
+      auth.userId,
+      contextId,
+      categoryId,
+    );
+    return c.body(null, 204);
+  });
+
+  router.post(
+    "/contexts/:contextId/categories/:categoryId/merge",
+    async (c) => {
+      const auth = requireAuth(c);
+      const contextId = parseUuidParam(c, "contextId");
+      const categoryId = parseUuidParam(c, "categoryId");
+      const body = await parseJsonBody(c, MergeCategoryRequestSchema);
+      const result = await orgService.mergeCategory(
+        auth.organizationId,
+        auth.userId,
+        contextId,
+        categoryId,
+        body,
+      );
+      return jsonSuccess(c, result);
+    },
+  );
 
   // Cost Centers (Etapa 6)
   router.get("/contexts/:contextId/cost-centers", async (c) => {

@@ -327,7 +327,8 @@ export class ReportingService {
         subcategoryName: sub?.name ?? null,
         costCenterId: e.costCenterId,
         costCenterName: cc?.name ?? null,
-        dreClassification: cat?.dreClassification ??
+        dreClassification: sub?.dreClassification ??
+          cat?.dreClassification ??
           (e.entryKind === "INCOME" ? "GROSS_REVENUE" : "OPERATIONAL_VARIABLE"),
       });
     }
@@ -372,7 +373,9 @@ export class ReportingService {
         subcategoryName: sub?.name ?? null,
         costCenterId: ci.costCenterId,
         costCenterName: cc?.name ?? null,
-        dreClassification: cat?.dreClassification ?? "OPERATIONAL_VARIABLE",
+        dreClassification: sub?.dreClassification ??
+          cat?.dreClassification ??
+          "OPERATIONAL_VARIABLE",
       });
     }
 
@@ -380,6 +383,7 @@ export class ReportingService {
     for (const b of rawBudgets) {
       const cat = catMap.get(b.categoryId);
       if (!cat) continue;
+      const sub = b.subcategoryId ? catMap.get(b.subcategoryId) : undefined;
       const ym = `${String(b.year).padStart(4, "0")}-${
         String(b.monthNumber).padStart(2, "0")
       }`;
@@ -393,7 +397,7 @@ export class ReportingService {
         yearMonth: ym,
         categoryId: b.categoryId,
         categoryName: cat.name,
-        dreClassification: cat.dreClassification,
+        dreClassification: sub?.dreClassification ?? cat.dreClassification,
         convertedBudgetMinor: convBudget,
       });
     }

@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -47,6 +47,10 @@ import {
 } from "@/shared/money/moneyFormatters.ts";
 import { NeutralDreBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
+import {
+  CategorySubcategorySelector,
+  useMergedInlineCategories,
+} from "@/shared/ui/CategorySubcategorySelector.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 import { IndexedExpenseConfigFields } from "@/features/planning/IndexedExpenseConfigFields.tsx";
@@ -134,9 +138,28 @@ export function QuickEntryDrawer() {
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  // Inicializa estado quando o drawer abre
+  const wasOpenRef = useRef(false);
+  const lastPrefillRef = useRef(quickEntryPrefill);
+
+  // Inicializa estado somente na abertura (sem descartar campos se refreshWorkspace rodar com o drawer aberto)
   useEffect(() => {
-    if (!quickEntryOpen) return;
+    if (!quickEntryOpen) {
+      wasOpenRef.current = false;
+      return;
+    }
+
+    const isAlreadyOpenSamePrefill =
+      wasOpenRef.current && lastPrefillRef.current === quickEntryPrefill;
+    if (isAlreadyOpenSamePrefill) {
+      if (!targetContextId) {
+        const fallbackCtxId = activeContext?.id ?? contexts[0]?.id ?? "";
+        if (fallbackCtxId) setTargetContextId(fallbackCtxId);
+      }
+      return;
+    }
+
+    wasOpenRef.current = true;
+    lastPrefillRef.current = quickEntryPrefill;
 
     const initialCtxId = activeContext?.id ?? contexts[0]?.id ?? "";
     const ctxObj = contexts.find((c) => c.id === initialCtxId);
@@ -316,22 +339,24 @@ export function QuickEntryDrawer() {
     );
   }, [accountsByContext, targetContextId]);
 
+  const {
+    categories: mergedTargetCategories,
+    registerCreatedCategory: registerCreatedQuickCategory,
+  } = useMergedInlineCategories(
+    targetContextId ? (categoriesByContext[targetContextId] ?? []) : [],
+  );
+
   const contextCategories = useMemo(() => {
     if (!targetContextId) return [];
     const targetNature: EntryKind = tab === "INCOME" ? "INCOME" : "EXPENSE";
-    return (categoriesByContext[targetContextId] ?? []).filter(
+    return mergedTargetCategories.filter(
       (c) => c.isActive && c.nature === targetNature,
     );
-  }, [categoriesByContext, targetContextId, tab]);
+  }, [mergedTargetCategories, targetContextId, tab]);
 
   const rootCategories = useMemo(
     () => contextCategories.filter((c) => !c.parentId),
     [contextCategories],
-  );
-
-  const subcategories = useMemo(
-    () => contextCategories.filter((c) => c.parentId === categoryId),
-    [contextCategories, categoryId],
   );
 
   // Ajusta categoria padrão ao trocar contexto ou aba
@@ -1034,65 +1059,32 @@ export function QuickEntryDrawer() {
               )}
             </div>
 
-            {/* 3. Categoria & Subcategoria */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="qe-category"
-                  className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-                >
-                  Categoria{" "}
-                  <span className="text-[var(--semantic-expense)]">*</span>
-                </label>
-                <select
-                  id="qe-category"
-                  value={categoryId}
-                  onChange={(e) => {
-                    setCategoryId(e.target.value);
-                    setSubcategoryId("");
-                  }}
-                  className="ledger-input text-[13px]"
-                >
-                  {rootCategories.length === 0 && (
-                    <option value="">Nenhuma categoria disponível</option>
-                  )}
-                  {rootCategories.map((cat) => (
-                    <option key={cat.id} value={cat.id}>
-                      {cat.name}
-                    </option>
-                  ))}
-                </select>
-                {fieldErrors.categoryId && (
-                  <p className="mt-1 text-[12px] text-[var(--semantic-expense)]">
-                    {fieldErrors.categoryId}
-                  </p>
-                )}
-              </div>
-
-              {subcategories.length > 0 && (
-                <div>
-                  <label
-                    htmlFor="qe-subcategory"
-                    className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-                  >
-                    Subcategoria
-                  </label>
-                  <select
-                    id="qe-subcategory"
-                    value={subcategoryId}
-                    onChange={(e) => setSubcategoryId(e.target.value)}
-                    className="ledger-input text-[13px]"
-                  >
-                    <option value="">Geral</option>
-                    {subcategories.map((sub) => (
-                      <option key={sub.id} value={sub.id}>
-                        {sub.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-            </div>
+            {/* 3. Categoria & Subcategoria (com criação rápida inline - PD-04) */}
+            <CategorySubcategorySelector
+              contextId={targetContextId}
+              contextName={effectiveContext?.name}
+              nature={tab === "INCOME" ? "INCOME" : "EXPENSE"}
+              categories={mergedTargetCategories}
+              categoryId={categoryId}
+              subcategoryId={subcategoryId}
+              onChangeCategoryId={(nextId) => {
+                setCategoryId(nextId);
+                setSubcategoryId("");
+              }}
+              onChangeSubcategoryId={setSubcategoryId}
+              onCategoryCreated={registerCreatedQuickCategory}
+              categorySelectId="qe-category"
+              subcategorySelectId="qe-subcategory"
+              categoryLabel="Categoria"
+              subcategoryLabel="Subcategoria"
+              emptySubcategoryOptionLabel="Geral"
+              emptyCategoryOptionLabel={
+                rootCategories.length === 0
+                  ? "Nenhuma categoria disponível"
+                  : undefined
+              }
+              categoryError={fieldErrors.categoryId}
+            />
 
             {/* 4. Liquidação Imediata vs Previsto + Conta + Data */}
             <div className="p-3 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)]/50 space-y-3">

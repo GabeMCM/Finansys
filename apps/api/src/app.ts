@@ -103,13 +103,6 @@ export function createApp(deps: AppDependencies): ComposedApp {
     hasher,
     clock,
   );
-  const orgModuleService = new OrganizationModuleService(
-    uow,
-    authz,
-    auditService,
-    currencyService,
-    clock,
-  );
   const creditRepo = new CreditRepository();
   const planningService = new PlanningService({
     uow,
@@ -119,6 +112,15 @@ export function createApp(deps: AppDependencies): ComposedApp {
     creditCardProjectionPort: creditRepo,
     clock,
   });
+  const orgModuleService = new OrganizationModuleService(
+    uow,
+    authz,
+    auditService,
+    currencyService,
+    clock,
+    planningService.closedCycleGuard,
+    planningService.revenueIndexations,
+  );
   const reserveRepo = new ReserveRepository();
   const balanceSummaryService = new BalanceSummaryService(
     uow,

@@ -29,7 +29,7 @@ export function Drawer({
     previousFocusRef.current = document.activeElement as HTMLElement | null;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !e.defaultPrevented) {
         e.stopPropagation();
         onClose();
       }

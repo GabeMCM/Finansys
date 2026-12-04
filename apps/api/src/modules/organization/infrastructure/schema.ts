@@ -2,6 +2,7 @@ import {
   bigint,
   boolean,
   char,
+  integer,
   pgTable,
   text,
   timestamp,
@@ -39,6 +40,9 @@ export const categories = pgTable("categories", {
   name: text("name").notNull(),
   nature: text("nature").notNull(),
   dreClassification: text("dre_classification"),
+  colorToken: text("color_token"),
+  iconName: text("icon_name"),
+  sortOrder: integer("sort_order").notNull().default(0),
   systemCode: text("system_code"),
   isActive: boolean("is_active").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })

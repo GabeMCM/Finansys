@@ -32,7 +32,7 @@ import { ConsolidatedAnalyticsPage } from "@/features/reporting/ConsolidatedAnal
 import { CostCenterBarChart } from "@/features/reporting/CostCenterBarChart.tsx";
 import { DreReportPage } from "@/features/reporting/DreReportPage.tsx";
 import { ExecutiveDashboardPage } from "@/features/reporting/ExecutiveDashboardPage.tsx";
-import { ContextsCategoriesPage } from "@/features/settings/ContextsCategoriesPage.tsx";
+import { CategoriesPage } from "@/features/settings/CategoriesPage.tsx";
 import { CostCentersPage } from "@/features/settings/CostCentersPage.tsx";
 import {
   humanizeApiError,
@@ -1277,7 +1277,7 @@ describe("Etapa 6 UI — Inteligência Financeira, DRE, Fluxo Projetado, YoY, Co
     });
   });
 
-  it("ContextsCategoriesPage permite selecionar Classificação DRE ao criar e atualizar categorias", async () => {
+  it("CategoriesPage permite selecionar Classificação DRE ao criar e atualizar categorias", async () => {
     let createdCatPayload: Record<string, unknown> | null = null;
     let updatedCatPayload: Record<string, unknown> | null = null;
 
@@ -1323,23 +1323,26 @@ describe("Etapa 6 UI — Inteligência Financeira, DRE, Fluxo Projetado, YoY, Co
       }),
     );
 
-    renderWithProviders(<ContextsCategoriesPage />);
+    renderWithProviders(<CategoriesPage />);
 
-    fireEvent.click(
-      screen.getByRole("tab", { name: /Categorias e Subcategorias/i }),
+    const editBtn = await screen.findByRole("button", {
+      name: /Editar Marketing e Tráfego/i,
+    });
+    fireEvent.click(editBtn);
+
+    fireEvent.change(
+      await screen.findByLabelText(/Classificação no DRE/i),
+      { target: { value: "OPERATIONAL_FIXED" } },
     );
-    const dreInline = await screen.findByLabelText(
-      "Classificação DRE de Marketing e Tráfego",
-    );
-    fireEvent.change(dreInline, { target: { value: "OPERATIONAL_FIXED" } });
+    fireEvent.click(screen.getByRole("button", { name: /Salvar alterações/i }));
     await waitFor(() => {
-      expect(updatedCatPayload).toEqual({
+      expect(updatedCatPayload).toMatchObject({
         dreClassification: "OPERATIONAL_FIXED",
       });
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /Nova Categoria/i }));
-    fireEvent.change(screen.getByLabelText(/^Nome/i), {
+    fireEvent.click(screen.getByRole("button", { name: /Nova categoria/i }));
+    fireEvent.change(await screen.findByLabelText(/^Nome/i), {
       target: { value: "ISS s/ Serviços" },
     });
     fireEvent.change(screen.getByLabelText(/Classificação no DRE/i), {

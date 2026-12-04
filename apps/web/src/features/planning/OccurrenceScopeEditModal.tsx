@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import { AlertTriangle, Lock } from "lucide-react";
 import type {
   AmountMode,
@@ -20,6 +20,10 @@ import {
   safeParsePercentageBps,
 } from "@/shared/money/moneyFormatters.ts";
 import { Button } from "@/shared/ui/Button.tsx";
+import {
+  CategorySubcategorySelector,
+  useMergedInlineCategories,
+} from "@/shared/ui/CategorySubcategorySelector.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
 import { IndexedExpenseConfigFields } from "./IndexedExpenseConfigFields.tsx";
@@ -136,21 +140,10 @@ export function OccurrenceScopeEditModal({
     }
   }, [entry, futureManualOverridesCount]);
 
-  const filteredCategories = useMemo(() => {
-    if (!entry) return [];
-    return categories.filter(
-      (c) => c.isActive && c.nature === entry.entryKind,
-    );
-  }, [categories, entry]);
-
-  const parentCategories = useMemo(
-    () => filteredCategories.filter((c) => !c.parentId),
-    [filteredCategories],
-  );
-  const subcategories = useMemo(
-    () => filteredCategories.filter((c) => c.parentId === categoryId),
-    [filteredCategories, categoryId],
-  );
+  const {
+    categories: mergedCategories,
+    registerCreatedCategory: registerCreatedOccCategory,
+  } = useMergedInlineCategories(categories);
 
   if (!entry) return null;
 
@@ -566,77 +559,50 @@ export function OccurrenceScopeEditModal({
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label
-                  htmlFor="occ-edit-cat"
-                  className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-                >
-                  Categoria
-                </label>
-                <select
-                  id="occ-edit-cat"
-                  value={categoryId}
-                  onChange={(e) => {
-                    setCategoryId(e.target.value);
-                    setSubcategoryId("");
-                  }}
-                  className="ledger-input text-[13px]"
-                >
-                  {parentCategories.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <CategorySubcategorySelector
+              contextId={entry.contextId}
+              nature={entry.entryKind === "INCOME" ? "INCOME" : "EXPENSE"}
+              categories={mergedCategories}
+              categoryId={categoryId}
+              subcategoryId={subcategoryId}
+              onChangeCategoryId={(nextId) => {
+                setCategoryId(nextId);
+                setSubcategoryId("");
+              }}
+              onChangeSubcategoryId={setSubcategoryId}
+              onCategoryCreated={registerCreatedOccCategory}
+              categorySelectId="occ-edit-cat"
+              subcategorySelectId="occ-edit-subcat"
+              categoryLabel="Categoria"
+              subcategoryLabel="Subcategoria (opcional)"
+              emptySubcategoryOptionLabel="Nenhuma"
+              required={false}
+              hideCreateButtons={
+                entry.entryKind !== "INCOME" && entry.entryKind !== "EXPENSE"
+              }
+            />
 
-              <div>
-                <label
-                  htmlFor="occ-edit-acc"
-                  className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-                >
-                  Conta prevista
-                </label>
-                <select
-                  id="occ-edit-acc"
-                  value={expectedAccountId}
-                  onChange={(e) => setExpectedAccountId(e.target.value)}
-                  className="ledger-input text-[13px]"
-                >
-                  <option value="">Sem conta fixa</option>
-                  {activeAccounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.name} ({acc.currencyCode})
-                    </option>
-                  ))}
-                </select>
-              </div>
+            <div>
+              <label
+                htmlFor="occ-edit-acc"
+                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
+              >
+                Conta prevista
+              </label>
+              <select
+                id="occ-edit-acc"
+                value={expectedAccountId}
+                onChange={(e) => setExpectedAccountId(e.target.value)}
+                className="ledger-input text-[13px]"
+              >
+                <option value="">Sem conta fixa</option>
+                {activeAccounts.map((acc) => (
+                  <option key={acc.id} value={acc.id}>
+                    {acc.name} ({acc.currencyCode})
+                  </option>
+                ))}
+              </select>
             </div>
-
-            {subcategories.length > 0 && (
-              <div>
-                <label
-                  htmlFor="occ-edit-subcat"
-                  className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
-                >
-                  Subcategoria (opcional)
-                </label>
-                <select
-                  id="occ-edit-subcat"
-                  value={subcategoryId}
-                  onChange={(e) => setSubcategoryId(e.target.value)}
-                  className="ledger-input text-[13px]"
-                >
-                  <option value="">Nenhuma</option>
-                  {subcategories.map((sub) => (
-                    <option key={sub.id} value={sub.id}>
-                      {sub.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
 
             {needsClosedReason && (
               <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--semantic-warning-bg)] border border-[var(--semantic-warning-border)] space-y-1.5">

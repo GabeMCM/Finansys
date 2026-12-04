@@ -29,6 +29,10 @@ import {
   todayCivilDate,
 } from "@/shared/money/moneyFormatters.ts";
 import { Button } from "@/shared/ui/Button.tsx";
+import {
+  CategorySubcategorySelector,
+  useMergedInlineCategories,
+} from "@/shared/ui/CategorySubcategorySelector.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 import {
@@ -147,17 +151,18 @@ export function CardPurchaseDrawer({
     [selectableCards, selectedCardId],
   );
 
+  const {
+    categories: mergedCategories,
+    registerCreatedCategory: registerCreatedCardCategory,
+  } = useMergedInlineCategories(categories);
+
   const expenseCategories = useMemo(
-    () => categories.filter((c) => c.isActive && c.nature === "EXPENSE"),
-    [categories],
+    () => mergedCategories.filter((c) => c.isActive && c.nature === "EXPENSE"),
+    [mergedCategories],
   );
   const rootCategories = useMemo(
     () => expenseCategories.filter((c) => !c.parentId),
     [expenseCategories],
-  );
-  const subcategories = useMemo(
-    () => expenseCategories.filter((c) => c.parentId === categoryId),
-    [expenseCategories, categoryId],
   );
 
   // Inicialização quando abre
@@ -935,65 +940,31 @@ export function CardPurchaseDrawer({
           )}
         </div>
 
-        {/* 4. Categoria & Subcategoria */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div>
-            <label
-              htmlFor="cp-category"
-              className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-            >
-              Categoria de despesa{" "}
-              <span className="text-[var(--semantic-expense)]">*</span>
-            </label>
-            <select
-              id="cp-category"
-              value={categoryId}
-              onChange={(e) => {
-                setCategoryId(e.target.value);
-                setSubcategoryId("");
-              }}
-              className="ledger-input text-[13px]"
-            >
-              {rootCategories.length === 0 && (
-                <option value="">Nenhuma categoria de despesa</option>
-              )}
-              {rootCategories.map((cat) => (
-                <option key={cat.id} value={cat.id}>
-                  {cat.name}
-                </option>
-              ))}
-            </select>
-            {fieldErrors.categoryId && (
-              <p className="mt-1 text-[12px] text-[var(--semantic-expense)]">
-                {fieldErrors.categoryId}
-              </p>
-            )}
-          </div>
-
-          {subcategories.length > 0 && (
-            <div>
-              <label
-                htmlFor="cp-subcategory"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Subcategoria
-              </label>
-              <select
-                id="cp-subcategory"
-                value={subcategoryId}
-                onChange={(e) => setSubcategoryId(e.target.value)}
-                className="ledger-input text-[13px]"
-              >
-                <option value="">Geral</option>
-                {subcategories.map((sub) => (
-                  <option key={sub.id} value={sub.id}>
-                    {sub.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          )}
-        </div>
+        {/* 4. Categoria & Subcategoria (com criação rápida inline - PD-04) */}
+        <CategorySubcategorySelector
+          contextId={selectedCard?.contextId ?? ""}
+          nature="EXPENSE"
+          categories={mergedCategories}
+          categoryId={categoryId}
+          subcategoryId={subcategoryId}
+          onChangeCategoryId={(nextId) => {
+            setCategoryId(nextId);
+            setSubcategoryId("");
+          }}
+          onChangeSubcategoryId={setSubcategoryId}
+          onCategoryCreated={registerCreatedCardCategory}
+          categorySelectId="cp-category"
+          subcategorySelectId="cp-subcategory"
+          categoryLabel="Categoria de despesa"
+          subcategoryLabel="Subcategoria"
+          emptySubcategoryOptionLabel="Geral"
+          emptyCategoryOptionLabel={
+            rootCategories.length === 0
+              ? "Nenhuma categoria de despesa"
+              : undefined
+          }
+          categoryError={fieldErrors.categoryId}
+        />
 
         {/* 5. Fatura Alvo Inteligente & Retroativa (PD-01 + Diretriz PO) */}
         <div className="p-3.5 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] space-y-2.5">

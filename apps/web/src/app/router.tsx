@@ -34,6 +34,7 @@ export const APP_ROUTES = {
   SIMULATIONS: "/planning/simulations",
   CURRENCIES: "/currencies",
   CONTEXTS: "/settings/contexts",
+  CATEGORIES: "/settings/categories",
   COST_CENTERS: "/settings/cost-centers",
   TEAM: "/settings/team",
   PROFILE: "/settings/profile",

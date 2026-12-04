@@ -17,6 +17,10 @@ import {
 } from "@/shared/money/moneyFormatters.ts";
 import { EntryStatusBadge, NeutralDreBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
+import {
+  CategorySubcategorySelector,
+  useMergedInlineCategories,
+} from "@/shared/ui/CategorySubcategorySelector.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 
@@ -48,19 +52,17 @@ export function ReserveRedemptionDrawer({
     () => accounts.filter((a) => a.status === "ACTIVE"),
     [accounts],
   );
+  const {
+    categories: mergedCategories,
+    registerCreatedCategory: registerCreatedReserveCategory,
+  } = useMergedInlineCategories(categories);
+
   const expenseCategories = useMemo(
     () =>
-      categories.filter(
+      mergedCategories.filter(
         (c) => c.isActive && c.nature === "EXPENSE" && !c.parentId,
       ),
-    [categories],
-  );
-  const subcategories = useMemo(
-    () =>
-      categories.filter(
-        (c) => c.isActive && c.nature === "EXPENSE" && Boolean(c.parentId),
-      ),
-    [categories],
+    [mergedCategories],
   );
 
   const [tab, setTab] = useState<"FREE" | "EXPENSE">(initialTab);
@@ -234,9 +236,6 @@ export function ReserveRedemptionDrawer({
 
   if (!reserve) return null;
 
-  const availableSubcats = subcategories.filter(
-    (s) => s.parentId === newCategoryId,
-  );
   const transferSrcAcc = activeAccounts.find((a) => a.id === transferSourceId);
   const transferDstAcc = activeAccounts.find((a) => a.id === transferTargetId);
   const crossCurrencyTransfer = doTransferBack &&
@@ -800,55 +799,25 @@ export function ReserveRedemptionDrawer({
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label
-                      htmlFor="utilize-new-cat"
-                      className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
-                    >
-                      Categoria de despesa *
-                    </label>
-                    <select
-                      id="utilize-new-cat"
-                      value={newCategoryId}
-                      onChange={(e) => {
-                        setNewCategoryId(e.target.value);
-                        setNewSubcategoryId("");
-                      }}
-                      className="ledger-input w-full"
-                    >
-                      <option value="">Selecione...</option>
-                      {expenseCategories.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  {availableSubcats.length > 0 && (
-                    <div>
-                      <label
-                        htmlFor="utilize-new-sub"
-                        className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
-                      >
-                        Subcategoria (opcional)
-                      </label>
-                      <select
-                        id="utilize-new-sub"
-                        value={newSubcategoryId}
-                        onChange={(e) => setNewSubcategoryId(e.target.value)}
-                        className="ledger-input w-full"
-                      >
-                        <option value="">Nenhuma</option>
-                        {availableSubcats.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  )}
-                </div>
+                <CategorySubcategorySelector
+                  contextId={reserve.contextId}
+                  nature="EXPENSE"
+                  categories={mergedCategories}
+                  categoryId={newCategoryId}
+                  subcategoryId={newSubcategoryId}
+                  onChangeCategoryId={(nextId) => {
+                    setNewCategoryId(nextId);
+                    setNewSubcategoryId("");
+                  }}
+                  onChangeSubcategoryId={setNewSubcategoryId}
+                  onCategoryCreated={registerCreatedReserveCategory}
+                  categorySelectId="utilize-new-cat"
+                  subcategorySelectId="utilize-new-sub"
+                  categoryLabel="Categoria de despesa"
+                  subcategoryLabel="Subcategoria (opcional)"
+                  emptyCategoryOptionLabel="Selecione..."
+                  emptySubcategoryOptionLabel="Nenhuma"
+                />
 
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>

@@ -84,20 +84,25 @@ export class ReportingRepository implements ReportingRepositoryPort {
         ),
       );
 
-    return rows.map((r) => ({
-      id: r.id,
-      contextId: r.contextId,
-      parentId: r.parentId ?? null,
-      name: r.name,
-      nature: r.nature as "INCOME" | "EXPENSE",
-      systemCode: r.systemCode ?? null,
-      dreClassification: (r.dreClassification as DreClassification | null) ??
-        resolveSmartDreClassification({
-          nature: r.nature as "INCOME" | "EXPENSE",
-          name: r.name,
-          systemCode: r.systemCode,
-        }),
-    }));
+    const rowById = new Map(rows.map((r) => [r.id, r]));
+    return rows.map((r) => {
+      const parent = r.parentId ? rowById.get(r.parentId) : undefined;
+      return {
+        id: r.id,
+        contextId: r.contextId,
+        parentId: r.parentId ?? null,
+        name: r.name,
+        nature: r.nature as "INCOME" | "EXPENSE",
+        systemCode: r.systemCode ?? null,
+        dreClassification: (r.dreClassification as DreClassification | null) ??
+          (parent?.dreClassification as DreClassification | null) ??
+          resolveSmartDreClassification({
+            nature: r.nature as "INCOME" | "EXPENSE",
+            name: r.name,
+            systemCode: r.systemCode,
+          }),
+      };
+    });
   }
 
   async listCostCentersInTx(
@@ -234,6 +239,7 @@ export class ReportingRepository implements ReportingRepositoryPort {
         year: annualCycles.year,
         monthNumber: annualBudgetItemMonths.monthNumber,
         categoryId: annualBudgetItems.categoryId,
+        subcategoryId: annualBudgetItems.subcategoryId,
         currencyCode: annualBudgetItems.currencyCode,
         confirmedAmountMinor: annualBudgetItemMonths.confirmedAmountMinor,
       })
@@ -262,6 +268,7 @@ export class ReportingRepository implements ReportingRepositoryPort {
         year: r.year,
         monthNumber: r.monthNumber,
         categoryId: r.categoryId!,
+        subcategoryId: r.subcategoryId ?? null,
         currencyCode: r.currencyCode.trim(),
         confirmedAmountMinor: r.confirmedAmountMinor,
       }));

@@ -8,12 +8,12 @@ import {
   useState,
 } from "react";
 import type {
-  CategoryDto,
   CurrencyDto,
   FinancialAccountDto,
   FinancialContextDto,
   FinancialWarning,
 } from "@finance/contracts";
+import type { CategoryViewDto } from "@/shared/api/services.ts";
 import { sessionState } from "@/shared/api/httpClient.ts";
 import {
   contextsApi,
@@ -53,8 +53,9 @@ interface FinanceWorkspaceContextValue {
   accountsByContext: Record<string, FinancialAccountDto[]>;
   activeContextAccounts: FinancialAccountDto[];
   allOrgAccounts: FinancialAccountDto[];
-  categoriesByContext: Record<string, CategoryDto[]>;
-  activeContextCategories: CategoryDto[];
+  categoriesByContext: Record<string, CategoryViewDto[]>;
+  activeContextCategories: CategoryViewDto[];
+  upsertCategoryInContext: (contextId: string, category: CategoryViewDto) => void;
   currencies: CurrencyDto[];
   warnings: FinancialWarning[];
   dismissWarnings: () => void;
@@ -92,7 +93,7 @@ export function FinanceWorkspaceProvider(
     Record<string, FinancialAccountDto[]>
   >({});
   const [categoriesByContext, setCategoriesByContext] = useState<
-    Record<string, CategoryDto[]>
+    Record<string, CategoryViewDto[]>
   >({});
   const [currencies, setCurrencies] = useState<CurrencyDto[]>([]);
   const [warnings, setWarnings] = useState<FinancialWarning[]>([]);
@@ -162,6 +163,28 @@ export function FinanceWorkspaceProvider(
     setDataRevision((r) => r + 1);
   }, []);
 
+  const upsertCategoryInContext = useCallback(
+    (contextId: string, category: CategoryViewDto) => {
+      setCategoriesByContext((prev) => {
+        const list = prev[contextId] ?? [];
+        const existingIdx = list.findIndex((c) => c.id === category.id);
+        const nextList = existingIdx >= 0
+          ? list.map((c, i) => (i === existingIdx ? category : c))
+          : [...list, category];
+        nextList.sort((a, b) => {
+          const orderDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+          if (orderDiff !== 0) return orderDiff;
+          return a.name.localeCompare(b.name, "pt-BR");
+        });
+        return {
+          ...prev,
+          [contextId]: nextList,
+        };
+      });
+    },
+    [],
+  );
+
   // Escuta avisos financeiros retornados em meta.warnings das requisições
   useEffect(() => {
     return sessionState.onWarnings((incoming) => {
@@ -230,10 +253,11 @@ export function FinanceWorkspaceProvider(
           try {
             const res = await contextsApi.listCategories(ctx.id, {
               includeInactive: false,
+              includeUsageCounts: false,
             });
             return [ctx.id, res.data] as const;
           } catch {
-            return [ctx.id, [] as CategoryDto[]] as const;
+            return [ctx.id, [] as CategoryViewDto[]] as const;
           }
         }),
       );
@@ -329,6 +353,7 @@ export function FinanceWorkspaceProvider(
       allOrgAccounts,
       categoriesByContext,
       activeContextCategories,
+      upsertCategoryInContext,
       currencies,
       warnings,
       dismissWarnings,
@@ -356,6 +381,7 @@ export function FinanceWorkspaceProvider(
       allOrgAccounts,
       categoriesByContext,
       activeContextCategories,
+      upsertCategoryInContext,
       currencies,
       warnings,
       dismissWarnings,

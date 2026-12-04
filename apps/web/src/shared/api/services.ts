@@ -83,6 +83,7 @@ import type {
   DirectCreateMemberResponse,
   DismissDeviationRequest,
   DismissIndexedDivergenceRequest,
+  DreClassification,
   DreDrillDownDto,
   DreDrillDownQuery,
   DreQuery,
@@ -381,6 +382,127 @@ export const orgApi = {
     ),
 };
 
+export type CategoryColorToken =
+  | "slate"
+  | "cobalt"
+  | "teal"
+  | "emerald"
+  | "olive"
+  | "amber"
+  | "terracotta"
+  | "rose"
+  | "plum"
+  | "graphite";
+
+export type CategoryIconName =
+  | "home"
+  | "utensils"
+  | "car"
+  | "heart-pulse"
+  | "graduation-cap"
+  | "zap"
+  | "gamepad-2"
+  | "briefcase"
+  | "shopping-bag"
+  | "wallet"
+  | "landmark"
+  | "piggy-bank"
+  | "plane"
+  | "paw-print"
+  | "wrench"
+  | "repeat"
+  | "receipt"
+  | "tag"
+  | "percent"
+  | "shield-check";
+
+export interface CategoryUsageBreakdownDto {
+  directLinksCount: number;
+  totalLinksCount: number;
+  childrenCount: number;
+  activeChildrenCount: number;
+  closedCycleLinksCount: number;
+  entriesCount: number;
+  recurrencesCount: number;
+  commitmentsCount: number;
+  cardPurchasesCount: number;
+  cardInvoiceItemsCount: number;
+  budgetsCount: number;
+  simulationsCount: number;
+  indexedReferencesCount: number;
+}
+
+export type CategoryViewDto = CategoryDto & {
+  colorToken?: CategoryColorToken | null;
+  iconName?: CategoryIconName | null;
+  sortOrder?: number;
+  usageCounts?: CategoryUsageBreakdownDto;
+  usage?: CategoryUsageBreakdownDto;
+};
+
+export function resolveCategoryUsage(
+  cat: CategoryViewDto | null | undefined,
+): CategoryUsageBreakdownDto | undefined {
+  if (!cat) return undefined;
+  return cat.usageCounts ?? cat.usage;
+}
+
+export type ListCategoriesExtendedQuery = Partial<ListCategoriesQuery> & {
+  includeUsageCounts?: boolean;
+  search?: string;
+  dreClassification?: DreClassification;
+};
+
+export interface CreateCategoryExtendedPayload extends CreateCategoryRequest {
+  colorToken?: CategoryColorToken | null;
+  iconName?: CategoryIconName | null;
+  sortOrder?: number;
+}
+
+export interface UpdateCategoryExtendedPayload extends UpdateCategoryRequest {
+  colorToken?: CategoryColorToken | null;
+  iconName?: CategoryIconName | null;
+  sortOrder?: number;
+  cascadeInactive?: boolean;
+  reactivateParent?: boolean;
+  propagateDreToChildren?: boolean;
+}
+
+export interface ReorderCategoriesRequest {
+  items: { categoryId: string; sortOrder: number }[];
+}
+
+export interface ReorderCategoriesResponse {
+  updatedCount: number;
+}
+
+export interface ReparentCategoryRequest {
+  targetParentId: string | null;
+}
+
+export interface ReparentCategoryResponse {
+  category: CategoryViewDto;
+  migratedCounts: Record<string, number>;
+  closedCycleLinksUpdatedCount: number;
+}
+
+export interface MergeCategoryRequest {
+  targetCategoryId: string;
+  afterMergeAction: "ARCHIVE" | "DELETE";
+  closedCyclesPolicy?:
+    | "PRESERVE_CLOSED_AND_ARCHIVE_SOURCE"
+    | "MIGRATE_ALL_WITH_OVERRIDE";
+  closedCycleOverrideReason?: string;
+  childSubcategoriesPolicy?: "MOVE_TO_TARGET_PARENT";
+}
+
+export interface MergeCategoryResponse {
+  mergedIntoCategoryId: string;
+  sourceOutcome: "ARCHIVED" | "DELETED";
+  preservedClosedCycleLinksCount: number;
+  migratedCounts: Record<string, number>;
+}
+
 export const contextsApi = {
   list: (query?: Partial<ListContextsQuery>) =>
     apiRequest<FinancialContextDto[]>("/contexts", { query }),
@@ -411,15 +533,15 @@ export const contextsApi = {
 
   listCategories: (
     contextId: string,
-    query?: Partial<ListCategoriesQuery>,
+    query?: ListCategoriesExtendedQuery,
   ) =>
-    apiRequest<CategoryDto[]>(
+    apiRequest<CategoryViewDto[]>(
       `/contexts/${encodeURIComponent(contextId)}/categories`,
       { query },
     ),
 
-  createCategory: (contextId: string, payload: CreateCategoryRequest) =>
-    apiRequest<CategoryDto>(
+  createCategory: (contextId: string, payload: CreateCategoryExtendedPayload) =>
+    apiRequest<CategoryViewDto>(
       `/contexts/${encodeURIComponent(contextId)}/categories`,
       {
         method: "POST",
@@ -430,13 +552,59 @@ export const contextsApi = {
   updateCategory: (
     contextId: string,
     categoryId: string,
-    payload: UpdateCategoryRequest,
+    payload: UpdateCategoryExtendedPayload,
   ) =>
-    apiRequest<CategoryDto>(
+    apiRequest<CategoryViewDto>(
       `/contexts/${encodeURIComponent(contextId)}/categories/${encodeURIComponent(categoryId)}`,
       {
         method: "PATCH",
         body: payload,
+      },
+    ),
+
+  reorderCategories: (
+    contextId: string,
+    payload: ReorderCategoriesRequest,
+  ) =>
+    apiRequest<ReorderCategoriesResponse>(
+      `/contexts/${encodeURIComponent(contextId)}/categories/reorder`,
+      {
+        method: "PUT",
+        body: payload,
+      },
+    ),
+
+  reparentCategory: (
+    contextId: string,
+    categoryId: string,
+    payload: ReparentCategoryRequest,
+  ) =>
+    apiRequest<ReparentCategoryResponse>(
+      `/contexts/${encodeURIComponent(contextId)}/categories/${encodeURIComponent(categoryId)}/reparent`,
+      {
+        method: "POST",
+        body: payload,
+      },
+    ),
+
+  mergeCategory: (
+    contextId: string,
+    categoryId: string,
+    payload: MergeCategoryRequest,
+  ) =>
+    apiRequest<MergeCategoryResponse>(
+      `/contexts/${encodeURIComponent(contextId)}/categories/${encodeURIComponent(categoryId)}/merge`,
+      {
+        method: "POST",
+        body: payload,
+      },
+    ),
+
+  deleteCategory: (contextId: string, categoryId: string) =>
+    apiRequest<void>(
+      `/contexts/${encodeURIComponent(contextId)}/categories/${encodeURIComponent(categoryId)}`,
+      {
+        method: "DELETE",
       },
     ),
 };
