@@ -292,12 +292,12 @@ export function MergeCategoryModal({
           <div className="flex items-center justify-between gap-2">
             <span className="text-[12px] font-semibold text-[var(--text-primary)] inline-flex items-center gap-1.5">
               <Lock className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
-              <span>Ciclos anuais fechados</span>
+              <span>Anos anteriores já encerrados</span>
               <HelpTip topicId="category.mergeClosedPolicy" />
             </span>
             {closedLinksCount > 0 && (
               <span className="text-[11px] font-medium text-[var(--semantic-warning)] tabular-nums">
-                {closedLinksCount} vínculo(s) em ciclo fechado
+                {closedLinksCount} vínculo(s) em ano encerrado
               </span>
             )}
           </div>
@@ -318,9 +318,9 @@ export function MergeCategoryModal({
               className="mt-0.5 accent-[var(--accent-primary)]"
             />
             <span>
-              <strong>Preservar ciclos fechados intactos (Recomendado)</strong>
+              <strong>Preservar anos já encerrados intactos (Recomendado)</strong>
               <span className="block text-[11px] text-[var(--text-secondary)]">
-                Migra lançamentos em aberto, ciclos ativos/planejados, cartões, recorrências e compromissos, mantendo períodos já encerrados intocados.
+                Migra lançamentos em aberto, anos ativos/planejados, cartões, recorrências e financiamentos, mantendo períodos já encerrados intocados.
               </span>
             </span>
           </label>
@@ -342,11 +342,11 @@ export function MergeCategoryModal({
               className="mt-0.5 accent-[var(--accent-primary)]"
             />
             <span>
-              <strong>Migrar histórico integral (ciclos fechados inclusos)</strong>
+              <strong>Migrar histórico integral (incluindo anos encerrados)</strong>
               <span className="block text-[11px] text-[var(--text-secondary)]">
                 {canOverrideClosed
-                  ? "Substitui também registros em ciclos fechados com justificativa registrada na trilha de auditoria."
-                  : "Exige permissão administrativa para alteração em ciclo fechado."}
+                  ? "Substitui também registros em anos encerrados com justificativa registrada na auditoria."
+                  : "Exige permissão administrativa para alteração em ano encerrado."}
               </span>
             </span>
           </label>

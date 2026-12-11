@@ -306,7 +306,7 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
         <EmptyState
           icon={<AlertTriangle className="w-5 h-5" aria-hidden="true" />}
           title="Fatura não encontrada"
-          description="Esta fatura não está disponível neste contexto financeiro."
+          description="Esta fatura não está disponível neste perfil financeiro."
           action={
             <Button variant="primary" onClick={() => navigate(APP_ROUTES.CARDS)}>
               Voltar para Cartões
@@ -575,15 +575,15 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
 
         <div className="p-3.5">
           <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
-            Competência no DRE
+            Mês no resultado (DRE)
           </div>
           <div className="mt-1 text-[15px] font-semibold text-[var(--text-primary)]">
             {invoice.status === "ROLLED_OVER"
-              ? "Rolada (principal já no DRE)"
+              ? "Transferida (compras já no DRE)"
               : invLabel}
           </div>
           <div className="text-[11px] text-[var(--text-muted)]">
-            Itens elegíveis pelo vencimento
+            Itens pelo mês de referência
           </div>
         </div>
       </section>
@@ -596,7 +596,7 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
               Itens da Fatura ({items.length})
             </h2>
             <p className="text-[12px] text-[var(--text-secondary)]">
-              Distinção explícita entre despesas do ciclo e saldos neutros no DRE
+              Separação entre compras do mês e saldos transferidos
             </p>
           </div>
 
@@ -653,7 +653,7 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
                     Categoria / Tipo
                   </th>
                   <th className="py-2 px-3 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-secondary)]">
-                    Competência DRE
+                    Mês de referência (DRE)
                   </th>
                   <th className="py-2 px-3 text-right text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-secondary)]">
                     Valor
@@ -861,7 +861,8 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
             Pagamentos Registrados ({payments.length})
           </h2>
           <p className="text-[12px] text-[var(--text-secondary)]">
-            Liquidações bancárias que debitam a conta sem duplicar despesa no DRE
+            Pagamentos debitam a conta bancária sem duplicar a despesa no
+            resultado (DRE)
           </p>
         </div>
 
@@ -921,7 +922,7 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
                         setReversePayReason("");
                       }}
                     >
-                      Estornar pagamento
+                      Desfazer pagamento (Estornar)
                     </Button>
                   )}
                 </div>
@@ -1101,8 +1102,8 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
       <Modal
         open={Boolean(reversePayTarget)}
         onClose={() => setReversePayTarget(null)}
-        title="Estornar pagamento de fatura"
-        subtitle="Restaura o saldo pendente da fatura e estorna o débito bancário"
+        title="Desfazer pagamento de fatura (Estorno)"
+        subtitle="Restaura o saldo pendente da fatura e devolve o valor à conta bancária"
         footer={
           <>
             <Button

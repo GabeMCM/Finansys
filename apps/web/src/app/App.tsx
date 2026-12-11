@@ -138,7 +138,7 @@ function AuthenticatedRoutes() {
           description="O endereço acessado não corresponde a nenhuma tela disponível neste ambiente."
           action={
             <Button variant="primary" onClick={() => navigate("/overview")}>
-              Ir para Visão Geral
+              Ir para Painel do Perfil
             </Button>
           }
         />

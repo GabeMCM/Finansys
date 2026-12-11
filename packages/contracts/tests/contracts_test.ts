@@ -15,6 +15,7 @@ import {
   CreateRecurrenceRequestSchema,
   createSuccessEnvelopeSchema,
   CreateTransferRequestSchema,
+  FinancialEntryDtoSchema,
   ListCategoriesQuerySchema,
   MergeCategoryRequestSchema,
   PERMISSION_CODES,
@@ -335,4 +336,51 @@ Deno.test("TASK-008 category management schemas validate colors, icons, boolean 
     updatedAt: "2026-12-04T12:00:00.000Z",
   });
   assertEquals(catDto.colorToken, "teal");
+});
+
+Deno.test("TASK-010 FinancialEntryDtoSchema supports optional lastSettledAccountId and settledAccountIds", () => {
+  const baseEntry = {
+    id: VALID_UUID_1,
+    organizationId: VALID_UUID_1,
+    contextId: VALID_UUID_1,
+    entryKind: "EXPENSE" as const,
+    originType: "MANUAL" as const,
+    description: "Internet",
+    notes: null,
+    currencyCode: "BRL",
+    plannedAmountMinor: 12000,
+    settledAmountMinor: 12000,
+    remainingAmountMinor: 0,
+    categoryId: VALID_UUID_1,
+    subcategoryId: null,
+    expectedAccountId: null,
+    competenceDate: "2026-12-01",
+    dueDate: "2026-12-10",
+    lastSettlementDate: "2026-12-10",
+    status: "SETTLED" as const,
+    effectiveStatus: "SETTLED" as const,
+    dreEligible: true,
+    recurrenceRuleId: null,
+    commitmentId: null,
+    commitmentInstallmentNo: null,
+    createdByUserId: VALID_UUID_1,
+    cancelledAt: null,
+    cancellationReason: null,
+    createdAt: "2026-12-01T12:00:00.000Z",
+    updatedAt: "2026-12-10T12:00:00.000Z",
+  };
+
+  const withoutSettledFields = FinancialEntryDtoSchema.parse(baseEntry);
+  assertEquals(withoutSettledFields.lastSettledAccountId, undefined);
+
+  const withSettledFields = FinancialEntryDtoSchema.parse({
+    ...baseEntry,
+    lastSettledAccountId: VALID_UUID_2,
+    settledAccountIds: [VALID_UUID_2, VALID_UUID_1],
+  });
+  assertEquals(withSettledFields.lastSettledAccountId, VALID_UUID_2);
+  assertEquals(withSettledFields.settledAccountIds, [
+    VALID_UUID_2,
+    VALID_UUID_1,
+  ]);
 });

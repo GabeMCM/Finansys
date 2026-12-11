@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   CreditCard,
+  Landmark,
   Paperclip,
   PiggyBank,
   ShieldCheck,
@@ -54,6 +55,10 @@ import {
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
+import {
+  InlineAccountCreateModal,
+  useMergedInlineAccounts,
+} from "@/shared/ui/InlineAccountCreateModal.tsx";
 import { IndexedExpenseConfigFields } from "@/features/planning/IndexedExpenseConfigFields.tsx";
 
 type DrawerTab = "EXPENSE" | "INCOME" | "TRANSFER";
@@ -65,6 +70,7 @@ export function QuickEntryDrawer() {
     activeContext,
     isConsolidated,
     accountsByContext,
+    accountsLoadError,
     allOrgAccounts,
     categoriesByContext,
     quickEntryOpen,
@@ -138,49 +144,81 @@ export function QuickEntryDrawer() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [createAccountOpen, setCreateAccountOpen] = useState(false);
 
   const wasOpenRef = useRef(false);
-  const lastPrefillRef = useRef(quickEntryPrefill);
+  const lastPrefillKeyRef = useRef<string | null>(null);
 
   // Inicializa estado somente na abertura (sem descartar campos se refreshWorkspace rodar com o drawer aberto)
   useEffect(() => {
     if (!quickEntryOpen) {
       wasOpenRef.current = false;
+      lastPrefillKeyRef.current = null;
       return;
     }
 
+    const prefillKey = quickEntryPrefill
+      ? JSON.stringify(quickEntryPrefill)
+      : "NONE";
     const isAlreadyOpenSamePrefill =
-      wasOpenRef.current && lastPrefillRef.current === quickEntryPrefill;
+      wasOpenRef.current && lastPrefillKeyRef.current === prefillKey;
     if (isAlreadyOpenSamePrefill) {
-      if (!targetContextId) {
-        const fallbackCtxId = activeContext?.id ?? contexts[0]?.id ?? "";
-        if (fallbackCtxId) setTargetContextId(fallbackCtxId);
+      const fallbackCtxId =
+        activeContext?.id ??
+        contexts.find((c) =>
+          (accountsByContext[c.id] ?? []).some((a) => a.status === "ACTIVE")
+        )?.id ??
+        contexts[0]?.id ??
+        "";
+      if (fallbackCtxId) {
+        setTargetContextId((prev) => prev || fallbackCtxId);
       }
       return;
     }
 
     wasOpenRef.current = true;
-    lastPrefillRef.current = quickEntryPrefill;
+    lastPrefillKeyRef.current = prefillKey;
 
-    const initialCtxId = activeContext?.id ?? contexts[0]?.id ?? "";
+    const prefillAccount = quickEntryPrefill?.accountId
+      ? allOrgAccounts.find((a) => a.id === quickEntryPrefill.accountId)
+      : undefined;
+    const contextWithAccounts = contexts.find((c) =>
+      (accountsByContext[c.id] ?? []).some((a) => a.status === "ACTIVE")
+    );
+    const initialCtxId =
+      (quickEntryPrefill?.contextId &&
+          contexts.some((c) => c.id === quickEntryPrefill.contextId)
+        ? quickEntryPrefill.contextId
+        : undefined) ??
+      prefillAccount?.contextId ??
+      activeContext?.id ??
+      contextWithAccounts?.id ??
+      contexts[0]?.id ??
+      "";
     const ctxObj = contexts.find((c) => c.id === initialCtxId);
     const today = todayCivilDate(ctxObj?.timezone);
     const ctxAccounts = (accountsByContext[initialCtxId] ?? []).filter(
       (a) => a.status === "ACTIVE",
     );
+    const initialAccount =
+      (quickEntryPrefill?.accountId
+        ? ctxAccounts.find((a) => a.id === quickEntryPrefill.accountId)
+        : undefined) ??
+      ctxAccounts[0];
 
     setTab(quickEntryPrefill?.tab ?? "EXPENSE");
     setTargetContextId(initialCtxId);
     setAmountMinor(quickEntryPrefill?.amountMinor ?? null);
     setCurrencyCode(
       quickEntryPrefill?.currencyCode ??
-        ctxAccounts[0]?.currencyCode ??
+        initialAccount?.currencyCode ??
         ctxObj?.defaultCurrencyCode ??
         "BRL",
     );
     setDescription(quickEntryPrefill?.description ?? "");
-    setAccountId(ctxAccounts[0]?.id ?? "");
+    setAccountId(initialAccount?.id ?? "");
     setSettledNow(true);
+    setCreateAccountOpen(false);
     setActionDate(today);
     setCompetenceDate(today);
     setDistinctPlannedMinor(null);
@@ -207,7 +245,7 @@ export function QuickEntryDrawer() {
 
     // Transferência defaults
     const srcAcc = quickEntryPrefill?.sourceAccountId ??
-      ctxAccounts[0]?.id ??
+      initialAccount?.id ??
       allOrgAccounts[0]?.id ??
       "";
     const dstAcc = quickEntryPrefill?.targetAccountId ??
@@ -289,6 +327,9 @@ export function QuickEntryDrawer() {
   const canManageReserves = targetContextId
     ? hasPermission(targetContextId, "reserve:manage")
     : false;
+  const canCreateAccount = targetContextId
+    ? hasPermission(targetContextId, "account:write")
+    : false;
 
   useEffect(() => {
     if (
@@ -309,8 +350,10 @@ export function QuickEntryDrawer() {
           ? res.data.filter((r) => r.accumulatedBalanceMinor > 0)
           : [];
         setContextReserves(list);
-        if (list.length > 0 && !list.some((r) => r.id === selectedReserveId)) {
-          setSelectedReserveId(list[0].id);
+        if (list.length > 0) {
+          setSelectedReserveId((prev) =>
+            list.some((r) => r.id === prev) ? prev : list[0].id
+          );
         }
       })
       .catch(() => {
@@ -319,7 +362,7 @@ export function QuickEntryDrawer() {
     return () => {
       active = false;
     };
-  }, [quickEntryOpen, targetContextId, tab, canManageReserves, selectedReserveId]);
+  }, [quickEntryOpen, targetContextId, tab, canManageReserves]);
 
   const eligibleReserves = useMemo(
     () =>
@@ -333,12 +376,17 @@ export function QuickEntryDrawer() {
     [eligibleReserves, selectedReserveId],
   );
 
+  const {
+    accounts: mergedContextAccounts,
+    registerCreatedAccount: registerCreatedQuickAccount,
+  } = useMergedInlineAccounts(
+    targetContextId ? (accountsByContext[targetContextId] ?? []) : [],
+  );
+
   const contextAccounts = useMemo(() => {
     if (!targetContextId) return [];
-    return (accountsByContext[targetContextId] ?? []).filter(
-      (a) => a.status === "ACTIVE",
-    );
-  }, [accountsByContext, targetContextId]);
+    return mergedContextAccounts.filter((a) => a.status === "ACTIVE");
+  }, [mergedContextAccounts, targetContextId]);
 
   const {
     categories: mergedTargetCategories,
@@ -369,14 +417,17 @@ export function QuickEntryDrawer() {
     }
   }, [tab, rootCategories, categoryId]);
 
-  // Ajusta conta e moeda ao trocar contexto
+  // Ajusta conta e moeda ao trocar perfil ou alternar para "Já pago / Já recebi"
   useEffect(() => {
     if (!targetContextId) return;
-    const accs = (accountsByContext[targetContextId] ?? []).filter(
-      (a) => a.status === "ACTIVE",
-    );
-    if (!accs.some((a) => a.id === accountId)) {
-      const first = accs[0];
+    if (accountId === "" && !settledNow) {
+      if (effectiveContext && contextAccounts.length === 0) {
+        setCurrencyCode(effectiveContext.defaultCurrencyCode);
+      }
+      return;
+    }
+    if (!contextAccounts.some((a) => a.id === accountId)) {
+      const first = settledNow || accountId !== "" ? contextAccounts[0] : undefined;
       setAccountId(first?.id ?? "");
       if (first) {
         setCurrencyCode(first.currencyCode);
@@ -384,7 +435,7 @@ export function QuickEntryDrawer() {
         setCurrencyCode(effectiveContext.defaultCurrencyCode);
       }
     }
-  }, [targetContextId, accountsByContext, accountId, effectiveContext]);
+  }, [targetContextId, contextAccounts, accountId, settledNow, effectiveContext]);
 
   const sourceAccObj = useMemo(
     () => allOrgAccounts.find((a) => a.id === sourceAccountId),
@@ -545,7 +596,7 @@ export function QuickEntryDrawer() {
       if (isIntercontext && !description.trim()) {
         setFieldErrors({
           description:
-            "Transferências entre contextos diferentes exigem uma descrição ou justificativa.",
+            "Transferências entre perfis diferentes exigem uma descrição ou justificativa.",
         });
         return;
       }
@@ -578,7 +629,7 @@ export function QuickEntryDrawer() {
         pushToast({
           tone: "success",
           title: isIntercontext
-            ? "Transferência intercontexto registrada"
+            ? "Transferência entre perfis registrada"
             : "Transferência registrada",
           message:
             "Saldos atualizados preservando a neutralidade no resultado.",
@@ -599,7 +650,7 @@ export function QuickEntryDrawer() {
 
     // Receita ou Despesa
     if (!targetContextId) {
-      setFormError("Selecione o contexto financeiro deste lançamento.");
+      setFormError("Selecione o perfil financeiro deste lançamento.");
       return;
     }
     if (!description.trim()) {
@@ -612,7 +663,9 @@ export function QuickEntryDrawer() {
     }
     if (settledNow && !accountId) {
       setFieldErrors({
-        accountId: "Selecione a conta onde o valor foi pago ou recebido.",
+        accountId: tab === "INCOME"
+          ? "Selecione em qual conta ou banco o valor entrou."
+          : "Selecione de qual conta ou banco o valor saiu.",
       });
       return;
     }
@@ -805,12 +858,14 @@ export function QuickEntryDrawer() {
           ? "Despesa paga com reserva"
           : "Despesa registrada",
         message: useReserve && settledNow
-          ? "Reserva abatida e liquidação registrada sem dupla redução do Saldo Livre."
+          ? "Reserva abatida e pagamento registrado sem dupla redução do Saldo Livre."
           : settledNow
-          ? "Liquidação confirmada e saldo bancário atualizado."
-          : "Obrigação registrada no planejamento do contexto.",
+          ? tab === "INCOME"
+            ? "Recebimento confirmado e saldo bancário atualizado."
+            : "Pagamento confirmado e saldo bancário atualizado."
+          : "Lançamento salvo no planejamento do perfil.",
         action: {
-          label: "Ver no extrato",
+          label: "Ver nos lançamentos",
           onClick: () => navigate("/ledger"),
         },
       });
@@ -855,7 +910,9 @@ export function QuickEntryDrawer() {
             {tab === "TRANSFER"
               ? "Confirmar Transferência"
               : settledNow
-              ? "Salvar e Liquidar"
+              ? tab === "INCOME"
+                ? "Salvar e Receber"
+                : "Salvar e Pagar"
               : "Salvar Lançamento"}
           </Button>
         </>
@@ -933,7 +990,7 @@ export function QuickEntryDrawer() {
           </div>
         </div>
 
-        {/* Seletor explícito de Contexto quando estiver na Visão Consolidada */}
+        {/* Seletor explícito de Perfil Financeiro quando estiver na Visão Consolidada */}
         {(() => {
           const contextHelpTopicId =
             tab === "TRANSFER"
@@ -943,7 +1000,7 @@ export function QuickEntryDrawer() {
             <div>
               <LabelWithHelp
                 htmlFor="qe-context"
-                label="Contexto financeiro destino"
+                label="Perfil financeiro destino"
                 required
                 topicId={contextHelpTopicId}
                 labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
@@ -963,6 +1020,184 @@ export function QuickEntryDrawer() {
             </div>
           ) : null;
         })()}
+
+        {/* Destaque Principal (RF-110 / RNF-073): Já foi pago/recebido + Conta / Banco de saída ou entrada */}
+        {tab !== "TRANSFER" && (
+          <div className="p-3.5 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)]/70 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[12px] font-semibold text-[var(--text-primary)]">
+                  {tab === "INCOME" ? "Já recebeu?" : "Já foi pago?"}
+                </span>
+                <HelpTip topicId="entry.settledNow" />
+              </div>
+              <div className="inline-flex rounded-[var(--radius-xs)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSettledNow(true);
+                    if (!accountId && contextAccounts[0]) {
+                      setAccountId(contextAccounts[0].id);
+                      setCurrencyCode(contextAccounts[0].currencyCode);
+                    }
+                  }}
+                  className={`px-2.5 py-1 text-[12px] font-medium rounded-[3px] cursor-pointer ${
+                    settledNow
+                      ? "bg-[var(--accent-primary)] text-white"
+                      : "text-[var(--text-secondary)]"
+                  }`}
+                >
+                  {tab === "INCOME" ? "Sim, já recebi" : "Sim, já paguei"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSettledNow(false)}
+                  className={`px-2.5 py-1 text-[12px] font-medium rounded-[3px] cursor-pointer ${
+                    !settledNow
+                      ? "bg-[var(--accent-primary)] text-white"
+                      : "text-[var(--text-secondary)]"
+                  }`}
+                >
+                  {tab === "INCOME" ? "Ainda vou receber" : "Ainda vou pagar"}
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <div className="flex items-center justify-between gap-2 mb-1">
+                  <LabelWithHelp
+                    htmlFor="qe-account"
+                    label={
+                      tab === "INCOME"
+                        ? settledNow
+                          ? "Conta / Banco de entrada"
+                          : "Conta / Banco previsto de entrada"
+                        : settledNow
+                        ? "Conta / Banco de saída"
+                        : "Conta / Banco previsto de saída"
+                    }
+                    required={settledNow}
+                    topicId="entry.account"
+                    className="flex items-center gap-1.5 min-w-0"
+                    labelClassName="block text-[12px] font-semibold text-[var(--text-primary)] truncate"
+                  />
+                  {canCreateAccount && targetContextId && (
+                    <button
+                      type="button"
+                      onClick={() => setCreateAccountOpen(true)}
+                      aria-label="Cadastrar nova conta bancária"
+                      className="text-[11px] font-semibold text-[var(--accent-link)] hover:underline cursor-pointer shrink-0"
+                    >
+                      + Nova
+                    </button>
+                  )}
+                </div>
+                <select
+                  id="qe-account"
+                  value={accountId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setAccountId(nextId);
+                    const found = contextAccounts.find((a) => a.id === nextId);
+                    if (found) {
+                      setCurrencyCode(found.currencyCode);
+                      if (
+                        useReserve &&
+                        selectedReserve &&
+                        selectedReserve.currencyCode !== found.currencyCode
+                      ) {
+                        setUseReserve(false);
+                        setReserveUseMinor(null);
+                      }
+                    }
+                  }}
+                  className="ledger-input text-[13px] font-medium"
+                >
+                  {!settledNow && contextAccounts.length > 0 && (
+                    <option value="">
+                      {tab === "INCOME"
+                        ? "Definir depois (no recebimento)"
+                        : "Definir depois (no pagamento)"}
+                    </option>
+                  )}
+                  {contextAccounts.length === 0 && (
+                    <option value="">Sem conta cadastrada</option>
+                  )}
+                  {contextAccounts.map((acc) => (
+                    <option key={acc.id} value={acc.id}>
+                      {acc.name} ·{" "}
+                      {formatMinor(
+                        acc.derivedCurrentBalanceMinor,
+                        acc.currencyCode,
+                      )}
+                    </option>
+                  ))}
+                </select>
+                {fieldErrors.accountId && (
+                  <p className="mt-1 text-[12px] text-[var(--semantic-expense)]">
+                    {fieldErrors.accountId}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <LabelWithHelp
+                  htmlFor="qe-action-date"
+                  label={
+                    settledNow
+                      ? tab === "INCOME"
+                        ? "Data do recebimento"
+                        : "Data do pagamento"
+                      : "Data de vencimento"
+                  }
+                  topicId="entry.dueDateOrSettlementDate"
+                  labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
+                />
+                <input
+                  id="qe-action-date"
+                  type="date"
+                  value={actionDate}
+                  onChange={(e) => setActionDate(e.target.value)}
+                  className="ledger-input font-mono-ledger text-[13px]"
+                />
+              </div>
+            </div>
+
+            {contextAccounts.length === 0 && targetContextId && (
+              <div className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-secondary)] space-y-2">
+                <p>
+                  {accountsLoadError
+                    ? "Não foi possível carregar as contas deste perfil."
+                    : "Você ainda não cadastrou uma conta ou carteira neste perfil."}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  {canCreateAccount && (
+                    <Button
+                      type="button"
+                      variant="subtle"
+                      size="sm"
+                      iconLeft={<Landmark className="w-3.5 h-3.5" aria-hidden="true" />}
+                      onClick={() => setCreateAccountOpen(true)}
+                    >
+                      + Cadastrar conta / banco
+                    </Button>
+                  )}
+                  {accountsLoadError && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void refreshWorkspace()}
+                    >
+                      Tentar recarregar contas
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Seletor 1-clique Valor fixo vs % sobre receita (somente Despesa) */}
         {tab === "EXPENSE" && targetContextId && (
@@ -1105,215 +1340,148 @@ export function QuickEntryDrawer() {
               categoryError={fieldErrors.categoryId}
             />
 
-            {/* 4. Liquidação Imediata vs Previsto + Conta + Data */}
-            <div className="p-3 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)]/50 space-y-3">
-              <div className="flex items-center justify-between gap-2">
+            {/* 4. Reserva Financeira (quando despesa paga) */}
+            {tab === "EXPENSE" &&
+              !isIndexedExpense &&
+              settledNow &&
+              canManageReserves &&
+              eligibleReserves.length > 0 && (
+              <div className="p-3 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)]/50 space-y-2.5">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-[12px] font-medium text-[var(--text-secondary)]">
-                    Situação inicial:
-                  </span>
-                  <HelpTip topicId="entry.settledNow" />
-                </div>
-                <div className="inline-flex rounded-[var(--radius-xs)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setSettledNow(true)}
-                    className={`px-2.5 py-1 text-[12px] font-medium rounded-[3px] cursor-pointer ${
-                      settledNow
-                        ? "bg-[var(--accent-primary)] text-white"
-                        : "text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    {tab === "INCOME" ? "Já recebido" : "Já pago"}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSettledNow(false)}
-                    className={`px-2.5 py-1 text-[12px] font-medium rounded-[3px] cursor-pointer ${
-                      !settledNow
-                        ? "bg-[var(--accent-primary)] text-white"
-                        : "text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    {tab === "INCOME" ? "A receber" : "A pagar"}
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div>
-                  <LabelWithHelp
-                    htmlFor="qe-account"
-                    label={settledNow ? "Conta movimentada" : "Conta prevista"}
-                    topicId="entry.account"
-                    labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
-                  />
-                  <select
-                    id="qe-account"
-                    value={accountId}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setAccountId(nextId);
-                      const found = contextAccounts.find((a) =>
-                        a.id === nextId
-                      );
-                      if (found) setCurrencyCode(found.currencyCode);
-                    }}
-                    className="ledger-input text-[13px]"
-                  >
-                    {contextAccounts.length === 0 && (
-                      <option value="">Sem conta cadastrada</option>
-                    )}
-                    {contextAccounts.map((acc) => (
-                      <option key={acc.id} value={acc.id}>
-                        {acc.name} ({acc.currencyCode})
-                      </option>
-                    ))}
-                  </select>
-                  {fieldErrors.accountId && (
-                    <p className="mt-1 text-[12px] text-[var(--semantic-expense)]">
-                      {fieldErrors.accountId}
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <LabelWithHelp
-                    htmlFor="qe-action-date"
-                    label={
-                      settledNow ? "Data da liquidação" : "Data de vencimento"
-                    }
-                    topicId="entry.dueDateOrSettlementDate"
-                    labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
-                  />
-                  <input
-                    id="qe-action-date"
-                    type="date"
-                    value={actionDate}
-                    onChange={(e) => setActionDate(e.target.value)}
-                    className="ledger-input font-mono-ledger text-[13px]"
-                  />
-                </div>
-              </div>
-
-              {tab === "EXPENSE" &&
-                !isIndexedExpense &&
-                settledNow &&
-                canManageReserves &&
-                eligibleReserves.length > 0 && (
-                <div className="pt-2.5 border-t border-[var(--border-hairline)] space-y-2.5">
-                  <div className="flex items-center gap-1.5">
-                    <label className="flex items-center gap-2 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={useReserve}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setUseReserve(checked);
-                          if (checked) {
-                            const res = selectedReserve ?? eligibleReserves[0];
-                            if (res) {
-                              setSelectedReserveId(res.id);
-                              setReserveUseMinor(
-                                Math.min(
-                                  res.accumulatedBalanceMinor,
-                                  amountMinor ?? res.accumulatedBalanceMinor,
-                                ),
+                  <label className="flex items-center gap-2 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={useReserve}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setUseReserve(checked);
+                        if (checked) {
+                          const res = selectedReserve ?? eligibleReserves[0];
+                          if (res) {
+                            setSelectedReserveId(res.id);
+                            setReserveUseMinor(
+                              Math.min(
+                                res.accumulatedBalanceMinor,
+                                amountMinor ?? res.accumulatedBalanceMinor,
+                              ),
+                            );
+                            if (res.linkedAccountId) {
+                              const linkedAcc = contextAccounts.find(
+                                (a) => a.id === res.linkedAccountId,
                               );
+                              if (linkedAcc) {
+                                setAccountId(linkedAcc.id);
+                                setCurrencyCode(linkedAcc.currencyCode);
+                              }
                             }
                           }
-                        }}
-                        className="accent-[var(--accent-primary)]"
-                      />
-                      <PiggyBank
-                        className="w-3.5 h-3.5 text-[var(--flow-neutral)]"
-                        aria-hidden="true"
-                      />
-                      <span>Pagar utilizando uma reserva financeira</span>
-                    </label>
-                    <HelpTip topicId="entry.useReserve" />
-                  </div>
+                        }
+                      }}
+                      className="accent-[var(--accent-primary)]"
+                    />
+                    <PiggyBank
+                      className="w-3.5 h-3.5 text-[var(--flow-neutral)]"
+                      aria-hidden="true"
+                    />
+                    <span>Pagar utilizando uma reserva financeira</span>
+                  </label>
+                  <HelpTip topicId="entry.useReserve" />
+                </div>
 
-                  {useReserve && selectedReserve && (
-                    <div className="space-y-2 pl-1">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <div>
-                          <label
-                            htmlFor="qe-reserve-id"
-                            className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
-                          >
-                            Reserva financeira
-                          </label>
-                          <select
-                            id="qe-reserve-id"
-                            value={selectedReserveId}
-                            onChange={(e) => {
-                              const id = e.target.value;
-                              setSelectedReserveId(id);
-                              const found = eligibleReserves.find((r) =>
-                                r.id === id
+                {useReserve && selectedReserve && (
+                  <div className="space-y-2 pl-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <div>
+                        <label
+                          htmlFor="qe-reserve-id"
+                          className="block text-[11px] font-medium text-[var(--text-secondary)] mb-1"
+                        >
+                          Reserva financeira
+                        </label>
+                        <select
+                          id="qe-reserve-id"
+                          value={selectedReserveId}
+                          onChange={(e) => {
+                            const id = e.target.value;
+                            setSelectedReserveId(id);
+                            const found = eligibleReserves.find((r) =>
+                              r.id === id
+                            );
+                            if (found) {
+                              setReserveUseMinor(
+                                Math.min(
+                                  found.accumulatedBalanceMinor,
+                                  amountMinor ?? found.accumulatedBalanceMinor,
+                                ),
                               );
-                              if (found) {
-                                setReserveUseMinor(
-                                  Math.min(
-                                    found.accumulatedBalanceMinor,
-                                    amountMinor ?? found.accumulatedBalanceMinor,
-                                  ),
+                              if (found.linkedAccountId) {
+                                const linkedAcc = contextAccounts.find(
+                                  (a) => a.id === found.linkedAccountId,
                                 );
+                                if (linkedAcc) {
+                                  setAccountId(linkedAcc.id);
+                                  setCurrencyCode(linkedAcc.currencyCode);
+                                }
                               }
-                            }}
-                            className="ledger-input text-[12px]"
-                          >
-                            {eligibleReserves.map((r) => (
-                              <option key={r.id} value={r.id}>
-                                {r.name} (
-                                {formatMinor(
-                                  r.accumulatedBalanceMinor,
-                                  r.currencyCode,
-                                )}
-                                )
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-
-                        <CurrencyInput
-                          id="qe-reserve-amount"
-                          label="Abatido da reserva"
-                          currencyCode={selectedReserve.currencyCode}
-                          valueMinor={reserveUseMinor}
-                          onChangeMinor={setReserveUseMinor}
-                        />
+                            }
+                          }}
+                          className="ledger-input text-[12px]"
+                        >
+                          {eligibleReserves.map((r) => (
+                            <option key={r.id} value={r.id}>
+                              {r.name} (
+                              {formatMinor(
+                                r.accumulatedBalanceMinor,
+                                r.currencyCode,
+                              )}
+                              )
+                            </option>
+                          ))}
+                        </select>
                       </div>
 
-                      {amountMinor !== null && reserveUseMinor !== null && (
-                        <p className="flex items-start gap-1.5 text-[11px] text-[var(--text-secondary)]">
-                          <ShieldCheck
-                            className="w-3.5 h-3.5 text-[var(--semantic-income)] mt-0.5 shrink-0"
-                            aria-hidden="true"
-                          />
-                          <span>
-                            {amountMinor > reserveUseMinor
-                              ? `Pagamento misto: ${
-                                formatMinor(
-                                  reserveUseMinor,
-                                  selectedReserve.currencyCode,
-                                )
-                              } da reserva + ${
-                                formatMinor(
-                                  amountMinor - reserveUseMinor,
-                                  currencyCode,
-                                )
-                              } do Saldo Livre.`
-                              : "Quitado integralmente pela reserva sem dupla redução no Saldo Livre."}
-                          </span>
-                        </p>
-                      )}
+                      <CurrencyInput
+                        id="qe-reserve-amount"
+                        label="Abatido da reserva"
+                        currencyCode={selectedReserve.currencyCode}
+                        valueMinor={reserveUseMinor}
+                        onChangeMinor={setReserveUseMinor}
+                      />
                     </div>
-                  )}
-                </div>
-              )}
-            </div>
+
+                    {selectedReserve.linkedAccountId && (
+                      <p className="text-[11px] text-[var(--accent-link)]">
+                        Sugestão automática da conta vinculada à reserva ({selectedReserve.linkedAccountName ?? contextAccounts.find((a) => a.id === selectedReserve.linkedAccountId)?.name ?? "conta vinculada"}). Você pode trocar o banco acima livremente.
+                      </p>
+                    )}
+
+                    {amountMinor !== null && reserveUseMinor !== null && (
+                      <p className="flex items-start gap-1.5 text-[11px] text-[var(--text-secondary)]">
+                        <ShieldCheck
+                          className="w-3.5 h-3.5 text-[var(--semantic-income)] mt-0.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          {amountMinor > reserveUseMinor
+                            ? `Pagamento misto: ${
+                              formatMinor(
+                                reserveUseMinor,
+                                selectedReserve.currencyCode,
+                              )
+                            } da reserva + ${
+                              formatMinor(
+                                amountMinor - reserveUseMinor,
+                                currencyCode,
+                              )
+                            } do Saldo Livre.`
+                            : "Quitado integralmente pela reserva sem dupla redução no Saldo Livre."}
+                        </span>
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Disclosure: Mais opções */}
             <div>
@@ -1331,7 +1499,7 @@ export function QuickEntryDrawer() {
                       aria-hidden="true"
                     />
                   )}
-                Mais opções (competência, valor planejado, observações e anexo)
+                Mais opções (mês de referência, valor previsto, observações e anexo)
               </button>
 
               {showMoreOptions && (
@@ -1340,7 +1508,7 @@ export function QuickEntryDrawer() {
                     <div>
                       <LabelWithHelp
                         htmlFor="qe-competence"
-                        label="Data de competência"
+                        label="Mês de referência (Resultado / DRE)"
                         topicId="entry.competenceDate"
                         labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
                       />
@@ -1357,7 +1525,7 @@ export function QuickEntryDrawer() {
                       <div>
                         <LabelWithHelp
                           htmlFor="qe-initial-status"
-                          label="Estágio"
+                          label="Tipo de previsão"
                           topicId="entry.initialStatus"
                           labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
                         />
@@ -1370,8 +1538,12 @@ export function QuickEntryDrawer() {
                             )}
                           className="ledger-input text-[13px]"
                         >
-                          <option value="PENDING">Pendente (Obrigação)</option>
-                          <option value="PLANNED">Previsto (Orçamento)</option>
+                          <option value="PENDING">
+                            Conta confirmada (desconta do Saldo Livre)
+                          </option>
+                          <option value="PLANNED">
+                            Apenas previsão futura (não trava saldo hoje)
+                          </option>
                         </select>
                       </div>
                     )}
@@ -1380,13 +1552,13 @@ export function QuickEntryDrawer() {
                   {settledNow && !isIndexedExpense && (
                     <CurrencyInput
                       id="qe-planned-distinct"
-                      label="Valor planejado original (opcional se diferente do pago)"
+                      label="Valor previsto original (opcional se diferente do pago)"
                       helpId="entry.distinctPlannedAmount"
                       currencyCode={currencyCode}
                       valueMinor={distinctPlannedMinor}
                       onChangeMinor={setDistinctPlannedMinor}
                       allowZero
-                      hint="Preserva o orçamento inicial para comparar Planejado vs. Realizado."
+                      hint="Preserva o orçamento inicial para comparar Previsto vs. Realizado."
                     />
                   )}
 
@@ -1561,13 +1733,11 @@ export function QuickEntryDrawer() {
             {isIntercontext && (
               <div className="p-3 rounded-[var(--radius-md)] bg-[var(--flow-neutral-bg)] border border-[var(--flow-neutral-border)] text-[12px] text-[var(--flow-neutral)] space-y-1">
                 <div className="flex items-center gap-2">
-                  <NeutralDreBadge label="Transferência Intercontexto · Neutra no DRE" />
+                  <NeutralDreBadge label="Transferência entre Perfis · Apenas troca de conta" />
                   <HelpTip topicId="entry.transferTargetContext" />
                 </div>
                 <p>
-                  Esta transferência cruza contextos distintos. Para manter a
-                  rastreabilidade patrimonial, o campo descrição abaixo é
-                  obrigatório.
+                  Esta transferência cruza perfis financeiros distintos sem alterar lucro nem gastos. Para manter a rastreabilidade patrimonial, o campo descrição abaixo é obrigatório.
                 </p>
               </div>
             )}
@@ -1700,16 +1870,15 @@ export function QuickEntryDrawer() {
               <>
                 <LabelWithHelp
                   htmlFor="qe-closed-override"
-                  label="Justificativa da intervenção excepcional em ciclo fechado"
+                  label="Motivo para alterar um ano já encerrado"
                   required
                   topicId="entry.closedCycleOverrideReason"
                   className="flex items-center gap-1.5"
                   labelClassName="block text-[12px] font-semibold text-[var(--semantic-warning)]"
                 />
                 <p className="text-[11px] text-[var(--semantic-warning)]">
-                  A competência pertence ao ciclo encerrado de{" "}
-                  {effectiveCompetenceYear}. O ajuste ficará destacado na
-                  auditoria em relação ao retrato original.
+                  O mês de referência pertence ao planejamento anual encerrado de{" "}
+                  {effectiveCompetenceYear}. O ajuste ficará destacado no histórico de auditoria.
                 </p>
                 <textarea
                   id="qe-closed-override"
@@ -1739,6 +1908,27 @@ export function QuickEntryDrawer() {
           </div>
         )}
       </form>
+
+      {targetContextId && (
+        <InlineAccountCreateModal
+          open={createAccountOpen}
+          contextId={targetContextId}
+          contextName={effectiveContext?.name}
+          defaultCurrencyCode={effectiveContext?.defaultCurrencyCode ?? currencyCode}
+          contextTimezone={effectiveContext?.timezone}
+          onClose={() => setCreateAccountOpen(false)}
+          onCreated={(created) => {
+            registerCreatedQuickAccount(created);
+            setAccountId(created.id);
+            setCurrencyCode(created.currencyCode);
+            setFieldErrors((prev) => {
+              const next = { ...prev };
+              delete next.accountId;
+              return next;
+            });
+          }}
+        />
+      )}
     </Drawer>
   );
 }

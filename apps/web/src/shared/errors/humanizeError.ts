@@ -17,7 +17,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   TOKEN_EXPIRED:
     "Sua sessão expirou por segurança. Entre novamente para continuar.",
   FORBIDDEN:
-    "Você não possui permissão para realizar esta ação neste contexto financeiro.",
+    "Você não possui permissão para realizar esta ação neste perfil financeiro.",
   NOT_FOUND:
     "O registro solicitado não está disponível neste ambiente ou não foi encontrado.",
   CONFLICT:
@@ -25,15 +25,15 @@ const ERROR_MESSAGES: Record<string, string> = {
   CONFLICTING_STATE:
     "Esta movimentação mudou de estado recentemente. Atualize os dados e tente novamente.",
   BUSINESS_RULE_VIOLATION:
-    "Não foi possível concluir a operação pelas regras financeiras deste contexto.",
+    "Não foi possível concluir a operação pelas regras financeiras deste perfil.",
   INTERCONTEXT_DESCRIPTION_REQUIRED:
-    "Transferências entre contextos diferentes exigem descrição ou motivo para manter a rastreabilidade patrimonial.",
+    "Transferências entre perfis diferentes exigem descrição ou motivo para manter o rastreamento.",
   ACCOUNT_ARCHIVED:
     "Esta conta está arquivada e não aceita novos lançamentos. Selecione uma conta ativa.",
   CONTEXT_ARCHIVED:
-    "Este contexto financeiro está arquivado. Reative-o nas configurações ou escolha outro contexto.",
+    "Este perfil financeiro está arquivado. Reative-o nas configurações ou escolha outro perfil.",
   IMMUTABLE_SETTLED_ENTRY:
-    "Lançamentos já liquidados não podem ser excluídos ou alterados diretamente. Utilize Estorno ou Conciliação.",
+    "Lançamentos já pagos ou recebidos não podem ser excluídos ou alterados diretamente. Utilize Desfazer pagamento (Estorno) ou Conferir saldo com o banco.",
   NEGATIVE_OR_ZERO_AMOUNT:
     "Informe um valor maior que zero para concluir esta operação.",
   CURRENCY_MISMATCH:
@@ -45,21 +45,21 @@ const ERROR_MESSAGES: Record<string, string> = {
   OWNER_ROLE_IMMUTABLE:
     "O perfil do proprietário principal da organização não pode ser rebaixado.",
   CLOSED_CYCLE_MODIFICATION_DENIED:
-    "O ciclo anual desta competência está fechado. Para preservar o histórico, novos lançamentos ou alterações exigem permissão administrativa elevada.",
+    "O planejamento anual deste mês de referência já foi encerrado. Para preservar o histórico, alterações exigem permissão administrativa elevada.",
   CLOSED_CYCLE_JUSTIFICATION_REQUIRED:
-    "Esta competência pertence a um ciclo anual fechado. Informe o motivo da intervenção excepcional (mínimo de 5 caracteres) para registrar na auditoria.",
+    "Este mês de referência pertence a um ano já encerrado. Informe o motivo da intervenção excepcional (mínimo de 5 caracteres) para registrar na auditoria.",
   ANNUAL_CYCLE_ALREADY_EXISTS:
-    "Já existe um ciclo anual cadastrado para este ano neste contexto financeiro.",
+    "Já existe um planejamento anual cadastrado para este ano neste perfil financeiro.",
   ANNUAL_CYCLE_NOT_CLOSABLE:
-    "Este ciclo anual ainda não pode ser encerrado ou já foi fechado anteriormente. Atualize os dados e tente novamente.",
+    "Este planejamento anual ainda não pode ser encerrado ou já foi fechado anteriormente. Atualize os dados e tente novamente.",
   RECURRENCE_IMMUTABLE_HISTORY:
-    "Ocorrências já liquidadas ou canceladas não podem ser alteradas por edição em série. Edite apenas as ocorrências futuras ou faça um estorno no extrato.",
+    "Ocorrências já pagas, recebidas ou canceladas não podem ser alteradas por edição em série. Edite apenas as próximas ou faça um estorno nos lançamentos.",
   COMMITMENT_ALREADY_SETTLED:
-    "Este compromisso já foi quitado ou encerrado e não aceita novas alterações ou renegociações.",
+    "Este financiamento/parcelamento já foi quitado ou encerrado e não aceita novas alterações ou renegociações.",
   SIMULATION_ALREADY_PROMOTED:
     "Esta simulação já foi efetivada no planejamento oficial. Crie um novo cenário caso deseje testar outras hipóteses.",
   RESERVE_INSUFFICIENT_BALANCE:
-    "Saldo insuficiente nesta reserva financeira para completar o resgate ou utilização solicitada.",
+    "Saldo insuficiente nesta reserva financeira para completar a retirada ou utilização solicitada.",
   RESERVE_NON_ZERO_BALANCE:
     "Esta reserva ainda possui saldo acumulado. Devolva o saldo restante ao Saldo Livre antes de concluí-la ou cancelá-la.",
   RESERVE_IMMUTABLE_STATE:
@@ -67,23 +67,23 @@ const ERROR_MESSAGES: Record<string, string> = {
   RESERVE_ACCOUNT_CURRENCY_MISMATCH:
     "A moeda da reserva vinculada deve ser exatamente a mesma da conta bancária selecionada.",
   RESERVE_CONTEXT_MISMATCH:
-    "A conta ou lançamento selecionado não pertence ao mesmo contexto financeiro desta reserva.",
+    "A conta ou lançamento selecionado não pertence ao mesmo perfil financeiro desta reserva.",
   ACCOUNT_HAS_ACTIVE_RESERVES:
     "Não é possível arquivar esta conta enquanto houver reservas financeiras ativas vinculadas a ela. Reatribua ou encerre as reservas primeiro.",
   CREDIT_CARD_BLOCKED_OR_CANCELLED:
     "Este cartão está bloqueado ou cancelado e não aceita novas compras. Desbloqueie o cartão ou selecione outro cartão ativo; faturas já existentes continuam liberadas para pagamento.",
   INVOICE_IMMUTABLE_STATE:
-    "Esta fatura já foi fechada, paga ou rolada e não permite alterações diretas. Para compras retroativas, reabra a fatura fechada ainda não paga ou utilize Estorno / Crédito na fatura aberta atual.",
+    "Esta fatura já foi fechada, paga ou jogada para o próximo mês e não permite alterações diretas. Para compras retroativas, reabra a fatura fechada ainda não paga ou utilize Estorno / Crédito na fatura aberta atual.",
   INVOICE_PAYMENT_EXCEEDS_DUE:
     "O valor informado para pagamento é maior do que o saldo pendente desta fatura. Ajuste o valor antes de confirmar.",
   INVOICE_ALREADY_ROLLED_OVER:
-    "O saldo restante desta fatura já foi transferido para a fatura seguinte.",
+    "O saldo restante desta fatura já foi jogado para a fatura seguinte.",
   INVOICE_CANNOT_REOPEN:
-    "Não é possível reabrir uma fatura que já recebeu pagamentos ou rolagem. Caso precise ajustar valores, estorne o pagamento primeiro ou lance o ajuste na fatura aberta atual.",
+    "Não é possível reabrir uma fatura que já recebeu pagamentos ou rolagem. Caso precise ajustar valores, desfaça o pagamento primeiro ou lance o ajuste na fatura aberta atual.",
   INSTALLMENT_NOT_ANTICIPATABLE:
     "Apenas parcelas futuras pertencentes a faturas ainda abertas podem ser antecipadas.",
   INDEXED_TARGET_MUST_BE_INCOME:
-    "A despesa percentual só pode ser vinculada a uma receita pertencente ao mesmo contexto financeiro.",
+    "A despesa percentual só pode ser vinculada a uma receita pertencente ao mesmo perfil financeiro.",
   INDEXED_CYCLE_FORBIDDEN:
     "Não é permitido vincular uma despesa percentual a outra despesa ou formar dependência circular.",
   INDEXED_DIVERGENCE_ALREADY_RESOLVED:
@@ -246,9 +246,9 @@ export function humanizeWarningText(
       return `O saldo real ${target} ficou abaixo das reservas vinculadas${deficitText}. Os lançamentos reais continuam liberados.`;
     }
     case "UNCOVERED_RESERVE_CONTEXT": {
-      const target = contextName ? `no contexto "${contextName}"` : "neste contexto";
+      const target = contextName ? `no perfil "${contextName}"` : "neste perfil";
       const deficitText = formattedDeficit ? ` de ${formattedDeficit}` : "";
-      return `A liquidez das contas disponíveis ${target} está abaixo do total acumulado em reservas (déficit${deficitText}).`;
+      return `O saldo disponível na hora ${target} está abaixo do total acumulado em reservas (déficit${deficitText}).`;
     }
     case "FX_FALLBACK_HOLIDAY":
       return "Data sem pregão bancário — utilizando a última cotação útil disponível.";
@@ -279,9 +279,9 @@ export function humanizeWarningText(
     case "VARIANCE_EXCEEDS_THRESHOLD":
       return "O valor realizado apresentou variação relevante em relação ao valor planejado original.";
     case "RECURRENCE_DEVIATION_DETECTED":
-      return "Detectamos variação recorrente de pelo menos 10% nas últimas ocorrências liquidadas. Revise a regra na tela de Recorrências para atualizar os próximos meses.";
+      return "Detectamos variação recorrente de pelo menos 10% nas últimas ocorrências pagas/recebidas. Revise a regra na tela de Recorrências para atualizar os próximos meses.";
     case "RESERVE_REVERSAL_LINKED_ENTRY":
-      return "Movimentação da reserva estornada. Caso queira desfazer o pagamento no extrato real, acesse o lançamento vinculado e realize o estorno por lá.";
+      return "Movimentação da reserva desfeita (estornada). Caso queira desfazer o pagamento no extrato real, acesse o lançamento vinculado e realize o estorno por lá.";
     case "CREDIT_CARD_LIMIT_EXCEEDED": {
       const cardNameRaw = typeof warning.metadata?.cardName === "string"
         ? warning.metadata.cardName.trim()
@@ -302,7 +302,7 @@ export function humanizeWarningText(
     case "INDEXED_EXPENSE_ZERO_BASE":
       return sanitizeUserMessage(
         warning.message,
-        "Ainda não há receita base elegível na competência; a despesa percentual foi registrada com R$ 0,00 aguardando receita.",
+        "Ainda não há receita base elegível no mês de referência; a despesa percentual foi registrada com R$ 0,00 aguardando receita.",
       );
     case "INDEXED_RECURRENCE_UPDATED":
       return sanitizeUserMessage(
@@ -332,10 +332,10 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   INVITATION_REVOKED: "Convite cancelado",
   MEMBER_PERMISSIONS_UPDATED: "Permissões de membro atualizadas",
   MEMBER_STATUS_UPDATED: "Situação de acesso do membro alterada",
-  CONTEXT_CREATED: "Contexto financeiro criado",
-  CONTEXT_UPDATED: "Contexto financeiro atualizado",
-  CONTEXT_ARCHIVED: "Contexto financeiro arquivado",
-  CONTEXT_RESTORED: "Contexto financeiro reativado",
+  CONTEXT_CREATED: "Perfil financeiro criado",
+  CONTEXT_UPDATED: "Perfil financeiro atualizado",
+  CONTEXT_ARCHIVED: "Perfil financeiro arquivado",
+  CONTEXT_RESTORED: "Perfil financeiro reativado",
   CATEGORY_CREATED: "Categoria criada",
   CATEGORY_UPDATED: "Categoria atualizada",
   CATEGORY_REPARENTED: "Hierarquia de categoria reorganizada",
@@ -345,19 +345,19 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   CATEGORY_REORDERED: "Ordem de exibição das categorias atualizada",
   CATEGORY_ARCHIVED: "Categoria arquivada",
   CATEGORY_RESTORED: "Categoria reativada",
-  ACCOUNT_CREATED: "Conta financeira cadastrada",
+  ACCOUNT_CREATED: "Conta bancária cadastrada",
   ACCOUNT_UPDATED: "Dados da conta atualizados",
-  ACCOUNT_ARCHIVED: "Conta financeira arquivada",
-  ACCOUNT_RESTORED: "Conta financeira reativada",
+  ACCOUNT_ARCHIVED: "Conta bancária arquivada",
+  ACCOUNT_RESTORED: "Conta bancária reativada",
   ENTRY_CREATED: "Lançamento registrado",
   ENTRY_UPDATED: "Lançamento atualizado",
-  ENTRY_SETTLED: "Liquidação de lançamento registrada",
-  ENTRY_REVERSED: "Estorno de movimentação registrado",
+  ENTRY_SETTLED: "Pagamento ou recebimento registrado",
+  ENTRY_REVERSED: "Pagamento desfeito (Estorno registrado)",
   ENTRY_CANCELLED: "Lançamento cancelado",
   ENTRY_ATTACHMENT_UPLOADED: "Comprovante anexado ao lançamento",
   TRANSFER_CREATED: "Transferência registrada",
-  TRANSFER_REVERSED: "Transferência estornada",
-  RECONCILIATION_CONFIRMED: "Conciliação bancária confirmada",
+  TRANSFER_REVERSED: "Transferência desfeita (Estorno)",
+  RECONCILIATION_CONFIRMED: "Conferência de saldo com o banco confirmada",
   CUSTOM_EXCHANGE_RATE_UPSERTED: "Cotação personalizada registrada",
   EXCHANGE_RATE_CUSTOM_SAVED: "Cotação personalizada registrada",
   EXCHANGE_RATES_SYNCED: "Cotações diárias sincronizadas",
@@ -368,33 +368,33 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   RECURRENCE_RULE_ENDED: "Regra de recorrência encerrada",
   OCCURRENCE_EDITED_IN_SCOPE: "Ocorrência recorrente ajustada",
   OCCURRENCE_CONFIRMED_PENDING: "Ocorrência confirmada como pendente",
-  RECURRENCE_DEVIATION_APPLIED: "Ajuste por desvio recorrente aplicado",
-  OPERATIONAL_WINDOW_PROMOTED: "Ocorrências promovidas à janela operacional",
-  ANNUAL_CYCLE_CREATED: "Ciclo anual criado",
-  ANNUAL_CYCLE_CLOSED: "Fechamento do ciclo anual concluído",
-  ANNUAL_CYCLE_ACTIVATED: "Novo ciclo anual ativado",
-  CLOSED_CYCLE_INTERVENTION: "Intervenção excepcional em ciclo fechado",
-  COMMITMENT_CREATED: "Compromisso limitado cadastrado",
+  RECURRENCE_DEVIATION_APPLIED: "Ajuste por diferença na recorrência aplicado",
+  OPERATIONAL_WINDOW_PROMOTED: "Ocorrências promovidas ao horizonte operacional",
+  ANNUAL_CYCLE_CREATED: "Planejamento anual criado",
+  ANNUAL_CYCLE_CLOSED: "Fechamento do planejamento anual concluído",
+  ANNUAL_CYCLE_ACTIVATED: "Novo planejamento anual ativado",
+  CLOSED_CYCLE_INTERVENTION: "Alteração registrada em ano já encerrado",
+  COMMITMENT_CREATED: "Financiamento ou parcelamento cadastrado",
   COMMITMENT_INSTALLMENTS_ANTICIPATED:
-    "Parcelas de compromisso antecipadas",
-  COMMITMENT_EARLY_PAYOFF: "Quitação antecipada de compromisso registrada",
-  COMMITMENT_RENEGOTIATED: "Compromisso limitado renegociado",
-  COMMITMENT_CANCELLED: "Compromisso limitado cancelado",
+    "Parcelas do financiamento antecipadas",
+  COMMITMENT_EARLY_PAYOFF: "Quitação antecipada do parcelamento registrada",
+  COMMITMENT_RENEGOTIATED: "Financiamento / parcelamento renegociado",
+  COMMITMENT_CANCELLED: "Financiamento / parcelamento cancelado",
   SIMULATION_PROMOTED: "Simulação efetivada no planejamento oficial",
   RESERVE_CREATED: "Reserva financeira criada",
   RESERVE_UPDATED: "Reserva financeira atualizada",
   RESERVE_COMPLETED: "Reserva financeira concluída",
   RESERVE_CANCELLED: "Reserva financeira cancelada",
-  RESERVE_CONTRIBUTION_CREATED: "Aporte registrado na reserva",
-  RESERVE_REDEEMED: "Devolução da reserva ao Saldo Livre",
-  RESERVE_EXPENSE_UTILIZED: "Reserva utilizada para quitar despesa",
-  RESERVE_MOVEMENT_REVERSED: "Movimento de reserva estornado",
+  RESERVE_CONTRIBUTION_CREATED: "Valor guardado na reserva (Aporte)",
+  RESERVE_REDEEMED: "Valor retirado da reserva para o Saldo Livre (Resgate)",
+  RESERVE_EXPENSE_UTILIZED: "Reserva utilizada para pagar despesa",
+  RESERVE_MOVEMENT_REVERSED: "Movimento de reserva desfeito (Estorno)",
   RESERVE_SCHEDULE_CREATED: "Cronograma recorrente de reserva criado",
   RESERVE_SCHEDULE_UPDATED: "Cronograma recorrente de reserva atualizado",
   RESERVE_SCHEDULE_STATUS_UPDATED:
     "Situação do cronograma de reserva alterada",
-  RESERVE_SCHEDULE_CONFIRMED: "Aporte programado de reserva confirmado",
-  RESERVE_SCHEDULE_SKIPPED: "Aporte programado do mês pulado",
+  RESERVE_SCHEDULE_CONFIRMED: "Depósito programado na reserva confirmado",
+  RESERVE_SCHEDULE_SKIPPED: "Depósito programado do mês pulado",
   CREDIT_CARD_CREATED: "Cartão de crédito cadastrado",
   CREDIT_CARD_UPDATED: "Cartão de crédito atualizado",
   CREDIT_CARD_STATUS_CHANGED: "Situação do cartão alterada",
@@ -404,19 +404,19 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   CREDIT_CARD_INSTALLMENTS_ANTICIPATED: "Parcelas do cartão antecipadas",
   CREDIT_CARD_INVOICE_CLOSED: "Fatura de cartão fechada",
   CREDIT_CARD_INVOICE_REOPENED: "Fatura de cartão reaberta",
-  CREDIT_CARD_FX_RECONCILED: "Conferência cambial da fatura aplicada",
+  CREDIT_CARD_FX_RECONCILED: "Acerto cambial da fatura aplicado",
   CREDIT_CARD_INVOICE_CREDIT_CREATED: "Crédito ou reembolso lançado na fatura",
   CREDIT_CARD_INVOICE_PAID: "Pagamento de fatura registrado",
-  CREDIT_CARD_INVOICE_ROLLED_OVER: "Rolagem de saldo da fatura confirmada",
-  CREDIT_CARD_PAYMENT_REVERSED: "Pagamento de fatura estornado",
+  CREDIT_CARD_INVOICE_ROLLED_OVER: "Saldo restante jogado para a próxima fatura",
+  CREDIT_CARD_PAYMENT_REVERSED: "Pagamento de fatura desfeito (Estorno)",
   INVOICE_CLOSED: "Fatura de cartão fechada",
   INVOICE_REOPENED: "Fatura de cartão reaberta",
   INVOICE_PAID: "Pagamento de fatura registrado",
-  INVOICE_ROLLED_OVER: "Rolagem de saldo da fatura confirmada",
+  INVOICE_ROLLED_OVER: "Saldo restante jogado para a próxima fatura",
   INSTALLMENTS_ANTICIPATED: "Parcelas do cartão antecipadas",
   PURCHASE_REFUNDED: "Estorno de compra no cartão registrado",
-  INVOICE_FX_RECONCILED: "Conferência cambial da fatura aplicada",
-  INVOICE_PAYMENT_REVERSED: "Pagamento de fatura estornado",
+  INVOICE_FX_RECONCILED: "Acerto cambial da fatura aplicado",
+  INVOICE_PAYMENT_REVERSED: "Pagamento de fatura desfeito (Estorno)",
   COST_CENTER_CREATED: "Centro de custo cadastrado",
   COST_CENTER_UPDATED: "Centro de custo atualizado",
   REPORT_EXPORTED: "Exportação de relatório executivo",
@@ -454,20 +454,20 @@ const AUDIT_ENTITY_LABELS: Record<string, string> = {
   membership: "Membro e Permissões",
   organization_invitation: "Convite",
   invitation: "Convite",
-  financial_context: "Contexto Financeiro",
+  financial_context: "Perfil Financeiro",
   category: "Categoria",
   cost_center: "Centro de Custo",
-  financial_account: "Conta Financeira",
+  financial_account: "Conta / Banco",
   financial_entry: "Lançamento",
   entry_attachment: "Comprovante",
-  ledger_movement: "Movimento do Razão",
+  ledger_movement: "Movimentação Bancária",
   transfer: "Transferência",
-  bank_reconciliation: "Conciliação Bancária",
+  bank_reconciliation: "Conferência de Saldo",
   exchange_rate: "Cotação Cambial",
   recurrence_rule: "Regra de Recorrência",
-  annual_cycle: "Ciclo Anual",
-  financial_commitment: "Compromisso Limitado",
-  what_if_simulation: "Simulação What-If",
+  annual_cycle: "Planejamento Anual",
+  financial_commitment: "Financiamento / Parcelamento",
+  what_if_simulation: "Simulação (E se...?)",
   financial_reserve: "Reserva Financeira",
   reserve_movement: "Movimento de Reserva",
   reserve_schedule: "Cronograma de Reserva",

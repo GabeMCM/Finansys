@@ -127,7 +127,7 @@ export function CostCentersPage() {
               htmlFor="cc-ctx-select"
               className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
             >
-              Contexto financeiro
+              Perfil financeiro
             </label>
             <select
               id="cc-ctx-select"

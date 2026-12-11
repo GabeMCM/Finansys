@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { CategoryNature, DreClassification } from "@finance/contracts";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
 import {
@@ -92,9 +92,21 @@ export function CategoryFormDrawer({
   const isSubcategory = Boolean(effectiveParent);
   const isEditing = mode?.kind === "EDIT";
   const editingCategory = mode?.kind === "EDIT" ? mode.category : null;
+  const lastModeKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open || !mode) return;
+    if (!open || !mode) {
+      lastModeKeyRef.current = null;
+      return;
+    }
+    const modeKey = mode.kind === "EDIT"
+      ? `EDIT:${mode.category.id}`
+      : mode.kind === "CREATE_SUBCATEGORY"
+      ? `SUB:${mode.parent.id}`
+      : `ROOT:${mode.defaultNature}`;
+    if (lastModeKeyRef.current === modeKey) return;
+    lastModeKeyRef.current = modeKey;
+
     setErrorMsg(null);
 
     if (mode.kind === "CREATE_ROOT") {
@@ -277,7 +289,7 @@ export function CategoryFormDrawer({
       open={open}
       onClose={onClose}
       title={title}
-      subtitle={`Contexto: ${contextName}`}
+      subtitle={`Perfil: ${contextName}`}
       widthClass="sm:max-w-[500px]"
       footer={
         <>

@@ -37,6 +37,10 @@ import {
 import type { AuditService } from "../../audit/application/audit-service.ts";
 import { organizations } from "../../identity/infrastructure/schema.ts";
 import { computeEffectiveEntryStatus } from "../../ledger/domain/balance-calculator.ts";
+import {
+  type EntrySettledAccountsInfo,
+  loadSettledAccountsByEntryIdsInTx,
+} from "../../ledger/infrastructure/entry-settlement-queries.ts";
 import { financialEntries } from "../../ledger/infrastructure/schema.ts";
 import {
   categories,
@@ -106,6 +110,7 @@ function toCycleDto(
 function toEntryDto(
   row: typeof financialEntries.$inferSelect,
   today: string,
+  settledInfo?: EntrySettledAccountsInfo,
 ): FinancialEntryDto {
   const status = row.status as FinancialEntryDto["status"];
   const remaining = row.plannedAmountMinor > row.settledAmountMinor
@@ -127,6 +132,8 @@ function toEntryDto(
     subcategoryId: row.subcategoryId,
     costCenterId: row.costCenterId ?? null,
     expectedAccountId: row.expectedAccountId,
+    lastSettledAccountId: settledInfo?.lastSettledAccountId ?? null,
+    settledAccountIds: settledInfo?.settledAccountIds ?? [],
     competenceDate: row.competenceDate,
     dueDate: row.dueDate,
     lastSettlementDate: row.lastSettlementDate,
@@ -1567,14 +1574,24 @@ export class AnnualCycleService {
       }
     }
 
-    const enrichedOpenObligations = this.revenueIndexationPort &&
-        openObligations.some((o) => o.amountMode === "PERCENTAGE_OF_REVENUE")
+    const enrichedOpenObligations = openObligations.length === 0
+      ? []
+      : this.revenueIndexationPort &&
+          openObligations.some((o) => o.amountMode === "PERCENTAGE_OF_REVENUE")
       ? await this.revenueIndexationPort.enrichEntryDtosInTx(
         tx,
         openObligations,
         today,
       )
-      : openObligations.map((o) => toEntryDto(o, today));
+      : await (async () => {
+        const settledMap = await loadSettledAccountsByEntryIdsInTx(
+          tx,
+          openObligations,
+        );
+        return openObligations.map((o) =>
+          toEntryDto(o, today, settledMap.get(o.id))
+        );
+      })();
 
     return {
       closingCycle: toCycleDto(closingCycle),

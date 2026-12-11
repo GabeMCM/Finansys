@@ -84,7 +84,7 @@ export function ContextsCategoriesPage() {
     e.preventDefault();
     setCtxError(null);
     if (!ctxName.trim()) {
-      setCtxError("Informe o nome do contexto financeiro.");
+      setCtxError("Informe o nome do perfil financeiro.");
       return;
     }
 
@@ -99,7 +99,7 @@ export function ContextsCategoriesPage() {
         });
         pushToast({
           tone: "success",
-          message: "Contexto financeiro atualizado.",
+          message: "Perfil financeiro atualizado.",
         });
       } else {
         await contextsApi.create({
@@ -113,7 +113,7 @@ export function ContextsCategoriesPage() {
         });
         pushToast({
           tone: "success",
-          message: "Contexto financeiro criado com categorias iniciais.",
+          message: "Perfil financeiro criado com categorias iniciais.",
         });
       }
       setCtxModalOpen(false);
@@ -133,8 +133,8 @@ export function ContextsCategoriesPage() {
       pushToast({
         tone: "info",
         message: nextArchived
-          ? `Contexto "${ctx.name}" arquivado preservando o histórico.`
-          : `Contexto "${ctx.name}" reativado.`,
+          ? `Perfil "${ctx.name}" arquivado preservando o histórico.`
+          : `Perfil "${ctx.name}" reativado.`,
       });
       await refreshWorkspace();
       await loadAllContexts();
@@ -151,10 +151,10 @@ export function ContextsCategoriesPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[20px] leading-7 font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-            Contextos Financeiros
+            Perfis Financeiros
           </h1>
           <p className="text-[13px] text-[var(--text-secondary)]">
-            Isole finanças pessoais, familiares e empresariais com contas e árvores de categorias independentes.
+            Separe finanças pessoais, familiares e empresariais com contas e categorias independentes.
           </p>
         </div>
 
@@ -176,7 +176,7 @@ export function ContextsCategoriesPage() {
               iconLeft={<Plus className="w-4 h-4" aria-hidden="true" />}
               onClick={openCreateContext}
             >
-              Novo Contexto
+              Novo Perfil
             </Button>
           )}
         </div>
@@ -190,7 +190,7 @@ export function ContextsCategoriesPage() {
             onChange={(e) => setIncludeArchived(e.target.checked)}
             className="accent-[var(--accent-primary)]"
           />
-          Exibir contextos arquivados
+          Exibir perfis arquivados
         </label>
       </div>
 
@@ -198,8 +198,8 @@ export function ContextsCategoriesPage() {
         <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)]">
           <EmptyState
             icon={<FolderTree className="w-5 h-5" aria-hidden="true" />}
-            title="Nenhum contexto financeiro encontrado"
-            description="Crie seu primeiro contexto financeiro para organizar contas, lançamentos e categorias."
+            title="Nenhum perfil financeiro encontrado"
+            description="Crie seu primeiro perfil financeiro para organizar contas, lançamentos e categorias."
           />
         </div>
       ) : (
@@ -264,7 +264,7 @@ export function ContextsCategoriesPage() {
       <Modal
         open={ctxModalOpen}
         onClose={() => setCtxModalOpen(false)}
-        title={editingCtx ? "Editar contexto financeiro" : "Novo contexto financeiro"}
+        title={editingCtx ? "Editar perfil financeiro" : "Novo perfil financeiro"}
         footer={
           <>
             <Button variant="secondary" onClick={() => setCtxModalOpen(false)}>
@@ -275,7 +275,7 @@ export function ContextsCategoriesPage() {
               loading={savingCtx}
               onClick={(e) => void handleSaveContext(e)}
             >
-              Salvar contexto
+              Salvar perfil
             </Button>
           </>
         }
@@ -284,7 +284,7 @@ export function ContextsCategoriesPage() {
           <div>
             <LabelWithHelp
               htmlFor="ctx-name"
-              label="Nome do contexto"
+              label="Nome do perfil"
               required
               topicId="context.nameAndType"
             />

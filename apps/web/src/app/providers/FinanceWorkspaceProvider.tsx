@@ -5,6 +5,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import type {
@@ -26,6 +27,8 @@ export type ContextSelection = string | "CONSOLIDATED";
 
 export interface QuickEntryPrefill {
   tab?: "EXPENSE" | "INCOME" | "TRANSFER";
+  contextId?: string;
+  accountId?: string;
   amountMinor?: number;
   currencyCode?: string;
   targetAmountMinor?: number;
@@ -51,8 +54,13 @@ interface FinanceWorkspaceContextValue {
   isConsolidated: boolean;
   setSelectedContextId: (next: ContextSelection) => void;
   accountsByContext: Record<string, FinancialAccountDto[]>;
+  accountsLoadError: boolean;
   activeContextAccounts: FinancialAccountDto[];
   allOrgAccounts: FinancialAccountDto[];
+  upsertAccountInContext: (
+    contextId: string,
+    account: FinancialAccountDto,
+  ) => void;
   categoriesByContext: Record<string, CategoryViewDto[]>;
   activeContextCategories: CategoryViewDto[];
   upsertCategoryInContext: (contextId: string, category: CategoryViewDto) => void;
@@ -92,6 +100,7 @@ export function FinanceWorkspaceProvider(
   const [accountsByContext, setAccountsByContext] = useState<
     Record<string, FinancialAccountDto[]>
   >({});
+  const [accountsLoadError, setAccountsLoadError] = useState(false);
   const [categoriesByContext, setCategoriesByContext] = useState<
     Record<string, CategoryViewDto[]>
   >({});
@@ -163,6 +172,23 @@ export function FinanceWorkspaceProvider(
     setDataRevision((r) => r + 1);
   }, []);
 
+  const upsertAccountInContext = useCallback(
+    (contextId: string, account: FinancialAccountDto) => {
+      setAccountsByContext((prev) => {
+        const list = prev[contextId] ?? [];
+        const existingIdx = list.findIndex((a) => a.id === account.id);
+        const nextList = existingIdx >= 0
+          ? list.map((a, i) => (i === existingIdx ? account : a))
+          : [...list, account];
+        return {
+          ...prev,
+          [contextId]: nextList,
+        };
+      });
+    },
+    [],
+  );
+
   const upsertCategoryInContext = useCallback(
     (contextId: string, category: CategoryViewDto) => {
       setCategoriesByContext((prev) => {
@@ -217,6 +243,7 @@ export function FinanceWorkspaceProvider(
     }
 
     setLoadingWorkspace(true);
+    setAccountsLoadError(false);
     try {
       const [ctxRes, curRes] = await Promise.all([
         contextsApi.list({ includeArchived: false }),
@@ -235,6 +262,7 @@ export function FinanceWorkspaceProvider(
         return activeContexts[0]?.id ?? "";
       });
 
+      let anyAccountError = false;
       const accEntries = await Promise.all(
         activeContexts.map(async (ctx) => {
           try {
@@ -243,7 +271,8 @@ export function FinanceWorkspaceProvider(
             });
             return [ctx.id, res.data] as const;
           } catch {
-            return [ctx.id, [] as FinancialAccountDto[]] as const;
+            anyAccountError = true;
+            return [ctx.id, null] as const;
           }
         }),
       );
@@ -262,19 +291,48 @@ export function FinanceWorkspaceProvider(
         }),
       );
 
-      setAccountsByContext(Object.fromEntries(accEntries));
+      setAccountsLoadError(anyAccountError);
+      setAccountsByContext((prev) => {
+        const next: Record<string, FinancialAccountDto[]> = {};
+        for (const [ctxId, data] of accEntries) {
+          next[ctxId] = data !== null ? data : (prev[ctxId] ?? []);
+        }
+        return next;
+      });
       setCategoriesByContext(Object.fromEntries(catEntries));
+    } catch {
+      setAccountsLoadError(true);
     } finally {
       setLoadingWorkspace(false);
     }
   }, [status, activeOrganization]);
 
-  // Limpa gavetas e recarrega dados ao trocar de organização ou autenticar
+  const prevOrgIdRef = useRef<string | null>(null);
+
+  // Limpa gavetas e recarrega dados somente ao sair da sessão ou trocar de organização
   useEffect(() => {
-    setQuickEntryOpen(false);
-    setFxConverterOpen(false);
-    setWarnings([]);
-    setSelectedContextId("");
+    const currentOrgId = activeOrganization?.id ?? null;
+    if (status === "unauthenticated") {
+      prevOrgIdRef.current = null;
+      setQuickEntryOpen(false);
+      setFxConverterOpen(false);
+      setWarnings([]);
+      setSelectedContextId("");
+      return;
+    }
+    if (
+      prevOrgIdRef.current !== null &&
+      currentOrgId !== null &&
+      prevOrgIdRef.current !== currentOrgId
+    ) {
+      setQuickEntryOpen(false);
+      setFxConverterOpen(false);
+      setWarnings([]);
+      setSelectedContextId("");
+    }
+    if (currentOrgId !== null) {
+      prevOrgIdRef.current = currentOrgId;
+    }
     void refreshWorkspace();
   }, [activeOrganization?.id, status, refreshWorkspace]);
 
@@ -349,8 +407,10 @@ export function FinanceWorkspaceProvider(
       isConsolidated,
       setSelectedContextId,
       accountsByContext,
+      accountsLoadError,
       activeContextAccounts,
       allOrgAccounts,
+      upsertAccountInContext,
       categoriesByContext,
       activeContextCategories,
       upsertCategoryInContext,
@@ -377,8 +437,10 @@ export function FinanceWorkspaceProvider(
       activeContext,
       isConsolidated,
       accountsByContext,
+      accountsLoadError,
       activeContextAccounts,
       allOrgAccounts,
+      upsertAccountInContext,
       categoriesByContext,
       activeContextCategories,
       upsertCategoryInContext,

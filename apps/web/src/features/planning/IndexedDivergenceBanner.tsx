@@ -92,7 +92,7 @@ export function IndexedDivergenceBanner({
               : `${openList.length} despesas percentuais com diferença após mudança na receita`}
           </div>
           <p className="text-[12px] text-[var(--text-secondary)] mt-0.5 leading-relaxed">
-            Movimentações já liquidadas no razão bancário nunca são reescritas automaticamente. Você pode lançar a diferença ou dispensar o aviso.
+            Movimentações já pagas no extrato bancário nunca são reescritas automaticamente. Você pode lançar a diferença ou dispensar o aviso.
           </p>
         </div>
       </div>
@@ -126,7 +126,7 @@ export function IndexedDivergenceBanner({
                     <ToneBadge tone="accent">{div.formulaLabelPT}</ToneBadge>
                   </div>
                   <div className="text-[11px] text-[var(--text-secondary)]">
-                    Competência {formatCivilDateBR(div.expenseCompetenceDate)}
+                    Mês de referência {formatCivilDateBR(div.expenseCompetenceDate)}
                     {div.expenseSettlementDate
                       ? ` · Pago em ${formatCivilDateBR(div.expenseSettlementDate)}`
                       : ""}

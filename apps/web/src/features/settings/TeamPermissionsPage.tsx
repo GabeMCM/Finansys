@@ -33,18 +33,18 @@ import { HelpTip } from "@/shared/ui/HelpTip.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
 
 const ASSIGNABLE_MARCO1_PERMS: { code: PermissionCode; label: string }[] = [
-  { code: "context:read", label: "Visualizar contexto" },
+  { code: "context:read", label: "Visualizar perfil" },
   { code: "account:read", label: "Ver contas e extratos" },
   { code: "account:write", label: "Criar/editar contas" },
-  { code: "account:reconcile", label: "Conciliar saldo bancário" },
+  { code: "account:reconcile", label: "Conferir saldo com o banco" },
   { code: "entry:read", label: "Consultar lançamentos" },
   { code: "entry:create", label: "Criar receitas e despesas" },
-  { code: "entry:update", label: "Editar lançamentos abertos" },
-  { code: "entry:settle", label: "Liquidar pagamentos/recebimentos" },
-  { code: "entry:reverse", label: "Estornar liquidações" },
-  { code: "entry:cancel", label: "Cancelar obrigações" },
+  { code: "entry:update", label: "Editar lançamentos em aberto" },
+  { code: "entry:settle", label: "Pagar / receber lançamentos" },
+  { code: "entry:reverse", label: "Desfazer pagamentos (Estorno)" },
+  { code: "entry:cancel", label: "Cancelar contas em aberto" },
   { code: "transfer:create", label: "Realizar transferências" },
-  { code: "transfer:reverse", label: "Estornar transferências" },
+  { code: "transfer:reverse", label: "Desfazer transferências (Estorno)" },
   { code: "category:manage", label: "Gerenciar categorias" },
 ];
 
@@ -242,7 +242,7 @@ export function TeamPermissionsPage() {
       .map(([contextId, permissions]) => ({ contextId, permissions }));
 
     if (contextGrants.length === 0) {
-      setFormError("Conceda acesso a pelo menos um contexto financeiro.");
+      setFormError("Conceda acesso a pelo menos um perfil financeiro.");
       return;
     }
 
@@ -405,7 +405,7 @@ export function TeamPermissionsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[20px] leading-7 font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-            Equipe, Convites &amp; Permissões por Contexto
+            Equipe, Convites &amp; Permissões por Perfil
           </h1>
           <p className="text-[13px] text-[var(--text-secondary)]">
             Gere links copiáveis ou acessos temporários sem depender de e-mail, definindo exatamente o que cada pessoa pode acessar.
@@ -461,11 +461,11 @@ export function TeamPermissionsPage() {
                   <div className="text-[12px] text-[var(--text-secondary)]">
                     {member.email} ·{" "}
                     {member.role === "OWNER"
-                      ? "Acesso integral a todos os contextos e conciliações"
+                      ? "Acesso integral a todos os perfis e conferências"
                       : `${member.contextGrants.length} ${
                         member.contextGrants.length === 1
-                          ? "contexto autorizado"
-                          : "contextos autorizados"
+                          ? "perfil autorizado"
+                          : "perfis autorizados"
                       }`}
                   </div>
                 </div>
@@ -845,7 +845,7 @@ export function TeamPermissionsPage() {
             <div className="space-y-2.5">
               <div className="flex items-center gap-1.5">
                 <span className="block text-[12px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
-                  Matriz de acesso por contexto
+                  Matriz de acesso por perfil
                 </span>
                 <HelpTip topicId="team.roleAndContextPermissions" />
               </div>

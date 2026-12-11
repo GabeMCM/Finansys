@@ -870,7 +870,7 @@ describe("Etapa 6 UI — Inteligência Financeira, DRE, Fluxo Projetado, YoY, Co
     expect(
       await screen.findByText("Relatórios e Inteligência"),
     ).toBeInTheDocument();
-    expect(screen.getByText("Relatórios & DRE")).toBeInTheDocument();
+    expect(screen.getByText("Relatórios & Resultado (DRE)")).toBeInTheDocument();
     expect(screen.getByText("Centros de Custo")).toBeInTheDocument();
     unmount();
 
@@ -1019,9 +1019,9 @@ describe("Etapa 6 UI — Inteligência Financeira, DRE, Fluxo Projetado, YoY, Co
     ).toBeInTheDocument();
     expect(screen.getByText("Marketing e Tráfego")).toBeInTheDocument();
 
-    // Alterna para Somente Liquidado
+    // Alterna para Somente pago / recebido
     const settledRadio = screen.getByRole("radio", {
-      name: /Somente Liquidado/i,
+      name: /Somente pago \/ recebido/i,
     });
     fireEvent.click(settledRadio);
 
@@ -1085,7 +1085,7 @@ describe("Etapa 6 UI — Inteligência Financeira, DRE, Fluxo Projetado, YoY, Co
     // Troca horizonte para 180 dias e desmarca atrasados no Dia 0
     fireEvent.click(screen.getByRole("button", { name: "180d" }));
     fireEvent.click(
-      screen.getByLabelText(/Deduzir contas atrasadas no Dia 0/i),
+      screen.getByLabelText(/Descontar contas atrasadas já no saldo de hoje/i),
     );
     await waitFor(() => {
       expect(
@@ -1100,7 +1100,7 @@ describe("Etapa 6 UI — Inteligência Financeira, DRE, Fluxo Projetado, YoY, Co
     // Alterna para visão Realizado
     fireEvent.click(screen.getByRole("tab", { name: "Realizado" }));
     expect(await screen.findByText("Novembro/2026")).toBeInTheDocument();
-    expect(screen.getByText(/Transferências internas entre contas/i)).toBeInTheDocument();
+    expect(screen.getByText(/Transferências entre contas\/perfis/i)).toBeInTheDocument();
   });
 
   it("AnnualComparisonPage exibe comparativo YoY mês a mês e variação de margem em p.p.", async () => {
@@ -1522,7 +1522,7 @@ describe("Etapa 6 UI — Inteligência Financeira, DRE, Fluxo Projetado, YoY, Co
     expect(screen.getAllByText("Relatório Financeiro").length).toBeGreaterThanOrEqual(1);
     fireEvent.click(screen.getByRole("button", { name: /Comparar/i }));
     expect(
-      await screen.findByText("DRE Gerencial Operacional"),
+      await screen.findByText("Resultado do Período (DRE)"),
     ).toBeInTheDocument();
     expect(
       screen.getByText("Planilha CSV (Padrão Brasileiro)"),

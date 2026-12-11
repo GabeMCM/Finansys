@@ -175,10 +175,10 @@ export function ReserveDetailDrawer({
       pushToast({
         tone: "success",
         message: nextStatus === "PAUSED"
-          ? "Cronograma de aportes pausado."
+          ? "Lembretes mensais pausados."
           : nextStatus === "ACTIVE"
-          ? "Cronograma de aportes retomado."
-          : "Cronograma de aportes encerrado.",
+          ? "Lembretes mensais retomados."
+          : "Lembretes mensais encerrados.",
       });
       onChanged();
     } catch (err) {
@@ -196,7 +196,7 @@ export function ReserveDetailDrawer({
     setReverseError(null);
     if (reverseReason.trim().length < 3) {
       setReverseError(
-        "Informe o motivo do estorno (mínimo de 3 caracteres).",
+        "Informe o motivo para desfazer a movimentação (mínimo de 3 caracteres).",
       );
       return;
     }
@@ -221,7 +221,7 @@ export function ReserveDetailDrawer({
         tone: linkedEntryWarning ? "info" : "success",
         message: linkedEntryWarning
           ? humanizeWarningText(linkedEntryWarning)
-          : "Movimentação da reserva estornada com trilha contábil preservada.",
+          : "Movimentação da reserva desfeita (estornada) com histórico preservado.",
       });
       void loadMovements();
       onChanged();
@@ -252,7 +252,7 @@ export function ReserveDetailDrawer({
             <span className="text-[12px] text-[var(--text-secondary)]">
               {current.linkedAccountName
                 ? `Vinculada: ${current.linkedAccountName}`
-                : "Alocação Global no contexto"}
+                : "Global no perfil"}
             </span>
             <span className="font-mono-ledger text-[11px] text-[var(--text-muted)]">
               {current.currencyCode}
@@ -348,7 +348,7 @@ export function ReserveDetailDrawer({
                 iconLeft={<PiggyBank className="w-3.5 h-3.5" aria-hidden="true" />}
                 onClick={() => onOpenContribute(current)}
               >
-                Aportar
+                Guardar na reserva
               </Button>
               <Button
                 variant="secondary"
@@ -359,7 +359,7 @@ export function ReserveDetailDrawer({
                 disabled={current.accumulatedBalanceMinor === 0}
                 onClick={() => onOpenRedeem(current, "FREE")}
               >
-                Resgatar / Utilizar
+                Retirar / Usar
               </Button>
               <Button
                 variant="subtle"
@@ -436,15 +436,15 @@ export function ReserveDetailDrawer({
                   className="ledger-input h-8 text-[12px]"
                 >
                   <option value="">Todas as movimentações</option>
-                  <option value="CONTRIBUTION">Aportes</option>
+                  <option value="CONTRIBUTION">Valores guardados (Aportes)</option>
                   <option value="RETURN_TO_FREE">Devoluções ao Saldo Livre</option>
                   <option value="EXPENSE_UTILIZATION">
-                    Utilizações em despesas
+                    Pagamentos de despesas
                   </option>
                   <option value="INVOICE_UTILIZATION">
-                    Quitações de fatura
+                    Pagamentos de fatura
                   </option>
-                  <option value="REVERSAL">Estornos</option>
+                  <option value="REVERSAL">Estornos (Desfeitos)</option>
                 </select>
               </div>
 
@@ -480,7 +480,7 @@ export function ReserveDetailDrawer({
                               {label}
                             </span>
                             {mov.reversedByMovementId && (
-                              <ToneBadge tone="warning">Estornada</ToneBadge>
+                              <ToneBadge tone="warning">Desfeita</ToneBadge>
                             )}
                           </div>
                           <div className="text-[11px] text-[var(--text-secondary)] flex flex-wrap items-center gap-2">
@@ -528,7 +528,7 @@ export function ReserveDetailDrawer({
                                 className="w-3 h-3"
                                 aria-hidden="true"
                               />
-                              Estornar
+                              Desfazer (Estornar)
                             </button>
                           )}
                         </div>
@@ -571,7 +571,7 @@ export function ReserveDetailDrawer({
                 <div className="flex items-center justify-between gap-2">
                   <div className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-primary)]">
                     <CalendarClock className="w-4 h-4" aria-hidden="true" />
-                    <span>Cronograma de aportes programados</span>
+                    <span>Lembretes programados para guardar</span>
                   </div>
                   {current.activeSchedule && (
                     <ToneBadge
@@ -608,7 +608,7 @@ export function ReserveDetailDrawer({
                         {current.activeSchedule.defaultContributionMode ===
                             "TRANSFER"
                           ? "Com transferência"
-                          : "Aporte virtual"}
+                          : "Separar saldo existente"}
                       </span>
                     </div>
 
@@ -806,11 +806,11 @@ export function ReserveDetailDrawer({
         </div>
       </Drawer>
 
-      {/* Modal de Estorno de Movimentação da Reserva */}
+      {/* Modal de Desfazer Movimentação da Reserva */}
       <Modal
         open={Boolean(reverseTarget)}
         onClose={() => setReverseTarget(null)}
-        title="Estornar movimentação da reserva"
+        title="Desfazer movimentação da reserva (Estorno)"
         subtitle={
           reverseTarget
             ? `${
@@ -845,8 +845,8 @@ export function ReserveDetailDrawer({
         {reverseTarget && (
           <div className="space-y-3">
             <p className="text-[12px] text-[var(--text-secondary)]">
-              O estorno cria um lançamento compensatório imutável na reserva,
-              preservando todo o histórico para auditoria.
+              O estorno cria um registro de correção na reserva, preservando todo
+              o histórico para auditoria.
             </p>
 
             <div>
@@ -854,14 +854,14 @@ export function ReserveDetailDrawer({
                 htmlFor="res-rev-reason"
                 className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
               >
-                Motivo do estorno *
+                Motivo para desfazer *
               </label>
               <input
                 id="res-rev-reason"
                 type="text"
                 value={reverseReason}
                 onChange={(e) => setReverseReason(e.target.value)}
-                placeholder="Ex.: Aporte lançado em reserva incorreta"
+                placeholder="Ex.: Valor guardado na reserva errada"
                 className="ledger-input w-full"
                 required
               />
@@ -876,8 +876,8 @@ export function ReserveDetailDrawer({
                   className="mt-0.5 accent-[var(--accent-primary)]"
                 />
                 <span>
-                  Também estornar a transferência bancária vinculada no extrato
-                  das contas
+                  Também desfazer (estornar) a transferência bancária vinculada
+                  no extrato das contas
                 </span>
               </label>
             )}
@@ -891,7 +891,7 @@ export function ReserveDetailDrawer({
                   className="mt-0.5 accent-[var(--accent-primary)]"
                 />
                 <span>
-                  Também estornar o pagamento da despesa vinculada (
+                  Também desfazer (estornar) o pagamento da despesa vinculada (
                   {reverseTarget.linkedEntryDescription ?? "lançamento real"})
                 </span>
               </label>

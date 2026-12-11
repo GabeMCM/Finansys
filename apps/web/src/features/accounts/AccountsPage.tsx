@@ -48,6 +48,7 @@ export function AccountsPage() {
     dataRevision,
     refreshWorkspace,
     notifyDataChanged,
+    openQuickEntry,
   } = useFinanceWorkspace();
   const { pushToast } = useToast();
   const { navigate } = useRouter();
@@ -100,6 +101,9 @@ export function AccountsPage() {
 
   const canWrite = activeContext
     ? hasPermission(activeContext.id, "account:write")
+    : false;
+  const canCreateEntry = activeContext
+    ? hasPermission(activeContext.id, "entry:create")
     : false;
   const canArchive = activeContext
     ? hasPermission(activeContext.id, "account:archive")
@@ -217,8 +221,8 @@ export function AccountsPage() {
       <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)]">
         <EmptyState
           icon={<Landmark className="w-5 h-5" aria-hidden="true" />}
-          title="Selecione um contexto financeiro"
-          description="As contas pertencem a um contexto financeiro específico para manter a separação patrimonial."
+          title="Selecione um perfil financeiro"
+          description="As contas pertencem a um perfil financeiro específico para manter a separação entre pessoal, família e empresa."
         />
       </div>
     );
@@ -233,8 +237,11 @@ export function AccountsPage() {
             <span>{activeContext.name}</span>
           </div>
           <h1 className="mt-0.5 text-[20px] leading-7 font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-            Contas Financeiras &amp; Conciliação
+            Contas &amp; Bancos
           </h1>
+          <p className="text-[12px] text-[var(--text-secondary)]">
+            Contas correntes, carteiras e conferência de saldo bancário
+          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -307,7 +314,7 @@ export function AccountsPage() {
                       {acc.currencyCode}
                     </span>
                     <ToneBadge tone={acc.isLiquid ? "accent" : "neutral"}>
-                      {acc.isLiquid ? "Líquida" : "Baixa liquidez"}
+                      {acc.isLiquid ? "Disponível na hora" : "Aplicado / Com carência"}
                     </ToneBadge>
                     {acc.status === "ARCHIVED" && (
                       <ToneBadge tone="neutral">Arquivada</ToneBadge>
@@ -360,14 +367,28 @@ export function AccountsPage() {
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {canCreateEntry && acc.status === "ACTIVE" && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        iconLeft={<Plus className="w-3.5 h-3.5" aria-hidden="true" />}
+                        onClick={() =>
+                          openQuickEntry({
+                            contextId: activeContext.id,
+                            accountId: acc.id,
+                          })}
+                      >
+                        Lançar nesta conta
+                      </Button>
+                    )}
                     <Button
                       variant="subtle"
                       size="sm"
                       onClick={() =>
                         navigate(`/ledger?tab=statement&accountId=${acc.id}`)}
                     >
-                      Razão
+                      Ver extrato
                     </Button>
                     {canReconcile && acc.status === "ACTIVE" && (
                       <Button
@@ -376,7 +397,7 @@ export function AccountsPage() {
                         iconLeft={<Scale className="w-3.5 h-3.5" aria-hidden="true" />}
                         onClick={() => navigate(`/accounts/${acc.id}/reconcile`)}
                       >
-                        Conciliar
+                        Conferir saldo
                       </Button>
                     )}
                     {canWrite && (
@@ -576,10 +597,9 @@ export function AccountsPage() {
               />
               <span className="text-[12px] text-[var(--text-secondary)]">
                 <strong className="block text-[var(--text-primary)]">
-                  Conta de liquidez imediata
+                  Dinheiro disponível para uso imediato
                 </strong>
-                Contas líquidas compõem a cobertura verificada contra reservas
-                financeiras acumuladas.
+                Contas disponíveis na hora compõem a cobertura verificada para suas reservas acumuladas.
               </span>
             </label>
             <HelpTip topicId="account.isLiquid" />

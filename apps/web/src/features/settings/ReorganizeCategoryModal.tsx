@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useId, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowRightLeft, ArrowUpRight, Info } from "lucide-react";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
 import {
@@ -60,8 +60,16 @@ export function ReorganizeCategoryModal({
     );
   }, [category, allCategories]);
 
+  const lastInitKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!open || !category) return;
+    if (!open || !category) {
+      lastInitKeyRef.current = null;
+      return;
+    }
+    if (lastInitKeyRef.current === category.id) return;
+    lastInitKeyRef.current = category.id;
+
     setErrorMsg(null);
     if (category.parentId) {
       setActionMode(
@@ -286,7 +294,7 @@ export function ReorganizeCategoryModal({
               <Info className="w-4 h-4 text-[var(--accent-link)] shrink-0 mt-0.5" aria-hidden="true" />
               <span>
                 {usageTotal > 0
-                  ? `Todos os ${usageTotal} vínculo(s) existentes em lançamentos, recorrências, cartões, compromissos e orçamentos serão atualizados atomicamente.`
+                  ? `Todos os ${usageTotal} vínculo(s) existentes em lançamentos, recorrências, cartões, financiamentos e planejamentos serão atualizados atomicamente.`
                   : "Esta alteração atualizará a posição na árvore instantaneamente preservando as regras do plano de contas."}
               </span>
             </div>

@@ -1,11 +1,13 @@
-import { type FormEvent, useEffect, useState } from "react";
-import { Percent, PiggyBank, ShieldCheck } from "lucide-react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Landmark, Percent, PiggyBank, ShieldCheck } from "lucide-react";
 import type {
   FinancialAccountDto,
   FinancialEntryDto,
   ReserveDto,
   SettlementMode,
 } from "@finance/contracts";
+import { useAuth } from "@/app/providers/AuthProvider.tsx";
+import { useFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
 import { ledgerApi, reservesApi } from "@/shared/api/services.ts";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
@@ -17,6 +19,10 @@ import {
 import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
+import {
+  InlineAccountCreateModal,
+  useMergedInlineAccounts,
+} from "@/shared/ui/InlineAccountCreateModal.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
 
 export function SettleEntryModal({
@@ -36,10 +42,21 @@ export function SettleEntryModal({
   onClose: () => void;
   onSuccess: () => void;
 }) {
+  const { hasPermission } = useAuth();
+  const { contexts, accountsLoadError, refreshWorkspace } =
+    useFinanceWorkspace();
   const { pushToast } = useToast();
-  const activeAccounts = accounts.filter((a) => a.status === "ACTIVE");
+  const {
+    accounts: mergedAccounts,
+    registerCreatedAccount,
+  } = useMergedInlineAccounts(accounts);
+  const activeAccounts = useMemo(
+    () => mergedAccounts.filter((a) => a.status === "ACTIVE"),
+    [mergedAccounts],
+  );
 
   const [accountId, setAccountId] = useState("");
+  const [createAccountOpen, setCreateAccountOpen] = useState(false);
   const [amountMinor, setAmountMinor] = useState<number | null>(null);
   const [settlementDate, setSettlementDate] = useState(
     todayCivilDate(contextTimezone),
@@ -54,9 +71,17 @@ export function SettleEntryModal({
   );
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const lastInitKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!entry) return;
+    if (!entry) {
+      lastInitKeyRef.current = null;
+      return;
+    }
+    const initKey = `${entry.id}:${defaultUseReserve}`;
+    if (lastInitKeyRef.current === initKey) return;
+    lastInitKeyRef.current = initKey;
+
     let cancelled = false;
     const defaultAcc = activeAccounts.find((a) =>
       a.id === entry.expectedAccountId
@@ -64,6 +89,7 @@ export function SettleEntryModal({
       activeAccounts.find((a) => a.currencyCode === entry.currencyCode) ??
       activeAccounts[0];
     setAccountId(defaultAcc?.id ?? "");
+    setCreateAccountOpen(false);
     const remaining = entry.remainingAmountMinor > 0
       ? entry.remainingAmountMinor
       : entry.plannedAmountMinor;
@@ -115,13 +141,33 @@ export function SettleEntryModal({
     return () => {
       cancelled = true;
     };
-  }, [entry, contextTimezone, defaultUseReserve, canManageReserves]);
+  }, [entry, contextTimezone, defaultUseReserve, canManageReserves, activeAccounts]);
+
+  // Se as contas carregarem após abertura do modal, pré-seleciona conta elegível sem perder o preenchimento
+  useEffect(() => {
+    if (!entry) return;
+    if (accountId && activeAccounts.some((a) => a.id === accountId)) return;
+    const fallbackAcc = activeAccounts.find((a) =>
+      a.id === entry.expectedAccountId
+    ) ??
+      activeAccounts.find((a) => a.currencyCode === entry.currencyCode) ??
+      activeAccounts[0];
+    if (fallbackAcc) {
+      setAccountId(fallbackAcc.id);
+    }
+  }, [entry, accountId, activeAccounts]);
 
   if (!entry) return null;
 
   const selectedReserve = activeReserves.find(
     (r) => r.id === selectedReserveId,
   ) ?? null;
+  const isIncome = entry.entryKind === "INCOME";
+  const selectedAccount = activeAccounts.find((a) => a.id === accountId) ?? null;
+  const currencyMismatch = Boolean(
+    selectedAccount && selectedAccount.currencyCode !== entry.currencyCode,
+  );
+  const canCreateAccount = hasPermission(entry.contextId, "account:write");
 
   const projectedSettled = entry.settledAmountMinor + (amountMinor ?? 0);
   const variance = formatVariancePair(
@@ -141,11 +187,19 @@ export function SettleEntryModal({
     setErrorMsg(null);
 
     if (!accountId) {
-      setErrorMsg("Selecione a conta financeira onde a movimentação ocorreu.");
+      setErrorMsg(
+        isIncome
+          ? "Selecione a conta ou banco em que o valor entrou."
+          : "Selecione a conta ou banco de onde o valor saiu.",
+      );
       return;
     }
     if (amountMinor === null || amountMinor <= 0) {
-      setErrorMsg("Informe o valor efetivamente liquidado.");
+      setErrorMsg(
+        isIncome
+          ? "Informe o valor efetivamente recebido."
+          : "Informe o valor efetivamente pago.",
+      );
       return;
     }
 
@@ -205,11 +259,15 @@ export function SettleEntryModal({
         pushToast({
           tone: "success",
           title: mode === "PARTIAL"
-            ? "Liquidação parcial registrada"
-            : "Lançamento liquidado",
+            ? isIncome
+              ? "Recebimento parcial registrado"
+              : "Pagamento parcial registrado"
+            : isIncome
+            ? "Recebimento registrado"
+            : "Pagamento registrado",
           message: !variance.isZero && mode === "FINAL"
-            ? `Valor planejado original preservado com desvio de ${variance.absoluteText}.`
-            : "Saldo da conta atualizado no razão bancário.",
+            ? `Valor previsto original preservado com diferença de ${variance.absoluteText}.`
+            : "Saldo da conta atualizado na movimentação bancária.",
         });
       }
       onSuccess();
@@ -225,7 +283,7 @@ export function SettleEntryModal({
     <Modal
       open={Boolean(entry)}
       onClose={onClose}
-      title="Liquidar movimentação"
+      title={isIncome ? "Receber lançamento" : "Pagar lançamento"}
       subtitle={entry.description}
       footer={
         <>
@@ -237,7 +295,7 @@ export function SettleEntryModal({
             loading={submitting}
             onClick={(e) => void handleSubmit(e)}
           >
-            Confirmar liquidação
+            {isIncome ? "Confirmar recebimento" : "Confirmar pagamento"}
           </Button>
         </>
       }
@@ -253,8 +311,8 @@ export function SettleEntryModal({
               <strong>{entry.indexation.formulaLabelPT}</strong>
               <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
                 {entry.indexation.awaitingBaseRevenue
-                  ? "Ainda aguardando receita base na competência. Você pode confirmar qualquer valor pago livremente."
-                  : "Valor sugerido pela regra percentual atual; caso pague outro valor, ambos permanecem visíveis."}
+                  ? "Ainda aguardando receita base no mês de referência. Você pode confirmar qualquer valor pago livremente."
+                  : "Valor sugerido pela fórmula percentual atual; caso pague outro valor, ambos permanecem visíveis."}
               </p>
             </div>
           </div>
@@ -265,14 +323,16 @@ export function SettleEntryModal({
             <span className="block text-[var(--text-muted)]">
               {entry.amountMode === "PERCENTAGE_OF_REVENUE"
                 ? "Calculado (%)"
-                : "Planejado (fixo)"}
+                : "Valor previsto"}
             </span>
             <strong className="tabular-nums text-[var(--text-primary)]">
               {formatMinor(entry.plannedAmountMinor, entry.currencyCode)}
             </strong>
           </div>
           <div>
-            <span className="block text-[var(--text-muted)]">Já realizado</span>
+            <span className="block text-[var(--text-muted)]">
+              {isIncome ? "Já recebido" : "Já pago"}
+            </span>
             <strong className="tabular-nums text-[var(--text-primary)]">
               {formatMinor(entry.settledAmountMinor, entry.currencyCode)}
             </strong>
@@ -287,16 +347,16 @@ export function SettleEntryModal({
 
         {isCrossYearOpenObligation && (
           <div className="p-2.5 rounded-[var(--radius-xs)] bg-[var(--flow-neutral-bg)] border border-[var(--flow-neutral-border)] text-[12px] text-[var(--flow-neutral)]">
-            Obrigação mantida em aberto na virada de{" "}
-            {entry.competenceDate.slice(0, 4)} — a liquidação no caixa atual
-            preserva a competência histórica original sem exigir intervenção
-            excepcional.
+            Conta mantida em aberto na virada de{" "}
+            {entry.competenceDate.slice(0, 4)} — o registro no caixa atual
+            preserva o mês de referência original (Resultado / DRE) sem exigir
+            justificativa de ano encerrado.
           </div>
         )}
 
         <CurrencyInput
           id="settle-amount"
-          label="Valor efetivo pago / recebido"
+          label={isIncome ? "Valor efetivo recebido" : "Valor efetivo pago"}
           helpId="entry.amount"
           required
           currencyCode={entry.currencyCode}
@@ -306,40 +366,94 @@ export function SettleEntryModal({
 
         {!variance.isZero && amountMinor !== null && (
           <div className="p-2.5 rounded-[var(--radius-xs)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-secondary)]">
-            Variação frente ao planejado:{" "}
+            Diferença frente ao previsto:{" "}
             <strong className="tabular-nums text-[var(--text-primary)]">
               {variance.absoluteText} ({variance.percentText})
             </strong>
-            . O valor planejado original não será sobrescrito.
+            . O valor previsto original não será sobrescrito.
           </div>
         )}
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <LabelWithHelp
-              htmlFor="settle-account"
-              label="Conta financeira"
-              topicId="entryAction.account"
-              labelClassName="block text-[13px] font-medium text-[var(--text-primary)]"
-            />
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <LabelWithHelp
+                htmlFor="settle-account"
+                label={isIncome ? "Conta / Banco de entrada" : "Conta / Banco de saída"}
+                topicId="entryAction.account"
+                className="flex items-center gap-1.5"
+                labelClassName="block text-[13px] font-medium text-[var(--text-primary)]"
+              />
+              {canCreateAccount && (
+                <button
+                  type="button"
+                  onClick={() => setCreateAccountOpen(true)}
+                  className="text-[11px] font-semibold text-[var(--accent-link)] hover:underline cursor-pointer shrink-0"
+                >
+                  + Nova
+                </button>
+              )}
+            </div>
             <select
               id="settle-account"
               value={accountId}
               onChange={(e) => setAccountId(e.target.value)}
               className="ledger-input text-[13px]"
             >
+              {activeAccounts.length === 0 && (
+                <option value="">Sem conta cadastrada</option>
+              )}
               {activeAccounts.map((acc) => (
                 <option key={acc.id} value={acc.id}>
-                  {acc.name} ({acc.currencyCode})
+                  {acc.name} ·{" "}
+                  {formatMinor(acc.derivedCurrentBalanceMinor, acc.currencyCode)}
                 </option>
               ))}
             </select>
+            {activeAccounts.length === 0 && (
+              <div className="mt-1.5 p-2 rounded-[var(--radius-xs)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)] space-y-1.5">
+                <p>
+                  {accountsLoadError
+                    ? "Não foi possível carregar as contas deste perfil."
+                    : "Você ainda não cadastrou uma conta ou carteira neste perfil."}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  {canCreateAccount && (
+                    <Button
+                      type="button"
+                      variant="subtle"
+                      size="sm"
+                      iconLeft={<Landmark className="w-3.5 h-3.5" aria-hidden="true" />}
+                      onClick={() => setCreateAccountOpen(true)}
+                    >
+                      + Cadastrar conta / banco
+                    </Button>
+                  )}
+                  {accountsLoadError && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void refreshWorkspace()}
+                    >
+                      Tentar recarregar contas
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+            {currencyMismatch && selectedAccount && (
+              <p className="mt-1 flex items-center gap-1 text-[11px] text-[var(--semantic-warning)]">
+                <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                Moeda diferente da conta ({selectedAccount.currencyCode} vs {entry.currencyCode}). Escolha uma conta em {entry.currencyCode}.
+              </p>
+            )}
           </div>
 
           <div>
             <LabelWithHelp
               htmlFor="settle-date"
-              label="Data da liquidação"
+              label={isIncome ? "Data do recebimento" : "Data do pagamento"}
               topicId="entryAction.settlementDate"
               labelClassName="block text-[13px] font-medium text-[var(--text-primary)]"
             />
@@ -368,8 +482,8 @@ export function SettleEntryModal({
                 className="mt-0.5 accent-[var(--accent-primary)]"
               />
               <span>
-                <strong>Quitação final:</strong> encerra a obrigação com este
-                valor realizado (registra economia/desvio).
+                <strong>Quitar conta totalmente:</strong> encerra o lançamento
+                com este valor (registra economia ou diferença).
               </span>
             </label>
             <label className="flex items-start gap-2 text-[12px] cursor-pointer">
@@ -381,8 +495,8 @@ export function SettleEntryModal({
                 className="mt-0.5 accent-[var(--accent-primary)]"
               />
               <span>
-                <strong>Liquidação parcial:</strong> mantém o saldo restante em
-                aberto para pagamento posterior.
+                <strong>{isIncome ? "Receber só uma parte:" : "Pagar só uma parte:"}</strong>{" "}
+                mantém o saldo restante em aberto para pagamento futuro.
               </span>
             </label>
           </div>
@@ -404,6 +518,14 @@ export function SettleEntryModal({
                         amountMinor ?? entry.remainingAmountMinor,
                       );
                       setReserveAmountMinor(maxCap > 0 ? maxCap : null);
+                      if (
+                        selectedReserve.linkedAccountId &&
+                        activeAccounts.some(
+                          (a) => a.id === selectedReserve.linkedAccountId,
+                        )
+                      ) {
+                        setAccountId(selectedReserve.linkedAccountId);
+                      }
                     }
                   }}
                   className="accent-[var(--accent-primary)]"
@@ -442,6 +564,14 @@ export function SettleEntryModal({
                           setReserveAmountMinor(
                             Math.min(nextRes.accumulatedBalanceMinor, targetAmt),
                           );
+                          if (
+                            nextRes.linkedAccountId &&
+                            activeAccounts.some(
+                              (a) => a.id === nextRes.linkedAccountId,
+                            )
+                          ) {
+                            setAccountId(nextRes.linkedAccountId);
+                          }
                         }
                       }}
                       className="ledger-input text-[12px]"
@@ -522,6 +652,21 @@ export function SettleEntryModal({
           </div>
         )}
       </form>
+
+      <InlineAccountCreateModal
+        open={createAccountOpen}
+        contextId={entry.contextId}
+        contextName={
+          contexts.find((c) => c.id === entry.contextId)?.name
+        }
+        defaultCurrencyCode={entry.currencyCode}
+        contextTimezone={contextTimezone}
+        onClose={() => setCreateAccountOpen(false)}
+        onCreated={(created) => {
+          registerCreatedAccount(created);
+          setAccountId(created.id);
+        }}
+      />
     </Modal>
   );
 }
@@ -553,9 +698,12 @@ export function ReasonActionModal({
   const [needsClosedOverride, setNeedsClosedOverride] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const prevOpenRef = useRef(false);
 
   useEffect(() => {
-    if (open) {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (open && !wasOpen) {
       setReason("");
       setClosedOverrideReason("");
       setNeedsClosedOverride(false);
@@ -572,7 +720,7 @@ export function ReasonActionModal({
     }
     if (needsClosedOverride && closedOverrideReason.trim().length < 5) {
       setErrorMsg(
-        "Informe o motivo da intervenção excepcional em ciclo fechado (mín. 5 caracteres).",
+        "Informe o motivo para alterar um ano já encerrado (mín. 5 caracteres).",
       );
       return;
     }
@@ -637,7 +785,7 @@ export function ReasonActionModal({
           <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--semantic-warning-bg)] border border-[var(--semantic-warning-border)] space-y-1.5">
             <LabelWithHelp
               htmlFor="closed-override-modal-input"
-              label="Justificativa da intervenção excepcional em ciclo fechado *"
+              label="Motivo para alterar um ano já encerrado *"
               topicId="entry.closedCycleOverrideReason"
               className="flex items-center gap-1.5"
               labelClassName="block text-[12px] font-semibold text-[var(--semantic-warning)]"
@@ -647,7 +795,7 @@ export function ReasonActionModal({
               rows={2}
               value={closedOverrideReason}
               onChange={(e) => setClosedOverrideReason(e.target.value)}
-              placeholder="Explique o motivo da correção nesta competência encerrada"
+              placeholder="Explique o motivo da correção neste mês de referência encerrado"
               className="ledger-input min-h-[60px] text-[13px]"
             />
           </div>

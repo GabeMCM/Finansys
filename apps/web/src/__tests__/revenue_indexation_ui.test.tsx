@@ -479,8 +479,8 @@ describe("TASK-007 — UI de Despesas Variáveis Indexadas a Percentual sobre Re
     expect(screen.getByText(/1\.500,00/)).toBeInTheDocument();
     expect(screen.getAllByText(/5\.000,00/).length).toBeGreaterThanOrEqual(2);
 
-    // Marca "A pagar" e salva despesa indexada
-    fireEvent.click(screen.getByRole("button", { name: /^A pagar$/i }));
+    // Marca "Ainda vou pagar" e salva despesa indexada
+    fireEvent.click(screen.getByRole("button", { name: /Ainda vou pagar/i }));
     fireEvent.change(screen.getByLabelText(/Descrição/i), {
       target: { value: "Pensão Alimentícia Dez/2026" },
     });
@@ -779,19 +779,19 @@ describe("TASK-007 — UI de Despesas Variáveis Indexadas a Percentual sobre Re
     expect(screen.getByText("30,00% sobre Salário CLT")).toBeInTheDocument();
 
     const settleInput = screen.getByLabelText(
-      /Valor efetivo pago \/ recebido/i,
+      /Valor efetivo pago/i,
     ) as HTMLInputElement;
     expect(settleInput.value).toContain("1.504,50");
 
     // Usuário paga R$ 1.500,00 (divergente dos R$ 1.504,50 calculados)
     fireEvent.change(settleInput, { target: { value: "1.500,00" } });
     expect(
-      await screen.findByText(/Variação frente ao planejado:/i),
+      await screen.findByText(/Diferença frente ao previsto:/i),
     ).toBeInTheDocument();
     expect(screen.getByText(/-R\$ 4,50/)).toBeInTheDocument();
 
     fireEvent.click(
-      screen.getByRole("button", { name: /Confirmar liquidação/i }),
+      screen.getByRole("button", { name: /Confirmar pagamento/i }),
     );
 
     await waitFor(() => {
@@ -1372,7 +1372,7 @@ describe("TASK-007 — UI de Despesas Variáveis Indexadas a Percentual sobre Re
       <CycleClosurePage year={2026} />,
     );
     const step2Btn = await screen.findByRole("button", {
-      name: /2\. Orçamento 2027/i,
+      name: /2\. Planejamento 2027/i,
     });
     fireEvent.click(step2Btn);
     expect(

@@ -110,7 +110,7 @@ export function CostCenterDrawer({
           ? "Editar Centro de Custo"
           : "Novo Centro de Custo"
       }
-      subtitle={`Contexto: ${contextName} (${currencyCode})`}
+      subtitle={`Perfil: ${contextName} (${currencyCode})`}
       footer={
         <>
           <Button variant="secondary" onClick={onClose}>

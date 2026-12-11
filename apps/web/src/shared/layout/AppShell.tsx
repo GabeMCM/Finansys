@@ -133,22 +133,22 @@ export function AppShell({ children }: { children: ReactNode }) {
     () => [
       {
         to: "/overview",
-        label: "Visão Geral",
+        label: "Painel do Perfil",
         icon: <LayoutDashboard className="w-[18px] h-[18px]" aria-hidden="true" />,
       },
       {
         to: "/reports/consolidated",
-        label: "Visão Consolidada",
+        label: "Visão Consolidada (Todos os Perfis)",
         icon: <Layers className="w-[18px] h-[18px]" aria-hidden="true" />,
       },
       {
         to: "/ledger",
-        label: "Extrato & Movimentações",
+        label: "Lançamentos & Extrato",
         icon: <FileSpreadsheet className="w-[18px] h-[18px]" aria-hidden="true" />,
       },
       {
         to: "/accounts",
-        label: "Contas & Conciliação",
+        label: "Contas & Bancos",
         icon: <Landmark className="w-[18px] h-[18px]" aria-hidden="true" />,
       },
       {
@@ -166,7 +166,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     [activeContext, contexts, hasPermission],
   );
 
-  // Etapa 5: Grupo PLANEJAMENTO + Cartões ativados (mantendo Relatórios & DRE da Etapa 6 oculto)
+  // Grupo PLANEJAMENTO
   const planningNav: NavItem[] = useMemo(
     () => [
       {
@@ -177,13 +177,13 @@ export function AppShell({ children }: { children: ReactNode }) {
       },
       {
         to: "/planning/cycles",
-        label: "Ciclos Anuais",
+        label: "Planejamento Anual",
         icon: <CalendarRange className="w-[18px] h-[18px]" aria-hidden="true" />,
         visible: hasCtxPerm("cycle:read"),
       },
       {
         to: "/planning/commitments",
-        label: "Compromissos",
+        label: "Financiamentos & Parcelamentos",
         icon: <CalendarClock className="w-[18px] h-[18px]" aria-hidden="true" />,
         visible: hasCtxPerm("recurrence:read"),
       },
@@ -195,7 +195,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       },
       {
         to: "/planning/projections",
-        label: "Simulador What-If",
+        label: "Simulador (E se...?)",
         icon: <GitCompare className="w-[18px] h-[18px]" aria-hidden="true" />,
         visible: hasCtxPerm("cycle:read"),
       },
@@ -207,7 +207,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     () => [
       {
         to: "/dashboard",
-        label: "Relatórios & DRE",
+        label: "Relatórios & Resultado (DRE)",
         icon: <BarChart3 className="w-[18px] h-[18px]" aria-hidden="true" />,
         visible: hasCtxPerm("report:read"),
       },
@@ -225,7 +225,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       },
       {
         to: "/settings/contexts",
-        label: "Contextos Financeiros",
+        label: "Perfis Financeiros",
         icon: (
           <SlidersHorizontal className="w-[18px] h-[18px]" aria-hidden="true" />
         ),
@@ -422,8 +422,8 @@ export function AppShell({ children }: { children: ReactNode }) {
                 setUserMenuOpen(false);
               }}
               aria-expanded={ctxPopoverOpen}
-              aria-label="Alternar contexto financeiro"
-              className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-input)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-subtle)] text-[13px] font-medium cursor-pointer max-w-[220px]"
+              aria-label="Alternar perfil financeiro"
+              className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-input)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-subtle)] text-[13px] font-medium cursor-pointer max-w-[240px]"
             >
               <ContextDot
                 contextType={activeContext?.contextType}
@@ -431,10 +431,10 @@ export function AppShell({ children }: { children: ReactNode }) {
               />
               <span className="truncate">
                 {isConsolidated || isConsolidatedRoute
-                  ? "Visão Consolidada"
+                  ? "Visão Consolidada (Todos os Perfis)"
                   : activeContext
                   ? `${activeContext.name} (${activeContext.defaultCurrencyCode})`
-                  : "Contextos"}
+                  : "Perfis"}
               </span>
               <ChevronDown
                 className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0"
@@ -445,11 +445,11 @@ export function AppShell({ children }: { children: ReactNode }) {
             {ctxPopoverOpen && (
               <div
                 role="menu"
-                aria-label="Contextos financeiros da organização"
-                className="absolute left-0 mt-1.5 w-72 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] py-1.5 z-40"
+                aria-label="Perfis financeiros da organização"
+                className="absolute left-0 mt-1.5 w-76 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] py-1.5 z-40"
               >
                 <div className="px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
-                  Contextos individuais
+                  Perfis individuais
                 </div>
                 {contexts.map((ctx) => {
                   const selected =
@@ -492,7 +492,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <span className="flex items-center gap-2">
                     <ContextDot isConsolidated />
                     <span className="font-medium text-[var(--text-primary)]">
-                      Visão Consolidada
+                      Visão Consolidada (Todos os Perfis)
                     </span>
                   </span>
                   <span className="text-[11px] text-[var(--text-muted)]">
@@ -1065,7 +1065,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           }`}
         >
           <LayoutDashboard className="w-4 h-4" aria-hidden="true" />
-          <span>Resumo</span>
+          <span>Painel</span>
         </AppLink>
         <AppLink
           to="/ledger"
@@ -1076,7 +1076,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           }`}
         >
           <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
-          <span>Extrato</span>
+          <span>Lançamentos</span>
         </AppLink>
         <div className="flex justify-center">
           <button

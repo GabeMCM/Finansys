@@ -32,6 +32,10 @@ import type { CurrencyService } from "../../currency/application/currency-servic
 import { organizations } from "../../identity/infrastructure/schema.ts";
 import { computeEffectiveEntryStatus } from "../../ledger/domain/balance-calculator.ts";
 import {
+  type EntrySettledAccountsInfo,
+  loadSettledAccountsByEntryIdsInTx,
+} from "../../ledger/infrastructure/entry-settlement-queries.ts";
+import {
   financialAccounts,
   financialEntries,
   ledgerMovements,
@@ -119,6 +123,7 @@ function toCommitmentDto(
 function toEntryDto(
   row: typeof financialEntries.$inferSelect,
   today: string,
+  settledInfo?: EntrySettledAccountsInfo,
 ): FinancialEntryDto {
   const status = row.status as FinancialEntryDto["status"];
   const remaining = row.plannedAmountMinor > row.settledAmountMinor
@@ -140,6 +145,8 @@ function toEntryDto(
     subcategoryId: row.subcategoryId,
     costCenterId: row.costCenterId ?? null,
     expectedAccountId: row.expectedAccountId,
+    lastSettledAccountId: settledInfo?.lastSettledAccountId ?? null,
+    settledAccountIds: settledInfo?.settledAccountIds ?? [],
     competenceDate: row.competenceDate,
     dueDate: row.dueDate,
     lastSettlementDate: row.lastSettlementDate,
@@ -179,6 +186,7 @@ export class CommitmentService {
     rows: readonly (typeof financialEntries.$inferSelect)[],
     today: string,
   ): Promise<FinancialEntryDto[]> {
+    if (rows.length === 0) return [];
     if (
       this.revenueIndexationPort &&
       rows.some((r) => r.amountMode === "PERCENTAGE_OF_REVENUE")
@@ -189,7 +197,8 @@ export class CommitmentService {
         today,
       );
     }
-    return rows.map((r) => toEntryDto(r, today));
+    const settledMap = await loadSettledAccountsByEntryIdsInTx(tx, rows);
+    return rows.map((r) => toEntryDto(r, today, settledMap.get(r.id)));
   }
 
   async listCommitments(

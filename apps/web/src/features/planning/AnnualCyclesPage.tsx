@@ -243,7 +243,7 @@ export function AnnualCyclesPage() {
   }
 
   if (!activeContext) {
-    return <ContextRequiredNotice featureLabel="gerenciar ciclos e orçamentos" />;
+    return <ContextRequiredNotice featureLabel="gerenciar o planejamento anual" />;
   }
 
   const currency = activeContext.defaultCurrencyCode;
@@ -372,12 +372,12 @@ export function AnnualCyclesPage() {
           <div className="flex items-center gap-2">
             <ContextDot contextType={activeContext.contextType} />
             <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-              Ciclos Anuais &amp; Orçamento · {activeContext.name}
+              Planejamento Anual · {activeContext.name}
             </h1>
           </div>
           <p className="text-[13px] text-[var(--text-secondary)]">
-            Orçamento mensal de 12 meses com separação entre DRE operacional e
-            destinação informativa para reservas.
+            Planejamento mensal de 12 meses com separação entre resultado (DRE)
+            e metas de reserva.
           </p>
         </div>
 
@@ -398,7 +398,7 @@ export function AnnualCyclesPage() {
                 setCreateOpen(true);
               }}
             >
-              Novo ciclo
+              Novo ano
             </Button>
           )}
 
@@ -426,8 +426,8 @@ export function AnnualCyclesPage() {
         <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)]">
           <EmptyState
             icon={<CalendarRange className="w-5 h-5" aria-hidden="true" />}
-            title={`Nenhum ciclo anual iniciado em ${activeContext.name}`}
-            description="Inicie o ciclo anual vigente para acompanhar o orçamento dos 12 meses, controlar reservas planejadas e preparar o fechamento da virada de ano."
+            title={`Nenhum planejamento anual iniciado em ${activeContext.name}`}
+            description="Inicie o planejamento do ano atual para acompanhar os 12 meses, controlar reservas planejadas e preparar a virada de ano."
             action={
               canManage ? (
                 <Button
@@ -440,7 +440,7 @@ export function AnnualCyclesPage() {
                     setCreateOpen(true);
                   }}
                 >
-                  Iniciar ciclo {orgYear}
+                  Iniciar ano {orgYear}
                 </Button>
               ) : undefined
             }
@@ -484,13 +484,12 @@ export function AnnualCyclesPage() {
                     />
                     <div>
                       <strong className="text-[var(--text-primary)]">
-                        Ciclo {detail.cycle.year} fechado — histórico protegido
+                        Ano {detail.cycle.year} encerrado — histórico protegido
                       </strong>
                       <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                        Alterações retroativas exigem justificativa de
-                        intervenção excepcional auditada. Obrigações mantidas em
-                        aberto na virada podem ser liquidadas normalmente no
-                        caixa.
+                        Alterações retroativas exigem justificativa registrada
+                        na auditoria. Contas mantidas em aberto na virada podem
+                        ser pagas normalmente no caixa.
                       </p>
                     </div>
                   </div>
@@ -568,7 +567,7 @@ export function AnnualCyclesPage() {
 
                 <div className="p-4">
                   <span className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
-                    Resultado do Ciclo
+                    Resultado do Ano
                   </span>
                   <div
                     className={`mt-1 text-[16px] font-semibold tabular-nums ${
@@ -1059,7 +1058,7 @@ export function AnnualCyclesPage() {
       <Modal
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        title="Criar ciclo anual"
+        title="Criar planejamento anual"
         subtitle={activeContext.name}
         footer={
           <>
@@ -1071,7 +1070,7 @@ export function AnnualCyclesPage() {
               loading={creating}
               onClick={(e) => void handleCreateCycle(e)}
             >
-              Criar ciclo
+              Criar ano
             </Button>
           </>
         }
@@ -1107,7 +1106,7 @@ export function AnnualCyclesPage() {
                   setNewCycleStatus(e.target.value as "ACTIVE" | "PLANNING")}
                 className="ledger-input text-[13px]"
               >
-                <option value="ACTIVE">Ciclo Ativo</option>
+                <option value="ACTIVE">Ano Ativo</option>
                 <option value="PLANNING">Em Planejamento</option>
               </select>
             </div>

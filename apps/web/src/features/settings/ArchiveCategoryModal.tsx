@@ -118,7 +118,7 @@ export function ArchiveCategoryModal({
               <strong className="text-[var(--text-primary)]">
                 "{category.name}"
               </strong>
-              , ela deixa de aparecer nas listas de novos lançamentos, cartões, recorrências e compromissos, mas todos os extratos e relatórios de DRE anteriores permanecem 100% preservados.
+              , ela deixa de aparecer nas listas de novos lançamentos, cartões, recorrências e financiamentos, mas todos os extratos e relatórios de DRE anteriores permanecem 100% preservados.
             </p>
 
             {activeChildren.length > 0 && (

@@ -23,6 +23,8 @@ export function Drawer({
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (!open) return;
@@ -31,16 +33,25 @@ export function Drawer({
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented) {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
 
     const timer = window.setTimeout(() => {
-      const firstFocusable = panelRef.current?.querySelector<HTMLElement>(
-        "input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex='-1'])",
+      const container = panelRef.current;
+      if (!container) return;
+      if (container.contains(document.activeElement)) return;
+      const firstFormField = container.querySelector<HTMLElement>(
+        "input:not([disabled]):not([type='hidden']), select:not([disabled]), textarea:not([disabled])",
       );
-      firstFocusable?.focus();
+      const firstAction = container.querySelector<HTMLElement>(
+        "button:not([disabled]):not([data-dialog-close='true']), [tabindex]:not([tabindex='-1']):not([data-dialog-close='true'])",
+      );
+      const fallback = container.querySelector<HTMLElement>(
+        "button:not([disabled]), [tabindex]:not([tabindex='-1'])",
+      );
+      (firstFormField ?? firstAction ?? fallback)?.focus();
     }, 20);
 
     return () => {
@@ -48,7 +59,7 @@ export function Drawer({
       window.removeEventListener("keydown", handleKeyDown);
       previousFocusRef.current?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -85,6 +96,7 @@ export function Drawer({
           </div>
           <button
             type="button"
+            data-dialog-close="true"
             onClick={onClose}
             aria-label="Fechar painel"
             className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] transition-colors cursor-pointer"

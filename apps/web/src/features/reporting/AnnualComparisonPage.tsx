@@ -271,7 +271,7 @@ export function AnnualComparisonPage() {
             htmlFor="yoy-ctx"
             className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
           >
-            Contexto
+            Perfil
           </label>
           <select
             id="yoy-ctx"

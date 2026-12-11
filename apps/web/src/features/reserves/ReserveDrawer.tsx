@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarClock, Info, Lock, PiggyBank } from "lucide-react";
 import { CurrencyRegistry } from "@finance/money";
 import type {
@@ -106,9 +106,17 @@ export function ReserveDrawer({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const lastInitKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      lastInitKeyRef.current = null;
+      return;
+    }
+    const initKey = editingReserve ? `EDIT:${editingReserve.id}` : "CREATE";
+    if (lastInitKeyRef.current === initKey) return;
+    lastInitKeyRef.current = initKey;
+
     setErrorMsg(null);
     setFieldErrors({});
     if (editingReserve) {
@@ -220,7 +228,7 @@ export function ReserveDrawer({
 
     if (includeInitial && (!initialAmountMinor || initialAmountMinor <= 0)) {
       setFieldErrors({
-        initialAmountMinor: "Informe o valor do aporte inicial maior que zero.",
+        initialAmountMinor: "Informe um valor inicial maior que zero para guardar.",
       });
       return;
     }
@@ -231,7 +239,7 @@ export function ReserveDrawer({
       !initialSourceAccountId
     ) {
       setFieldErrors({
-        initialSourceAccountId: "Selecione a conta de origem para transferir o aporte inicial.",
+        initialSourceAccountId: "Selecione a conta de origem para transferir o valor inicial.",
       });
       return;
     }
@@ -241,7 +249,7 @@ export function ReserveDrawer({
       (!scheduleAmountMinor || scheduleAmountMinor <= 0)
     ) {
       setFieldErrors({
-        scheduleAmountMinor: "Informe o valor planejado do aporte recorrente.",
+        scheduleAmountMinor: "Informe o valor mensal programado maior que zero.",
       });
       return;
     }
@@ -405,9 +413,9 @@ export function ReserveDrawer({
                   : "bg-transparent border-[var(--border-hairline)] text-[var(--text-secondary)]"
               }`}
             >
-              <div className="text-[12px] font-semibold">Global no contexto</div>
+              <div className="text-[12px] font-semibold">Global no perfil</div>
               <div className="text-[11px] text-[var(--text-muted)]">
-                Lastreada pelo conjunto de contas do contexto
+                Lastreada pelo conjunto de contas do perfil
               </div>
             </button>
             <button
@@ -538,7 +546,7 @@ export function ReserveDrawer({
             <div className="flex items-start gap-2">
               <Info className="w-4 h-4 mt-0.5 shrink-0" aria-hidden="true" />
               <span>
-                Para alcançar esta meta no prazo, o aporte mensal sugerido é de{" "}
+                Para alcançar esta meta no prazo, sugerimos guardar por mês{" "}
                 <strong className="font-mono-ledger tabular-nums">
                   {formatMinor(suggestedMonthlyPreview, effectiveCurrency)}
                 </strong>
@@ -579,7 +587,7 @@ export function ReserveDrawer({
                 onChange={(e) => setIncludeInitial(e.target.checked)}
                 className="accent-[var(--accent-primary)]"
               />
-              <span>Registrar aporte inicial imediatamente</span>
+              <span>Guardar valor inicial agora</span>
             </label>
 
             {includeInitial && (
@@ -594,7 +602,7 @@ export function ReserveDrawer({
                         : "border-[var(--border-hairline)] text-[var(--text-secondary)]"
                     }`}
                   >
-                    Aporte virtual (saldo existente)
+                    Separar saldo existente
                   </button>
                   <button
                     type="button"
@@ -624,7 +632,7 @@ export function ReserveDrawer({
                       htmlFor="res-init-date"
                       className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
                     >
-                      Data do aporte
+                      Data do depósito na reserva
                     </label>
                     <input
                       id="res-init-date"
@@ -697,7 +705,7 @@ export function ReserveDrawer({
                 }}
                 className="accent-[var(--accent-primary)]"
               />
-              <span>Programar cronograma de aportes recorrentes</span>
+              <span>Programar lembretes mensais para guardar</span>
             </label>
             <div className="flex items-center gap-1.5">
               <HelpTip topicId="reserve.monthlySchedule" />
@@ -711,8 +719,8 @@ export function ReserveDrawer({
           {includeSchedule && (
             <div className="space-y-3 pt-2 border-t border-[var(--border-hairline)]">
               <p className="text-[11px] text-[var(--text-secondary)]">
-                Aportes programados não debitam sua conta sozinhos: eles geram
-                lembretes mensais na fila de confirmação em 1 clique.
+                Lembretes programados não debitam sua conta sozinhos: você
+                confirma em 1 clique todo mês.
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -821,7 +829,7 @@ export function ReserveDrawer({
                       setScheduleMode(e.target.value as ReserveContributionMode)}
                     className="ledger-input w-full"
                   >
-                    <option value="VIRTUAL">Aporte virtual</option>
+                    <option value="VIRTUAL">Separar saldo existente</option>
                     <option value="TRANSFER">Com transferência bancária</option>
                   </select>
                 </div>

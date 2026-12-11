@@ -257,10 +257,10 @@ describe("QA TASK-003 — Diretriz PO de Linguagem 100% Humana (Etapa 4)", () =>
     );
 
     expect(
-      await screen.findByText("Aporte registrado na reserva"),
+      await screen.findByText("Valor guardado na reserva (Aporte)"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Movimento de reserva estornado"),
+      screen.getByText("Movimento de reserva desfeito (Estorno)"),
     ).toBeInTheDocument();
 
     const compareBtns = screen.getAllByRole("button", { name: /Comparar/i });
@@ -274,7 +274,7 @@ describe("QA TASK-003 — Diretriz PO de Linguagem 100% Humana (Etapa 4)", () =>
     const compareBtns2 = screen.getAllByRole("button", { name: /Comparar/i });
     fireEvent.click(compareBtns2[0]);
     const text2 = container.textContent ?? "";
-    expect(text2).toContain("Utilização em despesa");
+    expect(text2).toContain("Pagamento de despesa com reserva");
     expect(text2).not.toContain("EXPENSE_UTILIZATION");
     expect(text2).not.toContain("originalType");
     expect(text2).not.toMatch(TECHNICAL_LEAK_REGEX);

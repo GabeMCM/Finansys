@@ -325,7 +325,7 @@ export function CurrenciesPage() {
         open={customModalOpen}
         onClose={() => setCustomModalOpen(false)}
         title="Registrar cotação personalizada"
-        subtitle="Válida apenas para sua organização. Cotações vinculadas a lançamentos liquidados permanecem imutáveis."
+        subtitle="Válida apenas para sua organização. Cotações vinculadas a lançamentos já pagos ou recebidos permanecem imutáveis."
         footer={
           <>
             <Button

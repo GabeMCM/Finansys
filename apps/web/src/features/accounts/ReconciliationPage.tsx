@@ -30,9 +30,9 @@ function impactModeLabel(mode: ReconciliationImpactMode): string {
     case "NO_ADJUSTMENT":
       return "Sem divergência";
     case "OPERATIONAL":
-      return "Operacional (DRE)";
+      return "Entra no mês (DRE)";
     case "PATRIMONIAL_NEUTRAL":
-      return "Patrimonial Neutro";
+      return "Apenas acerto de saldo";
   }
 }
 
@@ -164,9 +164,9 @@ export function ReconciliationPage({ accountId }: { accountId: string }) {
       });
       pushToast({
         tone: "success",
-        title: "Conciliação bancária confirmada",
+        title: "Conferência de saldo confirmada",
         message: data.reconciliation.divergenceMinor === 0
-          ? "Conferência registrada sem divergência de saldo."
+          ? "Conferência registrada sem diferença de saldo."
           : `Saldo ajustado com registro auditável para ${formatMinor(
             data.newAccountBalanceMinor,
             account.currencyCode,
@@ -235,14 +235,14 @@ export function ReconciliationPage({ accountId }: { accountId: string }) {
             className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--accent-link)] hover:underline cursor-pointer mb-1"
           >
             <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-            Voltar para Contas
+            Voltar para Contas &amp; Bancos
           </button>
           <h1 className="text-[20px] leading-7 font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-            Conciliação Bancária · {account.name}
+            Conferir saldo com o banco · {account.name}
           </h1>
           <p className="text-[13px] text-[var(--text-secondary)]">
-            Compare o saldo derivado do razão com o extrato real do banco e
-            registre ajustes auditáveis.
+            Compare o saldo calculado pelo sistema com o extrato real do banco e
+            registre acertos auditáveis.
           </p>
         </div>
       </div>
@@ -263,7 +263,7 @@ export function ReconciliationPage({ accountId }: { accountId: string }) {
           <div>
             <LabelWithHelp
               htmlFor="rec-ref-date"
-              label="Data de referência da conferência"
+              label="Data do extrato bancário"
               topicId="reconciliation.referenceDate"
               labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
             />
@@ -429,13 +429,11 @@ export function ReconciliationPage({ accountId }: { accountId: string }) {
                       />
                       <div className="text-[12px]">
                         <div className="font-semibold text-[var(--text-primary)]">
-                          Movimentação Operacional (Impacta DRE)
+                          Contar como receita ou despesa do mês (ex.: tarifa ou rendimento)
                         </div>
                         <p className="text-[var(--text-secondary)] mt-0.5">
-                          Registra o ajuste na categoria &ldquo;Ajuste de
-                          Conciliação&rdquo; compondo receitas ou despesas do
-                          mês (ex.: tarifas bancárias ou rendimentos não
-                          lançados).
+                          Lança a diferença na categoria &ldquo;Ajuste de
+                          Conferência&rdquo; compondo o resultado (DRE) do mês.
                         </p>
                       </div>
                     </div>
@@ -458,12 +456,11 @@ export function ReconciliationPage({ accountId }: { accountId: string }) {
                       />
                       <div className="text-[12px]">
                         <div className="font-semibold text-[var(--text-primary)]">
-                          Ajuste Patrimonial Neutro (Não altera DRE)
+                          Apenas acertar o saldo antigo (sem alterar resultado do mês)
                         </div>
                         <p className="text-[var(--text-secondary)] mt-0.5">
-                          Alinha o saldo e o razão bancário sem distorcer o
-                          resultado de receitas e despesas (ex.: acerto de
-                          histórico anterior).
+                          Corrige o saldo do banco sem distorcer receitas e
+                          despesas do mês.
                         </p>
                       </div>
                     </div>
@@ -541,7 +538,7 @@ export function ReconciliationPage({ accountId }: { accountId: string }) {
                 className="w-full"
               >
                 {hasDivergence
-                  ? "Confirmar conciliação e gerar ajuste"
+                  ? "Confirmar conferência e gerar ajuste"
                   : "Registrar conferência de saldo"}
               </Button>
             </form>
@@ -549,18 +546,18 @@ export function ReconciliationPage({ accountId }: { accountId: string }) {
         </section>
       </div>
 
-      {/* Histórico de Conciliações */}
+      {/* Histórico de Conferências */}
       <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] overflow-hidden">
         <div className="px-4 py-3 border-b border-[var(--border-hairline)]">
           <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
-            Histórico de conciliações desta conta
+            Histórico de conferências desta conta
           </h2>
         </div>
 
         {history.length === 0 ? (
           <EmptyState
             icon={<Scale className="w-5 h-5" aria-hidden="true" />}
-            title="Nenhuma conciliação registrada anteriormente"
+            title="Nenhuma conferência registrada anteriormente"
             description="Ao confirmar sua primeira conferência acima, o histórico completo ficará preservado aqui."
           />
         ) : (

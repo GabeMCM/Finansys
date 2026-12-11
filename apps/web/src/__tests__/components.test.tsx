@@ -313,22 +313,22 @@ describe("Componentes Críticos da UI Financeira", () => {
 
     // Aguarda carregar contexto e as duas visões do Extrato (ADR-006)
     const entriesTab = await screen.findByRole("tab", {
-      name: /Obrigações & Planejado vs\. Realizado/i,
+      name: /Contas a Pagar \/ Receber & Lançamentos/i,
     });
     expect(entriesTab).toBeInTheDocument();
     expect(
       screen.getByRole("tab", {
-        name: /Razão Bancário Real \(Por Conta\)/i,
+        name: /Movimentação Bancária Real \(Por Conta\)/i,
       }),
     ).toBeInTheDocument();
 
-    // Verifica ativação dos módulos incluindo Cartões & Faturas e Relatórios & DRE (Etapa 6) sem placeholders
+    // Verifica ativação dos módulos incluindo Cartões & Faturas e Lucro, Caixa & Relatórios sem placeholders
     const sidebar = screen.getByLabelText("Navegação lateral");
     expect(sidebar.textContent).toMatch(/Cartões & Faturas/i);
-    expect(sidebar.textContent).toMatch(/Relatórios & DRE/i);
+    expect(sidebar.textContent).toMatch(/Relatórios & Resultado \(DRE\)/i);
     expect(sidebar.textContent).not.toMatch(/Em breve/i);
-    expect(sidebar.textContent).toMatch(/Visão Geral/i);
-    expect(sidebar.textContent).toMatch(/Contas & Conciliação/i);
+    expect(sidebar.textContent).toMatch(/Painel do Perfil/i);
+    expect(sidebar.textContent).toMatch(/Contas & Bancos/i);
 
     // Testa atalho Alt+C abrindo o Conversor Interno de Moedas
     fireEvent.keyDown(window, { key: "c", altKey: true });
@@ -347,7 +347,7 @@ describe("Componentes Críticos da UI Financeira", () => {
     fireEvent.click(transferTab);
 
     expect(
-      await screen.findByText(/Transferência Intercontexto/i),
+      await screen.findByText(/Transferência entre Perfis/i),
     ).toBeInTheDocument();
 
     // Preenche valor e tenta confirmar sem justificativa -> exige descrição humana sem código técnico
@@ -358,7 +358,7 @@ describe("Componentes Críticos da UI Financeira", () => {
     );
     expect(
       await screen.findByText(
-        /Transferências entre contextos diferentes exigem uma descrição ou justificativa/i,
+        /Transferências entre perfis diferentes exigem uma descrição ou justificativa/i,
       ),
     ).toBeInTheDocument();
   });
@@ -484,7 +484,7 @@ describe("Componentes Críticos da UI Financeira", () => {
     );
 
     expect(
-      await screen.findByText(/Conciliação Bancária · Conta Corrente Principal/i),
+      await screen.findByText(/Conferir saldo com o banco · Conta Corrente Principal/i),
     ).toBeInTheDocument();
 
     const bankBalanceInput = await screen.findByLabelText(
@@ -496,10 +496,10 @@ describe("Componentes Críticos da UI Financeira", () => {
       await screen.findByText(/Divergência identificada/i),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Movimentação Operacional \(Impacta DRE\)/i),
+      screen.getByText(/Contar como receita ou despesa do mês/i),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Ajuste Patrimonial Neutro \(Não altera DRE\)/i),
+      screen.getByText(/Apenas acertar o saldo antigo/i),
     ).toBeInTheDocument();
   });
 
@@ -727,7 +727,7 @@ describe("Componentes Críticos da UI Financeira", () => {
     );
 
     expect(
-      await screen.findByText("Conta financeira cadastrada"),
+      await screen.findByText("Conta bancária cadastrada"),
     ).toBeInTheDocument();
     expect(screen.getByText("Transferência registrada")).toBeInTheDocument();
 
@@ -742,7 +742,7 @@ describe("Componentes Críticos da UI Financeira", () => {
     const nextCompareBtn = screen.getAllByRole("button", { name: /Comparar/i })[0];
     fireEvent.click(nextCompareBtn);
     expect(container.textContent).toContain("Valor enviado");
-    expect(container.textContent).toContain("Transferência entre contextos");
+    expect(container.textContent).toContain("Transferência entre perfis");
     expect(container.textContent).not.toContain("sourceAmountMinor");
     expect(container.textContent).not.toContain("targetAmountMinor");
     expect(container.textContent).not.toContain("isIntercontext");
@@ -1142,7 +1142,7 @@ describe("Componentes Críticos da UI Financeira", () => {
     );
 
     const stmtTab = await screen.findByRole("tab", {
-      name: /Razão Bancário Real \(Por Conta\)/i,
+      name: /Movimentação Bancária Real \(Por Conta\)/i,
     });
     fireEvent.click(stmtTab);
 

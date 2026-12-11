@@ -311,14 +311,14 @@ export function OverviewPage() {
       <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)]">
         <EmptyState
           icon={<Landmark className="w-5 h-5" aria-hidden="true" />}
-          title="Nenhum contexto financeiro ativo"
-          description="Crie um contexto financeiro (ex.: Pessoal, Família ou Empresa) para organizar contas, lançamentos e conciliações."
+          title="Nenhum perfil financeiro ativo"
+          description="Crie um perfil financeiro (ex.: Pessoal, Família ou Empresa) para organizar contas, lançamentos e conferências."
           action={
             <Button
               variant="primary"
               onClick={() => navigate("/settings/contexts")}
             >
-              Configurar contextos
+              Configurar perfis
             </Button>
           }
         />
@@ -470,7 +470,7 @@ export function OverviewPage() {
                 onClick={() => navigate("/ledger")}
                 className="text-[12px] font-medium text-[var(--accent-link)] hover:underline cursor-pointer"
               >
-                Ver extrato completo
+                Ver lançamentos
               </button>
             </div>
 
@@ -478,7 +478,7 @@ export function OverviewPage() {
               <EmptyState
                 icon={<Plus className="w-5 h-5" aria-hidden="true" />}
                 title="Nenhuma pendência em aberto neste mês"
-                description="Todas as obrigações vencidas ou previstas para este período já foram liquidadas ou ainda não foram lançadas."
+                description="Todas as contas vencidas ou previstas para este período já foram pagas/recebidas ou ainda não foram lançadas."
                 action={
                   canCreate ? (
                     <Button
@@ -587,7 +587,7 @@ export function OverviewPage() {
                                 setSettleTarget(entry);
                               }}
                             >
-                              Liquidar
+                              {entry.entryKind === "INCOME" ? "Receber" : "Pagar"}
                             </Button>
                           </div>
                         )}
@@ -705,13 +705,13 @@ export function OverviewPage() {
                         Categoria
                       </th>
                       <th className="py-2 px-3 text-right text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-secondary)]">
-                        Planejado
+                        Previsto
                       </th>
                       <th className="py-2 px-3 text-right text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-secondary)]">
-                        Realizado
+                        Pago / Recebido
                       </th>
                       <th className="py-2 px-4 text-right text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-secondary)]">
-                        Desvio
+                        Diferença
                       </th>
                     </tr>
                   </thead>
@@ -790,7 +790,7 @@ export function OverviewPage() {
           <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] overflow-hidden">
             <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex items-center justify-between">
               <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
-                Contas financeiras
+                Contas &amp; Bancos
               </h2>
               <button
                 type="button"
@@ -839,7 +839,9 @@ export function OverviewPage() {
                             {acc.institution && <span>{acc.institution}</span>}
                             <span>·</span>
                             <span>
-                              {acc.isLiquid ? "Líquida" : "Baixa liquidez"}
+                              {acc.isLiquid
+                                ? "Disponível na hora"
+                                : "Aplicado / Com carência"}
                             </span>
                           </div>
                         </div>
@@ -869,14 +871,28 @@ export function OverviewPage() {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-3 text-[12px]">
+                      <div className="flex flex-wrap items-center gap-3 text-[12px]">
+                        {canCreate && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openQuickEntry({
+                                contextId: acc.contextId,
+                                accountId: acc.id,
+                              })}
+                            className="inline-flex items-center gap-1 font-medium text-[var(--accent-link)] hover:underline cursor-pointer"
+                          >
+                            <Plus className="w-3 h-3" aria-hidden="true" />
+                            Lançar nesta conta
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() =>
                             navigate(`/ledger?tab=statement&accountId=${acc.id}`)}
                           className="text-[var(--accent-link)] hover:underline cursor-pointer"
                         >
-                          Ver razão
+                          Ver extrato
                         </button>
                         {canReconcile && (
                           <button
@@ -886,7 +902,7 @@ export function OverviewPage() {
                             className="inline-flex items-center gap-1 text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
                           >
                             <Scale className="w-3 h-3" aria-hidden="true" />
-                            Conciliar
+                            Conferir saldo
                           </button>
                         )}
                       </div>
@@ -897,10 +913,10 @@ export function OverviewPage() {
             )}
           </section>
 
-          {/* Resultado Parcial de Competência */}
+          {/* Resultado Parcial do Mês */}
           <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] p-4 space-y-3">
             <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
-              Resultado de competência ({bounds.label})
+              Resultado do mês (DRE · {bounds.label})
             </h2>
 
             <div className="space-y-2 text-[13px]">
@@ -957,8 +973,8 @@ export function OverviewPage() {
             </div>
 
             <p className="text-[11px] text-[var(--text-muted)] pt-1 border-t border-[var(--border-hairline)]">
-              Transferências entre contas ou contextos mantêm neutralidade e não
-              entram neste resultado.
+              Transferências entre contas ou perfis apenas trocam o dinheiro de
+              lugar e não entram neste resultado.
             </p>
           </section>
         </div>

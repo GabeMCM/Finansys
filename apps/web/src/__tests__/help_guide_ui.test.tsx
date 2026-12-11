@@ -347,7 +347,7 @@ describe("TASK-009 — Guia Contextual (?) & Guia de Uso da Plataforma", () => {
       /Explicação sobre Pagar utilizando uma reserva financeira/i,
     );
     const accountHelpBtn = screen.getByTitle(
-      /Explicação sobre Conta prevista \/ Conta movimentada/i,
+      /Explicação sobre Conta \/ Banco de saída ou entrada/i,
     );
 
     expect(reserveHelpBtn.getAttribute("type")).toBe("button");
@@ -377,7 +377,7 @@ describe("TASK-009 — Guia Contextual (?) & Guia de Uso da Plataforma", () => {
     const openHelpDialogs = screen.getAllByRole("dialog", { name: /^Guia:/i });
     expect(openHelpDialogs).toHaveLength(1);
     expect(openHelpDialogs[0]?.getAttribute("aria-label")).toMatch(
-      /Conta prevista \/ Conta movimentada/i,
+      /Conta \/ Banco de saída ou entrada/i,
     );
 
     // Re-clicar no mesmo "?" fecha o balão
@@ -402,14 +402,14 @@ describe("TASK-009 — Guia Contextual (?) & Guia de Uso da Plataforma", () => {
     });
     fireEvent.click(launchBtn);
 
-    await screen.findByLabelText(/^Conta movimentada$/i);
+    await screen.findByLabelText(/^Conta \/ Banco de saída/i);
 
-    // Alterna para "A pagar" para exibir explicitamente o label "Conta prevista"
-    fireEvent.click(screen.getByRole("button", { name: /^A pagar$/i }));
-    await screen.findByLabelText(/^Conta prevista$/i);
+    // Alterna para "Ainda vou pagar" para exibir explicitamente o label "Conta / Banco previsto de saída"
+    fireEvent.click(screen.getByRole("button", { name: /Ainda vou pagar/i }));
+    await screen.findByLabelText(/^Conta \/ Banco previsto de saída/i);
 
     const accountHelpBtn = screen.getByTitle(
-      /Explicação sobre Conta prevista \/ Conta movimentada/i,
+      /Explicação sobre Conta \/ Banco de saída ou entrada/i,
     );
     expect(accountHelpBtn.getAttribute("tabindex")).toBe("-1");
     expect(accountHelpBtn.getAttribute("type")).toBe("button");
@@ -417,11 +417,11 @@ describe("TASK-009 — Guia Contextual (?) & Guia de Uso da Plataforma", () => {
     fireEvent.click(accountHelpBtn);
 
     const popover = screen.getByRole("dialog", {
-      name: /Guia: Conta prevista \/ Conta movimentada/i,
+      name: /Guia: Conta \/ Banco de saída ou entrada/i,
     });
     expect(
       within(popover).getByText(
-        /Enquanto o lançamento não for liquidado, a Conta prevista serve apenas de planejamento e não altera o saldo bancário real\./i,
+        /Enquanto estiver marcado como Ainda vou pagar\/receber, a conta prevista serve apenas de planejamento e não altera o saldo bancário real\./i,
       ),
     ).toBeTruthy();
     expect(popover.textContent ?? "").not.toMatch(TECHNICAL_LEAK_REGEX);
@@ -431,7 +431,7 @@ describe("TASK-009 — Guia Contextual (?) & Guia de Uso da Plataforma", () => {
 
     expect(
       screen.queryByRole("dialog", {
-        name: /Guia: Conta prevista \/ Conta movimentada/i,
+        name: /Guia: Conta \/ Banco de saída ou entrada/i,
       }),
     ).toBeNull();
     expect(screen.getByTestId("qe-open-state").textContent).toBe("OPEN");
@@ -468,16 +468,16 @@ describe("TASK-009 — Guia Contextual (?) & Guia de Uso da Plataforma", () => {
     );
 
     const natureHelpBtn = await screen.findByTitle(
-      /Explicação sobre Natureza orçamentária/i,
+      /Explicação sobre Como estimar no próximo ano/i,
     );
     fireEvent.click(natureHelpBtn);
 
     const popover = screen.getByRole("dialog", {
-      name: /Guia: Natureza orçamentária/i,
+      name: /Guia: Como estimar no próximo ano/i,
     });
     expect(
       within(popover).getByText(
-        /Variável Contínua, Fixa Contratual, Anual\/Periódica ou Sazonal/i,
+        /Pela média dos gastos, Valor fixo do contrato, Conta anual em mês fixo ou Meses específicos/i,
       ),
     ).toBeTruthy();
 
@@ -557,7 +557,7 @@ describe("TASK-009 — Guia Contextual (?) & Guia de Uso da Plataforma", () => {
       screen.getByTitle(/Explicação sobre Teto orçamentário mensal/i),
     ).toBeTruthy();
     expect(
-      screen.getByTitle(/Explicação sobre Classificação no DRE/i),
+      screen.getByTitle(/Explicação sobre Classificação no Resultado \(DRE\)/i),
     ).toBeTruthy();
 
     unmount();
@@ -573,7 +573,7 @@ describe("TASK-009 — Guia Contextual (?) & Guia de Uso da Plataforma", () => {
 
     expect(
       await screen.findByTitle(
-        /Explicação sobre Horizonte do Saldo Comprometido/i,
+        /Explicação sobre Prazo das contas a descontar do Saldo Livre/i,
       ),
     ).toBeTruthy();
     expect(
@@ -640,14 +640,16 @@ describe("TASK-009 — Guia Contextual (?) & Guia de Uso da Plataforma", () => {
     const searchInput = within(guideDialog).getByRole("searchbox", {
       name: /Buscar assunto ou campo no Guia de Uso/i,
     });
-    fireEvent.change(searchInput, { target: { value: "Natureza orçamentária" } });
+    fireEvent.change(searchInput, {
+      target: { value: "Como estimar no próximo ano" },
+    });
 
     expect(
       within(guideDialog).getByText(/Glossário de Campos \(1\)/i),
     ).toBeTruthy();
     expect(
       within(guideDialog).getByText(
-        /Informa o padrão de comportamento da conta ao longo do ano/i,
+        /Indica como o sistema deve sugerir o orçamento desta conta na virada do ano/i,
       ),
     ).toBeTruthy();
     expect(guideDialog.textContent ?? "").not.toMatch(TECHNICAL_LEAK_REGEX);

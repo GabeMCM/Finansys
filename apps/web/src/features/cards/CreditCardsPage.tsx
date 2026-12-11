@@ -304,12 +304,12 @@ export function CreditCardsPage() {
       {/* Faixa de Resumo Consolidado dos Limites no Contexto */}
       {cards.length > 0 && totals.hasSameCurrencyCards && (
         <section
-          aria-label="Resumo de limites e faturas no contexto"
+          aria-label="Resumo de limites e faturas no perfil"
           className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-[var(--border-hairline)]"
         >
           <div className="p-3.5">
             <div className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
-              Limite total no contexto
+              Limite total no perfil
             </div>
             <div className="mt-1 text-[18px] font-semibold tabular-nums text-[var(--text-primary)]">
               {formatMinor(totals.totalLimitMinor, contextCurrency)}
@@ -368,8 +368,8 @@ export function CreditCardsPage() {
         <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)]">
           <EmptyState
             icon={<CreditCard className="w-5 h-5" aria-hidden="true" />}
-            title="Nenhum cartão de crédito cadastrado neste contexto"
-            description="Cadastre seu cartão informando limite, dia de corte e vencimento para controlar faturas, parcelamentos até 120x sem dízimas e rolagem editável."
+            title="Nenhum cartão de crédito cadastrado neste perfil"
+            description="Cadastre seu cartão informando limite, dia de fechamento e vencimento para controlar faturas, parcelamentos até 120x e pagamento parcial."
             action={
               canManage ? (
                 <Button

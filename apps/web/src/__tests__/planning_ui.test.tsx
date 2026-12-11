@@ -203,13 +203,13 @@ describe("Etapa 3 UI — Planejamento Financeiro", () => {
 
     expect(await screen.findByText("Planejamento")).toBeInTheDocument();
     expect(screen.getByText("Recorrências")).toBeInTheDocument();
-    expect(screen.getByText("Ciclos Anuais")).toBeInTheDocument();
-    expect(screen.getByText("Compromissos")).toBeInTheDocument();
-    expect(screen.getByText("Simulador What-If")).toBeInTheDocument();
+    expect(screen.getByText("Planejamento Anual")).toBeInTheDocument();
+    expect(screen.getByText("Financiamentos & Parcelamentos")).toBeInTheDocument();
+    expect(screen.getByText("Simulador (E se...?)")).toBeInTheDocument();
 
-    // Etapa 5 ativa Cartões & Faturas; Etapa 6 ativa Relatórios & DRE sem poluição visual
+    // Etapa 5 ativa Cartões & Faturas; Etapa 6 ativa Lucro, Caixa & Relatórios sem poluição visual
     expect(screen.getByText(/Cartões & Faturas/i)).toBeInTheDocument();
-    expect(screen.getByText(/Relatórios & DRE/i)).toBeInTheDocument();
+    expect(screen.getByText(/Relatórios & Resultado \(DRE\)/i)).toBeInTheDocument();
     expect(screen.queryByText(/Em breve/i)).not.toBeInTheDocument();
   });
 
@@ -727,12 +727,12 @@ describe("Etapa 3 UI — Planejamento Financeiro", () => {
       await screen.findByText(/Conta de Dezembro em Aberto/i),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(/Obrigações em aberto não impedem o fechamento/i),
+      screen.getByText(/Contas em aberto não impedem o encerramento/i),
     ).toBeInTheDocument();
 
     fireEvent.click(
       screen.getByRole("button", {
-        name: /Avançar para Orçamento de 2027/i,
+        name: /Avançar para Planejamento de 2027/i,
       }),
     );
 
@@ -882,7 +882,7 @@ describe("Etapa 3 UI — Planejamento Financeiro", () => {
 
     // Testa prévia exata sem dízima (R$ 10.000,00 em 12x -> R$ 833,37 na 1/12)
     fireEvent.click(
-      await screen.findByRole("button", { name: /Novo compromisso/i }),
+      await screen.findByRole("button", { name: /Novo financiamento/i }),
     );
     const totalInput = await screen.findByLabelText(/Valor total contratado/i);
     fireEvent.change(totalInput, { target: { value: "10000,00" } });
@@ -894,7 +894,7 @@ describe("Etapa 3 UI — Planejamento Financeiro", () => {
     fireEvent.click(screen.getByRole("button", { name: /Cronograma/i }));
     expect(
       await screen.findByText(
-        /Parcela com baixa parcial prévia — liquide o saldo remanescente diretamente no Extrato\./i,
+        /Parcela já parcialmente paga — quite o restante diretamente em Lançamentos & Extrato\./i,
       ),
     ).toBeInTheDocument();
     expect(

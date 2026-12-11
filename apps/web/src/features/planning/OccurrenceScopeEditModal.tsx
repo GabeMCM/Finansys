@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Lock } from "lucide-react";
 import type {
   AmountMode,
@@ -77,9 +77,16 @@ export function OccurrenceScopeEditModal({
   );
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const lastEntryIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!entry) return;
+    if (!entry) {
+      lastEntryIdRef.current = null;
+      return;
+    }
+    if (lastEntryIdRef.current === entry.id) return;
+    lastEntryIdRef.current = entry.id;
+
     const entryMode: AmountMode = entry.entryKind === "EXPENSE"
       ? (entry.amountMode ?? "FIXED")
       : "FIXED";
@@ -339,10 +346,10 @@ export function OccurrenceScopeEditModal({
                 Esta ocorrência já está{" "}
                 {entry.status === "CANCELLED"
                   ? "cancelada"
-                  : "liquidada no extrato"}{" "}
+                  : "paga ou recebida no extrato"}{" "}
                 ({formatMinor(entry.settledAmountMinor, entry.currencyCode)}).
                 Para corrigir valores já pagos, utilize{" "}
-                <strong>Estorno</strong> no extrato; para ajustar meses
+                <strong>Desfazer pagamento (Estorno)</strong> nos lançamentos; para ajustar meses
                 seguintes, selecione uma ocorrência futura em aberto.
               </p>
             </div>
@@ -352,7 +359,7 @@ export function OccurrenceScopeEditModal({
             <fieldset className="space-y-2">
               <div className="flex items-center gap-1.5 mb-1">
                 <legend className="text-[12px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
-                  Escopo da alteração
+                  Alcance da alteração
                 </legend>
                 <HelpTip topicId="scopeEdit.scope" />
               </div>
@@ -432,8 +439,8 @@ export function OccurrenceScopeEditModal({
                       Toda a regra (ocorrências em aberto)
                     </span>
                     <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                      Aplica à regra inteira para todos os lançamentos Previstos
-                      ou Pendentes, sem jamais alterar valores já liquidados.
+                      Aplica à regra inteira para todos os lançamentos em aberto,
+                      sem jamais alterar valores já pagos ou recebidos.
                     </p>
                   </div>
                 </div>
@@ -594,7 +601,7 @@ export function OccurrenceScopeEditModal({
                 htmlFor="occ-edit-acc"
                 className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
               >
-                Conta prevista
+                Conta / Banco previsto
               </label>
               <select
                 id="occ-edit-acc"
@@ -617,7 +624,7 @@ export function OccurrenceScopeEditModal({
                   htmlFor="occ-closed-reason"
                   className="block text-[12px] font-semibold text-[var(--semantic-warning)]"
                 >
-                  Justificativa da intervenção excepcional em ciclo fechado *
+                  Motivo para alterar um ano já encerrado *
                 </label>
                 <textarea
                   id="occ-closed-reason"

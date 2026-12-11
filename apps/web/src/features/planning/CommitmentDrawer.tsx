@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { CalendarClock, Info } from "lucide-react";
 import {
   CivilDate,
@@ -83,9 +83,12 @@ export function CommitmentDrawer({
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const prevOpenRef = useRef(false);
 
   useEffect(() => {
-    if (!open) return;
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!open || wasOpen) return;
     const today = todayCivilDate(context.timezone);
     setCommitmentType("FINANCING");
     setDirection("PAYABLE");
@@ -244,7 +247,7 @@ export function CommitmentDrawer({
       });
       pushToast({
         tone: "success",
-        title: "Compromisso limitado cadastrado",
+        title: "Financiamento / parcelamento cadastrado",
         message: `${installmentsCount} parcela(s) geradas com soma exata de ${
           formatMinor(totalAmountMinor, context.defaultCurrencyCode)
         }.`,
@@ -262,7 +265,7 @@ export function CommitmentDrawer({
     <Drawer
       open={open}
       onClose={onClose}
-      title="Novo compromisso limitado"
+      title="Novo financiamento / parcelamento"
       subtitle={`${context.name} (${context.defaultCurrencyCode})`}
       widthClass="w-full sm:w-[500px]"
       footer={
@@ -275,7 +278,7 @@ export function CommitmentDrawer({
             loading={submitting}
             onClick={(e) => void handleSubmit(e)}
           >
-            Cadastrar compromisso
+            Cadastrar financiamento
           </Button>
         </>
       }
@@ -293,7 +296,7 @@ export function CommitmentDrawer({
         <div className="space-y-1.5">
           <div className="flex items-center gap-1.5">
             <span className="text-[12px] font-medium text-[var(--text-secondary)]">
-              Direção do compromisso
+              Tipo
             </span>
             <HelpTip topicId="commitment.typeAndDirection" />
           </div>
@@ -444,7 +447,7 @@ export function CommitmentDrawer({
 
             {"years" in yearBreakdown && yearBreakdown.years.length > 0 && (
               <p className="text-[11px] text-[var(--text-muted)]">
-                Distribuição por ciclo:{" "}
+                Distribuição por ano:{" "}
                 {yearBreakdown.years
                   .map(([yr, count]) => `${count} parcela(s) em ${yr}`)
                   .join(" · ")}
@@ -511,7 +514,7 @@ export function CommitmentDrawer({
               htmlFor="comm-day"
               className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
             >
-              Dia nominal
+              Dia padrão de vencimento
             </label>
             <input
               id="comm-day"
@@ -595,7 +598,7 @@ export function CommitmentDrawer({
             htmlFor="comm-acc"
             className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
           >
-            Conta prevista (opcional)
+            Conta / Banco previsto (opcional)
           </label>
           <select
             id="comm-acc"
@@ -603,7 +606,7 @@ export function CommitmentDrawer({
             onChange={(e) => setExpectedAccountId(e.target.value)}
             className="ledger-input text-[13px]"
           >
-            <option value="">Definir no pagamento</option>
+            <option value="">Definir ao pagar / receber</option>
             {activeAccounts.map((acc) => (
               <option key={acc.id} value={acc.id}>
                 {acc.name} ({acc.currencyCode})

@@ -308,7 +308,7 @@ describe("QA Marco 1 — Critérios de Aceitação e Diretriz de Linguagem Human
     );
 
     expect(
-      await screen.findByText("Liquidação de lançamento registrada"),
+      await screen.findByText("Pagamento ou recebimento registrado"),
     ).toBeInTheDocument();
 
     // Expande comparação do 1º registro (Liquidação) e verifica ausência de códigos técnicos

@@ -321,6 +321,8 @@ export const FinancialEntryDtoSchema = z.object({
   subcategoryId: UuidSchema.nullable(),
   costCenterId: UuidSchema.nullable().optional(),
   expectedAccountId: UuidSchema.nullable(),
+  lastSettledAccountId: UuidSchema.nullable().optional(),
+  settledAccountIds: z.array(UuidSchema).optional(),
   competenceDate: CivilDateSchema,
   dueDate: CivilDateSchema,
   lastSettlementDate: CivilDateSchema.nullable(),

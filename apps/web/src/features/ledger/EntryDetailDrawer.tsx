@@ -3,6 +3,7 @@ import {
   Download,
   Lock,
   Paperclip,
+  Pencil,
   Percent,
   PiggyBank,
   RotateCcw,
@@ -33,6 +34,7 @@ import {
   ToneBadge,
 } from "@/shared/ui/Badge.tsx";
 import { IndexedDivergenceBanner } from "@/features/planning/IndexedDivergenceBanner.tsx";
+import { resolveEntryDisplayAccount } from "./entryAccountDisplay.ts";
 
 export function EntryDetailDrawer({
   entry,
@@ -47,6 +49,7 @@ export function EntryDetailDrawer({
   onRequestSettleWithReserve,
   onRequestReverse,
   onRequestCancel,
+  onRequestEdit,
   onRequestEditScope,
   onRequestConfirmPending,
   canCreateEntry = true,
@@ -65,6 +68,7 @@ export function EntryDetailDrawer({
   onRequestSettleWithReserve?: (entry: FinancialEntryDto) => void;
   onRequestReverse: (entry: FinancialEntryDto) => void;
   onRequestCancel: (entry: FinancialEntryDto) => void;
+  onRequestEdit?: (entry: FinancialEntryDto) => void;
   onRequestEditScope?: (entry: FinancialEntryDto) => void;
   onRequestConfirmPending?: (entry: FinancialEntryDto) => void;
   canCreateEntry?: boolean;
@@ -147,9 +151,7 @@ export function EntryDetailDrawer({
   const subcategoryName = entry.subcategoryId
     ? categories.find((c) => c.id === entry.subcategoryId)?.name
     : null;
-  const expectedAccount = accounts.find((a) =>
-    a.id === entry.expectedAccountId
-  );
+  const displayAccount = resolveEntryDisplayAccount(entry, accounts);
 
   const variance = formatVariancePair(
     entry.plannedAmountMinor,
@@ -162,6 +164,14 @@ export function EntryDetailDrawer({
     entry.status === "PARTIALLY_SETTLED";
   const hasSettledValue = entry.settledAmountMinor > 0;
   const isCancellable = isSettleable && !hasSettledValue;
+  const canEditStandalone = Boolean(
+    canUpdateEntry &&
+      onRequestEdit &&
+      !entry.recurrenceRuleId &&
+      !entry.commitmentId &&
+      entry.status !== "CANCELLED",
+  );
+  const isIncome = entry.entryKind === "INCOME";
 
   async function handleFileUpload(file: File | undefined) {
     if (!file || !entry) return;
@@ -238,6 +248,16 @@ export function EntryDetailDrawer({
       footer={
         <div className="w-full flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
+            {canEditStandalone && onRequestEdit && (
+              <Button
+                variant="secondary"
+                size="sm"
+                iconLeft={<Pencil className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={() => onRequestEdit(entry)}
+              >
+                Editar lançamento
+              </Button>
+            )}
             {entry.recurrenceRuleId && isSettleable && onRequestEditScope && (
               <Button
                 variant="secondary"
@@ -253,7 +273,7 @@ export function EntryDetailDrawer({
                 size="sm"
                 onClick={() => onRequestConfirmPending(entry)}
               >
-                Confirmar pendente
+                Confirmar conta (Pendente)
               </Button>
             )}
             {hasSettledValue && canReverse && (
@@ -263,7 +283,7 @@ export function EntryDetailDrawer({
                 iconLeft={<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />}
                 onClick={() => onRequestReverse(entry)}
               >
-                Estornar
+                Desfazer pagamento (Estorno)
               </Button>
             )}
             {isCancellable && canCancel && (
@@ -301,7 +321,7 @@ export function EntryDetailDrawer({
                 size="sm"
                 onClick={() => onRequestSettle(entry)}
               >
-                Liquidar
+                {isIncome ? "Receber" : "Pagar"}
               </Button>
             )}
           </div>
@@ -354,14 +374,14 @@ export function EntryDetailDrawer({
           </div>
         )}
 
-        {/* Bloco Planejado vs Realizado */}
+        {/* Bloco Previsto vs Pago/Recebido */}
         <div className="border border-[var(--border-hairline)] rounded-[var(--radius-md)] divide-y divide-[var(--border-hairline)]">
           <div className="px-3.5 py-2.5 flex items-center justify-between">
             <span className="text-[12px] text-[var(--text-secondary)] flex items-center gap-1.5">
               <Lock className="w-3.5 h-3.5 text-[var(--text-muted)]" aria-hidden="true" />
               {entry.amountMode === "PERCENTAGE_OF_REVENUE"
-                ? "Valor calculado / planejado"
-                : "Valor planejado original"}
+                ? "Valor calculado / previsto"
+                : "Valor previsto original"}
             </span>
             <span className="text-[14px] font-semibold tabular-nums text-[var(--text-primary)]">
               {formatMinor(entry.plannedAmountMinor, entry.currencyCode)}
@@ -370,7 +390,7 @@ export function EntryDetailDrawer({
 
           <div className="px-3.5 py-2.5 flex items-center justify-between">
             <span className="text-[12px] text-[var(--text-secondary)]">
-              Valor realizado acumulado
+              {isIncome ? "Valor recebido acumulado" : "Valor pago acumulado"}
             </span>
             <span className="text-[14px] font-semibold tabular-nums text-[var(--text-primary)]">
               {formatMinor(entry.settledAmountMinor, entry.currencyCode)}
@@ -379,11 +399,13 @@ export function EntryDetailDrawer({
 
           <div className="px-3.5 py-2.5 flex items-center justify-between bg-[var(--bg-surface-subtle)]/50">
             <span className="text-[12px] text-[var(--text-secondary)]">
-              Desvio (Realizado − Planejado)
+              Diferença (Pago vs. Previsto)
             </span>
             <span className="text-[13px] font-semibold tabular-nums text-[var(--text-primary)]">
               {entry.settledAmountMinor === 0
-                ? "Aguardando liquidação"
+                ? isIncome
+                  ? "Aguardando recebimento"
+                  : "Aguardando pagamento"
                 : `${variance.absoluteText} (${variance.percentText})`}
             </span>
           </div>
@@ -393,7 +415,7 @@ export function EntryDetailDrawer({
         <dl className="grid grid-cols-2 gap-3 text-[13px]">
           <div className="p-2.5 rounded-[var(--radius-sm)] border border-[var(--border-hairline)]">
             <dt className="text-[11px] uppercase tracking-[0.04em] text-[var(--text-muted)]">
-              Competência (DRE)
+              Mês de referência (DRE)
             </dt>
             <dd className="mt-0.5 font-mono-ledger text-[var(--text-primary)]">
               {formatCivilDateBR(entry.competenceDate)}
@@ -409,7 +431,7 @@ export function EntryDetailDrawer({
           </div>
           <div className="p-2.5 rounded-[var(--radius-sm)] border border-[var(--border-hairline)]">
             <dt className="text-[11px] uppercase tracking-[0.04em] text-[var(--text-muted)]">
-              Última liquidação
+              {isIncome ? "Data do recebimento" : "Data do pagamento"}
             </dt>
             <dd className="mt-0.5 font-mono-ledger text-[var(--text-primary)]">
               {formatCivilDateBR(entry.lastSettlementDate)}
@@ -417,10 +439,25 @@ export function EntryDetailDrawer({
           </div>
           <div className="p-2.5 rounded-[var(--radius-sm)] border border-[var(--border-hairline)]">
             <dt className="text-[11px] uppercase tracking-[0.04em] text-[var(--text-muted)]">
-              Conta prevista
+              {hasSettledValue
+                ? isIncome
+                  ? "Conta / Banco de entrada"
+                  : "Conta / Banco de saída"
+                : isIncome
+                ? "Conta prevista de entrada"
+                : "Conta prevista de saída"}
             </dt>
-            <dd className="mt-0.5 text-[var(--text-primary)] truncate">
-              {expectedAccount?.name ?? "Não definida"}
+            <dd className="mt-0.5 text-[var(--text-primary)]">
+              <div className="truncate font-medium">
+                {displayAccount.accountName}
+              </div>
+              {displayAccount.kind === "SETTLED" &&
+                displayAccount.expectedAccountName &&
+                displayAccount.expectedAccountName !== displayAccount.accountName && (
+                <div className="text-[11px] text-[var(--text-muted)] truncate">
+                  Prevista: {displayAccount.expectedAccountName}
+                </div>
+              )}
             </dd>
           </div>
         </dl>
@@ -438,7 +475,7 @@ export function EntryDetailDrawer({
 
         {entry.closedCycleOverrideReason && (
           <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--semantic-warning-bg)] border border-[var(--semantic-warning-border)] text-[12px] text-[var(--semantic-warning)]">
-            <strong>Intervenção excepcional em ciclo fechado:</strong>{" "}
+            <strong>Motivo de alteração em ano já encerrado:</strong>{" "}
             {entry.closedCycleOverrideReason}
           </div>
         )}
@@ -514,8 +551,9 @@ export function EntryDetailDrawer({
         </div>
 
         <div className="pt-2 border-t border-[var(--border-hairline)] text-[11px] text-[var(--text-muted)]">
-          Registrado em {formatDateTimeBR(entry.createdAt)} · Lançamentos
-          liquidados preservam trilha imutável via estorno.
+          Registrado em {formatDateTimeBR(entry.createdAt)} · Lançamentos já
+          pagos ou recebidos preservam histórico imutável (utilize Desfazer
+          pagamento se precisar corrigir).
         </div>
       </div>
     </Drawer>

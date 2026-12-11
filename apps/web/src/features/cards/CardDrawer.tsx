@@ -238,7 +238,7 @@ export function CardDrawer({
           title: "Cartão atualizado",
           message: limitWarn
             ? humanizeWarningText(limitWarn)
-            : "Parâmetros e ciclo do cartão atualizados com sucesso.",
+            : "Parâmetros e fechamento do cartão atualizados com sucesso.",
         });
         onSuccess(res.data);
       } else {
@@ -279,7 +279,7 @@ export function CardDrawer({
       open={open}
       onClose={onClose}
       title={isEditing ? `Editar cartão · ${editingCard?.name}` : "Novo Cartão de Crédito"}
-      subtitle="Defina limite, dia de fechamento, vencimento e taxas opcionais para rolagem."
+      subtitle="Defina limite, dia de fechamento, vencimento e taxas opcionais para saldo não pago."
       widthClass="sm:max-w-[520px]"
       footer={
         <>
@@ -535,7 +535,7 @@ export function CardDrawer({
           >
             <div>
               <div className="text-[13px] font-medium text-[var(--text-primary)]">
-                Parâmetros de encargos para rolagem parcial (opcional)
+                Taxas opcionais se deixar saldo em aberto (juros/multa/IOF)
               </div>
               <div className="text-[11px] text-[var(--text-secondary)]">
                 Juros rotativo mensal, multa por atraso e IOF

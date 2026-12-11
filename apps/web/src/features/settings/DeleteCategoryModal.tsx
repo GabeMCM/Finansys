@@ -131,7 +131,7 @@ export function DeleteCategoryModal({
             </p>
             <p>
               {childrenCount > 0 && usageTotal > 0
-                ? `Existem ${childrenCount} subcategoria(s) filha(s) e ${usageTotal} vínculo(s) em lançamentos, recorrências, cartões ou orçamentos.`
+                ? `Existem ${childrenCount} subcategoria(s) filha(s) e ${usageTotal} vínculo(s) em lançamentos, recorrências, cartões ou planejamentos.`
                 : childrenCount > 0
                 ? `Existem ${childrenCount} subcategoria(s) vinculada(s) a esta categoria.`
                 : `Existem ${usageTotal} vínculo(s) ativos ou históricos associados a ela.`}

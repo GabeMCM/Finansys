@@ -31,31 +31,31 @@ const STATE_KEY_LABELS: Record<string, string> = {
   baseCurrencyCode: "Moeda base",
   quoteCurrencyCode: "Moeda de destino",
   defaultCurrencyCode: "Moeda padrão",
-  initialContextName: "Contexto inicial",
-  committedHorizonMode: "Horizonte de compromissos",
-  contextType: "Tipo de contexto",
+  initialContextName: "Perfil inicial",
+  committedHorizonMode: "Prazo das contas a descontar do Saldo Livre",
+  contextType: "Finalidade do perfil",
   nature: "Natureza",
   isActive: "Ativa",
   accountType: "Tipo de conta",
   initialBalanceMinor: "Saldo inicial",
   balanceMinor: "Saldo da conta",
   status: "Situação",
-  plannedAmountMinor: "Valor planejado",
-  settledAmountMinor: "Valor realizado",
+  plannedAmountMinor: "Valor previsto",
+  settledAmountMinor: "Valor pago / recebido",
   calculatedBalanceMinor: "Saldo calculado",
   reportedBalanceMinor: "Saldo informado no banco",
   divergenceMinor: "Diferença apurada",
   sourceAmountMinor: "Valor enviado",
   targetAmountMinor: "Valor recebido",
-  isIntercontext: "Transferência entre contextos",
+  isIntercontext: "Transferência entre perfis",
   entryKind: "Tipo de lançamento",
   justification: "Justificativa",
   reason: "Motivo",
-  impactMode: "Natureza do ajuste",
+  impactMode: "Efeito do ajuste",
   description: "Descrição",
   role: "Perfil de acesso",
   dueDate: "Data de vencimento",
-  isLiquid: "Conta líquida",
+  isLiquid: "Disponível para uso imediato",
   rate: "Taxa cambial",
   rateDate: "Data da cotação",
   targetDate: "Data de referência",
@@ -63,41 +63,41 @@ const STATE_KEY_LABELS: Record<string, string> = {
   fileName: "Comprovante",
   mimeType: "Formato do arquivo",
   sizeBytes: "Tamanho do arquivo",
-  contextGrants: "Contextos autorizados",
+  contextGrants: "Perfis autorizados",
   defaultAmountMinor: "Valor padrão",
-  accountNature: "Natureza orçamentária",
+  accountNature: "Como estimar no próximo ano",
   frequency: "Frequência",
-  shortMonthPolicy: "Regra em meses curtos",
-  weekendPolicy: "Ajuste de fim de semana",
+  shortMonthPolicy: "Quando o mês for menor",
+  weekendPolicy: "Se cair em fim de semana",
   startDate: "Data inicial",
   endDate: "Data final",
   effectiveFromDate: "Vigência a partir de",
-  year: "Ano do ciclo",
-  closedYear: "Ciclo encerrado",
-  activeYear: "Ciclo ativado",
+  year: "Ano do planejamento",
+  closedYear: "Ano encerrado",
+  activeYear: "Ano ativado",
   generatedEntriesCount: "Ocorrências geradas",
-  openObligationsKeptCount: "Pendências mantidas em aberto",
-  actionSummary: "Resumo da intervenção",
-  competenceDate: "Data de competência",
+  openObligationsKeptCount: "Contas mantidas em aberto",
+  actionSummary: "Resumo da alteração",
+  competenceDate: "Mês de referência (DRE)",
   totalAmountMinor: "Valor total contratado",
-  nominalRemainingMinor: "Saldo nominal restante",
+  nominalRemainingMinor: "Saldo restante",
   payoffAmountMinor: "Valor negociado de quitação",
   discountMinor: "Desconto obtido",
-  settlementDate: "Data de liquidação",
+  settlementDate: "Data do pagamento / recebimento",
   installmentsCount: "Quantidade de parcelas",
   scheduleVersion: "Versão do cronograma",
   cancelledFutureCount: "Ocorrências futuras canceladas",
   appliedAdjustmentsCount: "Hipóteses aplicadas",
-  scope: "Escopo da alteração",
+  scope: "Alcance da alteração",
   updatedCount: "Registros atualizados",
   skippedManualOverridesCount: "Ajustes manuais preservados",
   accumulatedBalanceMinor: "Saldo acumulado da reserva",
-  mode: "Modalidade do aporte",
+  mode: "Modalidade",
   amountMinor: "Valor da movimentação",
   reserveAmountMinor: "Valor utilizado da reserva",
-  totalSettlementAmountMinor: "Valor total quitado",
+  totalSettlementAmountMinor: "Valor total pago",
   originalType: "Movimentação original",
-  occurrenceKey: "Competência do cronograma",
+  occurrenceKey: "Mês de referência do cronograma",
   // Cartões de crédito e faturas (Etapa 5)
   creditLimitMinor: "Limite de crédito",
   closingDay: "Dia de fechamento",
@@ -194,19 +194,19 @@ const ENUM_VALUE_LABELS: Record<string, string> = {
   DISCARDED: "Descartada",
   // Impacto de conciliação
   NO_ADJUSTMENT: "Sem divergência",
-  OPERATIONAL: "Movimentação operacional (DRE)",
-  PATRIMONIAL_NEUTRAL: "Ajuste patrimonial neutro",
+  OPERATIONAL: "Contar como receita/despesa no mês (DRE)",
+  PATRIMONIAL_NEUTRAL: "Apenas acertar saldo (neutro no resultado)",
   // Natureza de lançamento / categoria
   INCOME: "Receita",
   EXPENSE: "Despesa",
   PLANNED_RESERVE: "Reserva planejada (informativo)",
-  // Natureza orçamentária e frequências
-  CONTINUOUS_VARIABLE: "Variável contínua",
-  FIXED_CONTRACT: "Fixa contratual",
-  ANNUAL_PERIODIC: "Anual / periódica",
-  SEASONAL: "Sazonal",
+  // Como estimar no próximo ano e frequências
+  CONTINUOUS_VARIABLE: "Pela média dos gastos",
+  FIXED_CONTRACT: "Valor fixo do contrato",
+  ANNUAL_PERIODIC: "Conta anual em mês fixo",
+  SEASONAL: "Meses específicos (Sazonal)",
   NO_HISTORY: "Sem histórico",
-  LIMITED_COMMITMENT: "Compromisso limitado",
+  LIMITED_COMMITMENT: "Financiamento / Parcelamento",
   DAILY: "Diária",
   WEEKLY: "Semanal",
   BIWEEKLY_14D: "Quinzenal (a cada 14 dias)",
@@ -255,37 +255,37 @@ const ENUM_VALUE_LABELS: Record<string, string> = {
   END_OF_MONTH: "Até o fim do mês",
   NEXT_30_DAYS: "Próximos 30 dias",
   // Reservas financeiras
-  CONTRIBUTION: "Aporte na reserva",
-  RETURN_TO_FREE: "Devolução ao saldo livre",
-  EXPENSE_UTILIZATION: "Utilização em despesa",
-  INVOICE_UTILIZATION: "Quitação de fatura de cartão",
-  REVERSAL: "Estorno de movimentação",
-  VIRTUAL: "Aporte virtual (saldo existente)",
+  CONTRIBUTION: "Guardar na reserva (Aporte)",
+  RETURN_TO_FREE: "Retirar para o Saldo Livre (Resgate)",
+  EXPENSE_UTILIZATION: "Pagamento de despesa com reserva",
+  INVOICE_UTILIZATION: "Quitação de fatura com reserva",
+  REVERSAL: "Pagamento desfeito (Estorno)",
+  VIRTUAL: "Separar do Saldo Livre (mesma conta)",
   TRANSFER: "Transferência bancária",
   // Cartões de crédito e faturas (Etapa 5)
   BLOCKED: "Bloqueado para novas compras",
   OPEN: "Aberta",
   PARTIALLY_PAID: "Parcialmente paga",
-  ROLLED_OVER: "Rolada para próxima fatura",
+  ROLLED_OVER: "Saldo jogado para próxima fatura",
   PAID: "Paga",
   FULL: "Integral",
   PARTIAL: "Parcial",
   ADVANCE: "Antecipado",
   INVOICE_PAYMENT: "Pagamento de fatura",
   PURCHASE_INSTALLMENT: "Parcela de compra",
-  FX_ADJUSTMENT: "Ajuste cambial",
-  ROLLOVER_PRINCIPAL: "Principal rolado da fatura anterior",
-  ROLLOVER_CHARGE: "Encargos de rolagem",
+  FX_ADJUSTMENT: "Acerto cambial",
+  ROLLOVER_PRINCIPAL: "Saldo jogado da fatura anterior",
+  ROLLOVER_CHARGE: "Juros e encargos da rolagem",
   REFUND: "Estorno / Reembolso",
   ANTICIPATION_DISCOUNT: "Desconto por antecipação",
   CREDIT_CARRYOVER: "Saldo credor da fatura anterior",
   CREDIT_CARRYOVER_TRANSFER: "Crédito transferido para próxima fatura",
   // Inteligência Financeira & Centros de Custo (Etapa 6)
-  DRE: "DRE Gerencial Operacional",
-  CASH_FLOW_REALIZED: "Fluxo de Caixa Realizado",
-  CASH_FLOW_PROJECTED: "Fluxo de Caixa Projetado",
-  YOY: "Comparativo Anual (YoY)",
-  CONSOLIDATED: "Consolidador Multi-Contexto",
+  DRE: "Resultado do Período (DRE)",
+  CASH_FLOW_REALIZED: "Entradas e Saídas Bancárias (Realizado)",
+  CASH_FLOW_PROJECTED: "Entradas e Saídas Bancárias (Projetado)",
+  YOY: "Comparativo Anual",
+  CONSOLIDATED: "Visão Consolidada (Todos os Perfis)",
   CSV: "Planilha CSV (Padrão Brasileiro)",
   PDF: "PDF Executivo / Impressão",
   GROSS_REVENUE: "Receita Bruta",
@@ -382,7 +382,7 @@ function formatAuditValue(
   }
   if (key === "contextGrants" && Array.isArray(val)) {
     return `${val.length} ${
-      val.length === 1 ? "contexto autorizado" : "contextos autorizados"
+      val.length === 1 ? "perfil autorizado" : "perfis autorizados"
     }`;
   }
   if (typeof val === "boolean") {
@@ -482,7 +482,7 @@ export function AuditLogPage() {
 
   function resolveContextName(id: string | null): string {
     if (!id) return "Organização";
-    return contexts.find((c) => c.id === id)?.name ?? "Contexto";
+    return contexts.find((c) => c.id === id)?.name ?? "Perfil";
   }
 
   return (
@@ -511,7 +511,7 @@ export function AuditLogPage() {
             htmlFor="aud-ctx"
             className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
           >
-            Contexto
+            Perfil Financeiro
           </label>
           <select
             id="aud-ctx"
@@ -522,7 +522,7 @@ export function AuditLogPage() {
             }}
             className="ledger-input h-8 text-[12px]"
           >
-            <option value="">Todos os contextos</option>
+            <option value="">Todos os perfis</option>
             {contexts.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -553,8 +553,8 @@ export function AuditLogPage() {
               Divergências de despesas percentuais
             </option>
             <option value="recurrence_rule">Regras de recorrência</option>
-            <option value="annual_cycle">Ciclos anuais</option>
-            <option value="financial_commitment">Compromissos limitados</option>
+            <option value="annual_cycle">Planejamento anual</option>
+            <option value="financial_commitment">Financiamentos &amp; parcelamentos</option>
             <option value="financial_reserve">Reservas financeiras</option>
             <option value="reserve_movement">Movimentos de reservas</option>
             <option value="reserve_schedule">Cronogramas de reservas</option>
@@ -563,12 +563,12 @@ export function AuditLogPage() {
             <option value="credit_card_invoice">Faturas de cartão</option>
             <option value="credit_card_invoice_item">Itens de fatura</option>
             <option value="credit_card_payment">Pagamentos de fatura</option>
-            <option value="what_if_simulation">Simulações What-If</option>
+            <option value="what_if_simulation">Simulações (E se...?)</option>
             <option value="entry_attachment">Comprovantes</option>
             <option value="transfer">Transferências</option>
-            <option value="bank_reconciliation">Conciliações</option>
-            <option value="financial_account">Contas financeiras</option>
-            <option value="financial_context">Contextos financeiros</option>
+            <option value="bank_reconciliation">Conferências de saldo</option>
+            <option value="financial_account">Contas &amp; bancos</option>
+            <option value="financial_context">Perfis financeiros</option>
             <option value="category">Categorias</option>
             <option value="cost_center">Centros de custo</option>
             <option value="financial_report">Relatórios executivos</option>
@@ -602,7 +602,7 @@ export function AuditLogPage() {
                     Data e hora
                   </th>
                   <th className="py-2 px-3 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-secondary)]">
-                    Contexto
+                    Perfil Financeiro
                   </th>
                   <th className="py-2 px-3 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-secondary)]">
                     Área

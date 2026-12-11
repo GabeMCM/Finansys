@@ -15,39 +15,39 @@ export interface HelpSectionMeta {
 export const HELP_SECTIONS: readonly HelpSectionMeta[] = [
   {
     id: "entries",
-    title: "Lançamentos, Liquidação & Conciliação",
+    title: "Lançamentos, Pagamentos & Conferência",
     description:
-      "Competência vs. caixa, estágios Previsto e Pendente, estornos e conferência bancária.",
+      "Mês de referência (DRE) vs. movimentação bancária, tipos de previsão, estornos e conferência de saldo.",
   },
   {
     id: "cards",
     title: "Cartões de Crédito, Faturas & Rolagem",
     description:
-      "Compras parceladas ou internacionais, vencimento no DRE, pagamento parcial, rolagem e antecipação.",
+      "Compras parceladas ou internacionais, vencimento no Resultado (DRE), pagamento parcial e rolagem.",
   },
   {
     id: "planning",
-    title: "Recorrências, Compromissos & Ciclos Anuais",
+    title: "Recorrências, Financiamentos & Planejamento Anual",
     description:
-      "Natureza orçamentária, edições em série, parcelamentos longos e planejamento anual.",
+      "Como estimar no próximo ano, edições em série, financiamentos parcelados e planejamento anual.",
   },
   {
     id: "reserves",
     title: "Reservas Financeiras",
     description:
-      "Separação de metas sem dupla contagem no DRE nem redução duplicada do Saldo Livre.",
+      "Guardar e retirar metas sem dupla contagem no Resultado (DRE) nem redução duplicada do Saldo Livre.",
   },
   {
     id: "categories",
-    title: "Contextos, Categorias & Centros de Custo",
+    title: "Perfis, Categorias & Centros de Custo",
     description:
-      "Isolamento patrimonial, árvore de 2 níveis no DRE, mesclagem segura e tetos por área.",
+      "Separação entre perfis, árvore de 2 níveis, mesclagem segura e tetos por área.",
   },
   {
     id: "governance",
     title: "Equipe, Perfil, Segurança & Moedas",
     description:
-      "Acesso sem envio de e-mails, códigos pessoais de recuperação, fuso, horizonte e câmbio.",
+      "Acesso sem envio de e-mails, códigos pessoais de recuperação, fuso, prazo do Saldo Livre e câmbio.",
   },
 ] as const;
 
@@ -87,7 +87,7 @@ export type HelpTopicId =
   | "entryAction.account"
   | "entryAction.settlementDate"
   | "entryAction.auditReason"
-  // A3 - Contas & Conciliação (6)
+  // A3 - Contas & Conferência de Saldo (6)
   | "account.type"
   | "account.initialBalanceAndDate"
   | "account.isLiquid"
@@ -126,7 +126,7 @@ export type HelpTopicId =
   | "reserveContribution.mode"
   | "reserveRedemption.purpose"
   | "reserveRedemption.mixedPayment"
-  // B1 - Contextos Financeiros (2)
+  // B1 - Perfis Financeiros (2)
   | "context.nameAndType"
   | "context.defaultCurrency"
   // B2 - Categorias & Subcategorias (7)
@@ -172,29 +172,29 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     screen: "Lançamento Rápido",
     title: "Tipo de lançamento",
     whatIs:
-      "Define se o registro é um gasto (Despesa), uma entrada de dinheiro (Receita) ou uma movimentação entre contas suas (Transferência).",
+      "Define se o registro é um gasto (Despesa), uma entrada de dinheiro (Receita) ou uma troca entre contas suas (Transferência).",
     impact:
-      "Receitas e despesas entram no resultado do DRE; transferências são sempre neutras e não contam como gasto nem ganho.",
+      "Receitas e despesas entram no Resultado (DRE); transferências apenas movem dinheiro entre contas e não alteram lucro nem gastos.",
   },
   "entry.consolidatedTargetContext": {
     id: "entry.consolidatedTargetContext",
     section: "entries",
     screen: "Lançamento Rápido",
-    title: "Contexto financeiro destino",
+    title: "Perfil financeiro destino",
     whatIs:
-      "Quando você inicia uma Receita ou Despesa na Visão Consolidada (ou tem mais de um contexto), escolhe em qual contexto/empresa o lançamento será registrado.",
+      "Quando você inicia uma Receita ou Despesa na Visão Consolidada (ou tem mais de um perfil), escolhe em qual perfil ou empresa o lançamento será registrado.",
     impact:
-      "Define quais contas, categorias e orçamento mensal receberão este lançamento e em qual DRE contextual ele aparecerá.",
+      "Define quais contas, categorias e orçamento mensal receberão este lançamento e em qual perfil ele aparecerá.",
   },
   "entry.transferTargetContext": {
     id: "entry.transferTargetContext",
     section: "entries",
     screen: "Lançamento Rápido",
-    title: "Contexto financeiro destino (Transferência)",
+    title: "Transferência entre Perfis",
     whatIs:
-      "Permite enviar dinheiro para uma conta de outro contexto seu (ex.: da Empresa para Pessoal).",
+      "Permite enviar dinheiro para uma conta de outro perfil financeiro seu (ex.: da Empresa para o Perfil Pessoal).",
     impact:
-      "Exige descrição obrigatória para rastreabilidade e continua neutro na Visão Consolidada da organização.",
+      "Exige descrição obrigatória para rastreabilidade e continua neutra na Visão Consolidada (não altera lucro nem gastos).",
   },
   "entry.amountMode": {
     id: "entry.amountMode",
@@ -233,7 +233,7 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     title: "Valor / Valor pago agora",
     whatIs: "Valor monetário do lançamento na moeda da conta.",
     impact:
-      "Se já estiver marcado como liquidado, este valor altera imediatamente o saldo real da conta no extrato bancário.",
+      "Se marcado como Sim, já paguei / já recebi, este valor altera imediatamente o saldo real da conta no extrato do banco.",
   },
   "entry.fxConverter": {
     id: "entry.fxConverter",
@@ -249,31 +249,31 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     id: "entry.settledNow",
     section: "entries",
     screen: "Lançamento Rápido",
-    title: "Já liquidado agora?",
+    title: "Já foi pago? / Já recebeu?",
     whatIs:
-      "Marque quando o dinheiro já entrou ou saiu efetivamente da sua conta hoje ou em data passada.",
+      "Escolha Sim, já paguei (ou Sim, já recebi) quando o dinheiro já entrou ou saiu da conta; escolha Ainda vou pagar / receber para agendar uma conta futura.",
     impact:
-      "Se marcado, movimenta o saldo bancário real na hora; se desmarcado, fica apenas como conta a pagar ou receber em aberto.",
+      "Se já foi pago ou recebido, atualiza o saldo bancário na hora; caso contrário, fica apenas como conta em aberto no planejamento.",
   },
   "entry.initialStatus": {
     id: "entry.initialStatus",
     section: "entries",
     screen: "Lançamento Rápido",
-    title: "Estágio (Pendente ou Previsto)",
+    title: "Tipo de previsão (Confirmada vs. Futura)",
     whatIs:
-      "Pendente é uma conta confirmada; Previsto é apenas uma estimativa futura no planejamento.",
+      "Conta confirmada é uma obrigação real a pagar ou receber; Apenas previsão futura é uma estimativa opcional no orçamento.",
     impact:
-      "Contas Pendentes dentro do seu horizonte já comprometem seu Saldo Livre de curto prazo; Previstas ainda não travam o Saldo Livre de hoje.",
+      "Contas confirmadas dentro do seu prazo já descontam do Saldo Livre de hoje; previsões futuras apenas orientam o planejamento.",
   },
   "entry.account": {
     id: "entry.account",
     section: "entries",
     screen: "Lançamento Rápido",
-    title: "Conta prevista / Conta movimentada",
+    title: "Conta / Banco de saída ou entrada",
     whatIs:
-      "Conta financeira onde a entrada ou saída ocorreu (ou deverá ocorrer no futuro).",
+      "Conta bancária, carteira digital ou dinheiro de onde o valor saiu/entrou (ou de onde deverá sair/entrar quando for pago ou recebido).",
     impact:
-      "Enquanto o lançamento não for liquidado, a Conta prevista serve apenas de planejamento e não altera o saldo bancário real.",
+      "Enquanto estiver marcado como Ainda vou pagar/receber, a conta prevista serve apenas de planejamento e não altera o saldo bancário real.",
   },
   "entry.useReserve": {
     id: "entry.useReserve",
@@ -283,37 +283,37 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     whatIs:
       "Vincula o pagamento desta despesa ao dinheiro que você já havia separado em uma reserva (ex.: reserva de IPTU ou Viagem).",
     impact:
-      "Baixa a reserva junto com a conta bancária para que o gasto entre no DRE uma única vez e não reduza seu Saldo Livre em dobro.",
+      "Abate a reserva junto com a conta bancária para que o gasto entre no Resultado (DRE) uma única vez e não reduza seu Saldo Livre em dobro.",
   },
   "entry.distinctPlannedAmount": {
     id: "entry.distinctPlannedAmount",
     section: "entries",
     screen: "Lançamento Rápido",
-    title: "Valor planejado original",
+    title: "Valor previsto original",
     whatIs:
       "Mantém registrado o quanto você havia previsto gastar antes do pagamento efetivo (ex.: previu R$ 200 e pagou R$ 240).",
     impact:
-      "Preserva o comparativo fiel de Planejado vs. Realizado sem apagar o orçamento original.",
+      "Preserva o comparativo fiel de Previsto vs. Pago/Recebido sem apagar o orçamento original.",
   },
   "entry.competenceDate": {
     id: "entry.competenceDate",
     section: "entries",
     screen: "Lançamento Rápido",
-    title: "Data de competência",
+    title: "Mês de referência (Resultado / DRE)",
     whatIs:
       "Mês ou data a que essa receita ou despesa pertence economicamente (ex.: energia consumida em outubro, mesmo paga em novembro).",
     impact:
-      "Define em qual mês o valor aparece no DRE Gerencial e nos Ciclos Anuais.",
+      "Define em qual mês o valor aparece no Resultado do Período (DRE) e no Planejamento Anual.",
   },
   "entry.dueDateOrSettlementDate": {
     id: "entry.dueDateOrSettlementDate",
     section: "entries",
     screen: "Lançamento Rápido",
-    title: "Data de vencimento / Data da liquidação",
+    title: "Data de vencimento / Data do pagamento ou recebimento",
     whatIs:
-      "Quando em aberto, é o dia limite para pagar/receber; quando já pago, é o dia exato em que o dinheiro mexeu no banco.",
+      "Quando em aberto, é o dia limite para pagar/receber; quando já pago ou recebido, é o dia exato em que o dinheiro mexeu no banco.",
     impact:
-      "Rege o Fluxo de Caixa e o Saldo Comprometido, além de marcar a conta como Atrasada se passar do vencimento sem quitação.",
+      "Rege as Entradas e Saídas Bancárias e o Saldo Comprometido, além de marcar a conta como Atrasada se passar do vencimento sem pagamento.",
   },
   "entry.categorySubcategory": {
     id: "entry.categorySubcategory",
@@ -323,7 +323,7 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     whatIs:
       "Agrupamento do gasto ou ganho (ex.: Moradia > Energia Elétrica). Você pode criar uma nova na hora clicando em + Nova.",
     impact:
-      "Organiza os gráficos do Dashboard, o orçamento anual e a posição nas linhas do DRE Gerencial.",
+      "Organiza os gráficos do Painel, o orçamento anual e a posição nas linhas do Resultado (DRE).",
   },
   "entry.costCenter": {
     id: "entry.costCenter",
@@ -331,7 +331,7 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     screen: "Lançamento Rápido",
     title: "Centro de custo (opcional)",
     whatIs:
-      "Classificação extra para separar projetos, departamentos ou dependentes dentro do mesmo contexto (ex.: Obra Centro, Comercial).",
+      "Classificação extra para separar projetos, departamentos ou dependentes dentro do mesmo perfil (ex.: Obra Centro, Comercial).",
     impact:
       "Permite filtrar relatórios e acompanhar o consumo frente ao teto mensal configurado por centro de custo.",
   },
@@ -353,101 +353,101 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     whatIs:
       "Anexo opcional (PDF ou imagem até 10 MB) vinculado ao lançamento.",
     impact:
-      "Fica armazenado com segurança para conferência rápida no detalhe do lançamento e auditoria futura.",
+      "Fica armazenado com segurança para conferência rápida nos detalhes do lançamento e auditoria futura.",
   },
   "entry.closedCycleOverrideReason": {
     id: "entry.closedCycleOverrideReason",
     section: "entries",
-    screen: "Lançamentos e Conciliação",
-    title: "Justificativa da intervenção em ciclo fechado",
+    screen: "Lançamentos e Conferência",
+    title: "Motivo para alterar um ano já encerrado",
     whatIs:
-      "Motivo obrigatório ao alterar ou lançar movimentação pertencente a um ano cujo Ciclo Anual já foi encerrado.",
+      "Justificativa obrigatória ao alterar ou lançar movimentação em um mês pertencente a um planejamento anual já encerrado.",
     impact:
-      "Preserva a transparência na trilha de auditoria e sinaliza o ajuste posterior sem apagar o retrato original de fechamento.",
+      "Preserva a transparência na trilha de auditoria e sinaliza o ajuste posterior sem apagar o retrato original do fechamento.",
   },
 
   // =========================================================================
-  // A2. Liquidação, Estorno e Cancelamento (EntryActionModals)
+  // A2. Pagamento, Estorno e Cancelamento (EntryActionModals)
   // =========================================================================
   "entryAction.settlementMode": {
     id: "entryAction.settlementMode",
     section: "entries",
-    screen: "Quitar / Liquidar",
-    title: "Modo de liquidação",
+    screen: "Pagar / Receber",
+    title: "Quitação total vs. Pagamento parcial",
     whatIs:
-      "Quitação final encerra toda a obrigação mesmo que tenha pago com desconto ou acréscimo; Liquidação parcial abate apenas o valor pago agora.",
+      "Quitar conta totalmente encerra o lançamento com o valor pago/recebido agora (com desconto ou diferença); Pagar só uma parte abate apenas este valor.",
     impact:
-      "Na quitação parcial, a diferença restante continua em aberto para você quitar em outra data.",
+      "No pagamento ou recebimento parcial, a diferença restante continua em aberto para você pagar em outra data.",
   },
   "entryAction.account": {
     id: "entryAction.account",
     section: "entries",
-    screen: "Quitar / Liquidar",
-    title: "Conta financeira",
+    screen: "Pagar / Receber",
+    title: "Conta / Banco movimentado",
     whatIs:
       "Conta bancária ou carteira de onde o dinheiro efetivamente saiu ou onde entrou nesta operação.",
     impact:
-      "Gera o lançamento real no extrato bancário e atualiza o saldo derivado na data informada.",
+      "Gera a movimentação real no extrato do banco e atualiza o saldo na data informada.",
   },
   "entryAction.settlementDate": {
     id: "entryAction.settlementDate",
     section: "entries",
-    screen: "Quitar / Liquidar",
-    title: "Data da liquidação",
+    screen: "Pagar / Receber",
+    title: "Data do pagamento / recebimento",
     whatIs:
       "Data real em que o pagamento ou recebimento aconteceu no banco.",
     impact:
-      "Determina o dia exato no extrato da conta e no Fluxo de Caixa Realizado.",
+      "Determina o dia exato no extrato da conta e nas Entradas e Saídas Bancárias.",
   },
   "entryAction.auditReason": {
     id: "entryAction.auditReason",
     section: "entries",
-    screen: "Estorno e Cancelamento",
+    screen: "Desfazer pagamento (Estorno) e Cancelamento",
     title: "Justificativa auditável",
     whatIs:
-      "Explicação obrigatória do motivo do estorno ou cancelamento da movimentação.",
+      "Explicação obrigatória do motivo de desfazer o pagamento (estorno) ou cancelar o lançamento.",
     impact:
-      "Como registros financeiros reais nunca são apagados silenciosamente, cria um estorno inverso rastreável no extrato e na auditoria.",
+      "Como registros bancários reais nunca são apagados silenciosamente, cria um estorno inverso rastreável no extrato e na auditoria.",
   },
 
   // =========================================================================
-  // A3. Contas Bancárias e Conciliação (AccountsPage & ReconciliationPage)
+  // A3. Contas & Bancos e Conferência de Saldo
   // =========================================================================
   "account.type": {
     id: "account.type",
     section: "entries",
-    screen: "Contas Bancárias",
+    screen: "Contas & Bancos",
     title: "Tipo de conta",
     whatIs:
       "Classifica onde o dinheiro está guardado (Conta corrente, Poupança, Carteira digital, Dinheiro físico ou Investimentos).",
     impact:
-      "Ajuda a organizar seus saldos por finalidade e sugere o comportamento padrão de liquidez.",
+      "Ajuda a organizar seus saldos por finalidade e sugere se o dinheiro está disponível na hora.",
   },
   "account.initialBalanceAndDate": {
     id: "account.initialBalanceAndDate",
     section: "entries",
-    screen: "Contas Bancárias",
+    screen: "Contas & Bancos",
     title: "Saldo inicial e Data do saldo inicial",
     whatIs:
       "Quanto existia na conta no dia em que você começou a controlá-la neste sistema.",
     impact:
-      "Todo o saldo atual derivado da conta é calculado somando e subtraindo movimentações confirmadas a partir deste marco.",
+      "Todo o saldo atual da conta é calculado somando e subtraindo movimentações confirmadas a partir deste marco.",
   },
   "account.isLiquid": {
     id: "account.isLiquid",
     section: "entries",
-    screen: "Contas Bancárias",
-    title: "Conta de liquidez imediata",
+    screen: "Contas & Bancos",
+    title: "Dinheiro disponível para uso imediato",
     whatIs:
-      "Indica se o dinheiro dessa conta pode ser resgatado e usado a qualquer momento (como conta corrente/poupança) ou possui carência/bloqueio.",
+      "Indica se o dinheiro dessa conta pode ser usado a qualquer momento (Disponível na hora) ou possui carência/bloqueio (Aplicado / Com carência).",
     impact:
-      "Compõe o cálculo do Saldo Livre e a verificação automática de cobertura das reservas (alerta de Reserva Descoberta).",
+      "Compõe o cálculo do Saldo Livre e a verificação automática de cobertura das suas reservas acumuladas.",
   },
   "reconciliation.referenceDate": {
     id: "reconciliation.referenceDate",
     section: "entries",
-    screen: "Conciliação Bancária",
-    title: "Data de referência da conferência",
+    screen: "Conferir Saldo com o Banco",
+    title: "Data do extrato bancário",
     whatIs:
       "Dia do extrato bancário real que você está conferindo.",
     impact:
@@ -456,22 +456,22 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
   "reconciliation.impactMode": {
     id: "reconciliation.impactMode",
     section: "entries",
-    screen: "Conciliação Bancária",
-    title: "Modo de impacto do ajuste",
+    screen: "Conferir Saldo com o Banco",
+    title: "Como classificar a diferença encontrada",
     whatIs:
-      "Define como eventual diferença entre o banco e o sistema será classificada contabilmente.",
+      "Define se a diferença encontrada com o banco deve entrar no resultado do mês ou apenas acertar o saldo antigo.",
     impact:
-      "Movimentação Operacional lança a diferença no DRE do mês (ideal para tarifas, IOF ou rendimentos esquecidos); Ajuste Patrimonial Neutro acerta apenas o saldo bancário sem distorcer receitas ou despesas.",
+      "Contar como receita ou despesa do mês entra no Resultado (DRE) — ideal para tarifas ou rendimentos esquecidos; Apenas acertar o saldo antigo corrige o banco sem distorcer seus gastos ou ganhos.",
   },
   "reconciliation.justification": {
     id: "reconciliation.justification",
     section: "entries",
-    screen: "Conciliação Bancária",
+    screen: "Conferir Saldo com o Banco",
     title: "Justificativa para auditoria",
     whatIs:
       "Registro obrigatório explicando o motivo da diferença encontrada entre o sistema e o banco (ex.: Tarifa bancária não lançada).",
     impact:
-      "Garante histórico transparente de todo acerto de saldo na trilha imutável de auditoria.",
+      "Garante histórico transparente de todo acerto de saldo na trilha de auditoria.",
   },
 
   // =========================================================================
@@ -484,7 +484,7 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     title: "Data da compra",
     whatIs: "Dia em que a compra foi passada no cartão de crédito.",
     impact:
-      "O sistema compara com o dia de fechamento do cartão para sugerir automaticamente em qual fatura a compra entra.",
+      "O sistema compara com o dia de fechamento do cartão para sugerir automaticamente em qual fatura a compra será cobrada.",
   },
   "cardPurchase.internationalFx": {
     id: "cardPurchase.internationalFx",
@@ -494,7 +494,7 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     whatIs:
       "Para compras internacionais, informe o valor na moeda estrangeira (ex.: USD ou EUR).",
     impact:
-      "Converte pela cotação oficial do dia como estimativa inicial; depois você pode conciliar pelo valor exato em reais cobrado na fatura.",
+      "Converte pela cotação oficial do dia como estimativa inicial; depois você pode acertar pelo valor final em reais cobrado na fatura.",
   },
   "cardPurchase.installments": {
     id: "cardPurchase.installments",
@@ -509,20 +509,20 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     id: "cardPurchase.targetInvoice",
     section: "cards",
     screen: "Compra no Cartão",
-    title: "Fatura alvo",
+    title: "Cobrar em qual fatura?",
     whatIs:
       "Fatura mensal sugerida pelo fechamento do cartão (editável caso o banco tenha lançado no mês anterior ou seguinte).",
     impact:
-      "Define o mês de vencimento da fatura — e é exatamente no mês do vencimento que a compra entra no seu DRE Gerencial.",
+      "Define o mês de vencimento da fatura — e é exatamente no mês do vencimento que a compra entra no seu Resultado (DRE).",
   },
   "payInvoice.account": {
     id: "payInvoice.account",
     section: "cards",
     screen: "Pagar / Rolar Fatura",
-    title: "Conta bancária debitada",
-    whatIs: "Conta financeira de onde sairá o pagamento da fatura.",
+    title: "Conta / Banco de saída",
+    whatIs: "Conta bancária de onde sairá o pagamento da fatura.",
     impact:
-      "Reduz o saldo bancário da conta e recompõe o limite do cartão, sem lançar uma segunda despesa no DRE.",
+      "Reduz o saldo bancário da conta e recompõe o limite do cartão, sem lançar uma segunda despesa no Resultado (DRE).",
   },
   "payInvoice.useReserve": {
     id: "payInvoice.useReserve",
@@ -532,17 +532,17 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     whatIs:
       "Permite usar dinheiro separado em uma reserva para abater ou quitar esta fatura.",
     impact:
-      "Baixa a reserva e a conta bancária em conjunto sem penalizar duplamente seu Saldo Livre nem duplicar despesa no DRE.",
+      "Abate a reserva e a conta bancária em conjunto sem penalizar duplamente seu Saldo Livre nem duplicar despesa no Resultado (DRE).",
   },
   "payInvoice.partialVsRollover": {
     id: "payInvoice.partialVsRollover",
     section: "cards",
     screen: "Pagar / Rolar Fatura",
-    title: "Deixar Parcialmente Paga vs. Rolar Saldo",
+    title: "Deixar Parcialmente Paga vs. Jogar saldo para o próximo mês",
     whatIs:
-      "Parcialmente Paga mantém o restante em aberto ainda neste ciclo; Rolar saldo transfere o restante não pago para a fatura do mês seguinte.",
+      "Parcialmente Paga mantém o restante em aberto ainda neste mês; Jogar saldo restante para o próximo mês (Rolagem) transfere o valor não pago para a fatura seguinte.",
     impact:
-      "A rolagem transfere o saldo sem duplicar as compras originais no DRE e sugere os encargos financeiros editáveis na próxima fatura.",
+      "A rolagem transfere o saldo sem duplicar as compras originais no Resultado (DRE) e sugere os juros e IOF editáveis na próxima fatura.",
   },
   "payInvoice.rolloverCharges": {
     id: "payInvoice.rolloverCharges",
@@ -550,29 +550,29 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     screen: "Pagar / Rolar Fatura",
     title: "Encargos da rolagem (Juros, Multa, IOF)",
     whatIs:
-      "Sugestão calculada com as taxas do cartão sobre o saldo rolado — você pode editar livremente cada campo para bater com a fatura real.",
+      "Sugestão calculada com as taxas do cartão sobre o saldo jogado para o próximo mês — você pode editar livremente cada campo para bater com a fatura real.",
     impact:
-      "Apenas estes novos encargos entram como despesa financeira no DRE da fatura seguinte.",
+      "Apenas estes novos encargos entram como despesa financeira no Resultado (DRE) da fatura seguinte.",
   },
   "fxReconcile.finalAmount": {
     id: "fxReconcile.finalAmount",
     section: "cards",
-    screen: "Conferência Cambial da Fatura",
+    screen: "Acertar Valor Final em Moeda Estrangeira",
     title: "Valor final cobrado na fatura",
     whatIs:
       "Valor exato em reais (já incluindo dólar do fechamento, spread e IOF) cobrado pelo seu banco nas compras internacionais.",
     impact:
-      "Gera um ajuste cambial transparente na fatura mantendo preservado o registro original na moeda estrangeira.",
+      "Gera um acerto cambial transparente na fatura mantendo preservado o registro original na moeda estrangeira.",
   },
   "anticipate.targetAndDiscount": {
     id: "anticipate.targetAndDiscount",
     section: "cards",
     screen: "Antecipar Parcelas",
-    title: "Fatura alvo & Desconto por antecipação",
+    title: "Cobrar em qual fatura & Desconto por antecipação",
     whatIs:
       "Move parcelas futuras selecionadas para uma fatura aberta próxima aplicando eventual desconto negociado com o emissor.",
     impact:
-      "Reduz o valor final a pagar, libera imediatamente o valor economizado no limite e ajusta o DRE líquido para o vencimento da fatura escolhida.",
+      "Reduz o valor final a pagar, libera imediatamente o valor economizado no limite e ajusta o Resultado (DRE) para o vencimento da fatura escolhida.",
   },
   "refund.fullVsPartial": {
     id: "refund.fullVsPartial",
@@ -588,15 +588,15 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     id: "refund.creditCategory",
     section: "cards",
     screen: "Crédito / Cashback na Fatura",
-    title: "Categoria redutora no DRE",
+    title: "Categoria redutora no Resultado (DRE)",
     whatIs:
       "Categoria de despesa onde esse reembolso, estorno avulso ou cashback será abatido.",
     impact:
-      "Reduz o gasto apurado nessa categoria no DRE referente ao mês de vencimento da fatura.",
+      "Reduz o gasto apurado nessa categoria no Resultado (DRE) referente ao mês de vencimento da fatura.",
   },
 
   // =========================================================================
-  // A5. Planejamento: Recorrências, Escopos, Compromissos e Ciclos Anuais
+  // A5. Planejamento: Recorrências, Financiamentos e Planejamento Anual
   // =========================================================================
   "recurrence.entryKind": {
     id: "recurrence.entryKind",
@@ -604,19 +604,19 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     screen: "Regra de Recorrência",
     title: "Tipo da recorrência",
     whatIs:
-      "Define se a regra automática gera despesas, receitas ou aportes programados em reservas.",
+      "Define se a regra automática gera despesas, receitas ou depósitos programados em reservas.",
     impact:
-      "Receitas e despesas alimentam os demonstrativos operacionais; aportes programados planejam poupança sem contar como despesa no DRE.",
+      "Receitas e despesas alimentam os demonstrativos operacionais; depósitos programados em reservas planejam poupança sem contar como despesa no DRE.",
   },
   "recurrence.accountNature": {
     id: "recurrence.accountNature",
     section: "planning",
     screen: "Regra de Recorrência",
-    title: "Natureza orçamentária",
+    title: "Como estimar no próximo ano",
     whatIs:
-      "Informa o padrão de comportamento da conta ao longo do ano (Variável Contínua, Fixa Contratual, Anual/Periódica ou Sazonal).",
+      "Indica como o sistema deve sugerir o orçamento desta conta na virada do ano (Pela média dos gastos, Valor fixo do contrato, Conta anual em mês fixo ou Meses específicos).",
     impact:
-      "Orienta como o sistema sugere o orçamento do ano seguinte no fechamento anual: média realizada, último valor vigente, mês exato anual (ex.: IPTU) ou meses sazonais (ex.: 13º).",
+      "Garante previsões realistas ao montar o planejamento do próximo ano sem depender de lançamentos manuais um a um.",
   },
   "recurrence.frequencyBiweekly": {
     id: "recurrence.frequencyBiweekly",
@@ -632,20 +632,20 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     id: "recurrence.expectedAccount",
     section: "planning",
     screen: "Regra de Recorrência",
-    title: "Conta prevista (opcional)",
-    whatIs: "Conta financeira padrão sugerida nas ocorrências geradas.",
+    title: "Conta / Banco previsto (opcional)",
+    whatIs: "Conta bancária padrão sugerida nas ocorrências geradas.",
     impact:
-      "Facilita a organização futura sem debitar o banco antes da liquidação real de cada mês.",
+      "Facilita a organização futura sem debitar o banco antes do pagamento ou recebimento real de cada mês.",
   },
   "recurrence.nominalDayShortMonth": {
     id: "recurrence.nominalDayShortMonth",
     section: "planning",
     screen: "Regra de Recorrência",
-    title: "Dia nominal & Meses curtos (29/30/31)",
+    title: "Dia padrão de vencimento & Meses menores (fev/30 dias)",
     whatIs:
-      "Dia de referência do vencimento. Para dias 29, 30 ou 31 em meses curtos como fevereiro ou abril, escolha Último dia corrido ou Último dia útil.",
+      "Dia de referência do vencimento. Para dias 29, 30 ou 31 quando o mês for menor (como fevereiro ou abril), escolha Último dia corrido ou Último dia útil.",
     impact:
-      "O ajuste vale só para o mês curto e retorna automaticamente ao dia original (ex.: dia 31) nos meses seguintes.",
+      "O ajuste vale só para o mês menor e retorna automaticamente ao dia original (ex.: dia 31) nos meses seguintes.",
   },
   "recurrence.weekendPolicy": {
     id: "recurrence.weekendPolicy",
@@ -655,7 +655,7 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     whatIs:
       "Define se vencimentos em fim de semana mantêm o dia original, antecipam para sexta-feira ou postergam para segunda-feira.",
     impact:
-      "Alinha as datas projetadas no Fluxo de Caixa ao comportamento real de pagamento ou recebimento bancário.",
+      "Alinha as datas projetadas nas Entradas e Saídas Bancárias ao comportamento real do seu banco.",
   },
   "recurrence.dateRange": {
     id: "recurrence.dateRange",
@@ -670,17 +670,17 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
   "scopeEdit.scope": {
     id: "scopeEdit.scope",
     section: "planning",
-    screen: "Edição em Escopo de Ocorrência",
-    title: "Escopo da alteração",
+    screen: "Edição em Série da Recorrência",
+    title: "Alcance da alteração",
     whatIs:
       "Escolha entre alterar Apenas esta ocorrência, Esta e as próximas em aberto ou Toda a regra.",
     impact:
-      "Lançamentos já pagos ou realizados nunca são alterados silenciosamente por edições em série.",
+      "Lançamentos já pagos ou recebidos nunca são alterados silenciosamente por edições em série.",
   },
   "scopeEdit.overwriteOverrides": {
     id: "scopeEdit.overwriteOverrides",
     section: "planning",
-    screen: "Edição em Escopo de Ocorrência",
+    screen: "Edição em Série da Recorrência",
     title: "Sobrescrever ajustes manuais futuros",
     whatIs:
       "Indica se a alteração em lote deve substituir também meses futuros que você já havia editado pontualmente antes.",
@@ -690,26 +690,26 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
   "commitment.typeAndDirection": {
     id: "commitment.typeAndDirection",
     section: "planning",
-    screen: "Compromisso Limitado",
-    title: "Modalidade & Direção",
+    screen: "Financiamentos & Parcelamentos",
+    title: "Modalidade & Tipo (A pagar / A receber)",
     whatIs:
-      "Classifica parcelamentos fora do cartão (Financiamento, Empréstimo, Consórcio, Contrato ou Seguro) como A pagar ou A receber.",
+      "Classifica parcelamentos fora do cartão (Financiamento, Empréstimo, Consórcio, Contrato ou Seguro) como Tenho a pagar ou Tenho a receber.",
     impact:
-      "Compromissos limitados atravessam viradas de ano preservando todas as parcelas restantes sem recriação por média.",
+      "Financiamentos e parcelamentos atravessam viradas de ano preservando todas as parcelas restantes sem recriação por média.",
   },
   "annualCycle.yearAndStatus": {
     id: "annualCycle.yearAndStatus",
     section: "planning",
-    screen: "Ciclos Anuais",
+    screen: "Planejamento Anual",
     title: "Ano civil & Situação inicial",
     whatIs:
-      "Cria o painel orçamentário de janeiro a dezembro para o ano escolhido no fuso da organização (Ativo ou Em Planejamento).",
+      "Cria o painel orçamentário de janeiro a dezembro para o ano escolhido no fuso da organização (Ano Ativo ou Em Planejamento).",
     impact:
-      "Use Ativo para acompanhar o ano em curso e Em Planejamento para montar orçamentos de anos futuros.",
+      "Use Ano Ativo para acompanhar o ano em curso e Em Planejamento para montar orçamentos de anos futuros.",
   },
 
   // =========================================================================
-  // A6. Reservas Financeiras (ReserveDrawer, Aporte e Resgate)
+  // A6. Reservas Financeiras (ReserveDrawer, Guardar e Retirar)
   // =========================================================================
   "reserve.scopeAndAccount": {
     id: "reserve.scopeAndAccount",
@@ -717,7 +717,7 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     screen: "Reservas Financeiras",
     title: "Tipo / Conta bancária vinculada",
     whatIs:
-      "Global no contexto usa a liquidez geral das contas líquidas; Vinculada a uma conta associa a reserva a uma conta específica (como Poupança ou CDB) na mesma moeda.",
+      "Global no perfil usa a liquidez geral das contas disponíveis na hora; Vinculada a uma conta associa a reserva a um banco específico (como Poupança ou CDB) na mesma moeda.",
     impact:
       "Se o saldo da conta vinculada cair abaixo do valor reservado, o sistema exibe alerta preventivo de Reserva Descoberta.",
   },
@@ -729,13 +729,13 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     whatIs:
       "Quanto você deseja acumular nesta reserva e até qual data prevista.",
     impact:
-      "Calcula automaticamente o aporte mensal sugerido até o prazo sem travar seu caixa bancário.",
+      "Calcula automaticamente o depósito mensal sugerido até o prazo sem travar seu caixa bancário.",
   },
   "reserve.monthlySchedule": {
     id: "reserve.monthlySchedule",
     section: "reserves",
     screen: "Reservas Financeiras",
-    title: "Referência mensal / Cronograma de aportes",
+    title: "Referência mensal / Cronograma para guardar",
     whatIs:
       "Planejamento periódico de quanto pretende separar por mês para este objetivo.",
     impact:
@@ -744,27 +744,27 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
   "reserveContribution.mode": {
     id: "reserveContribution.mode",
     section: "reserves",
-    screen: "Aporte em Reserva",
-    title: "Modalidade do aporte",
+    screen: "Guardar na Reserva (Aporte)",
+    title: "Como guardar na reserva",
     whatIs:
-      "Aporte virtual apenas separa um dinheiro que já está no banco; Com transferência move primeiro o valor entre duas contas suas e já aloca na reserva.",
+      "Separar do Saldo Livre (mesma conta) apenas reserva um dinheiro que já está no banco; Com transferência move primeiro o valor entre duas contas suas e já guarda na reserva.",
     impact:
-      "Ambos diminuem o Saldo Livre e aumentam o Saldo Reservado, e nenhum deles gera despesa no DRE.",
+      "Ambos diminuem o Saldo Livre e aumentam o Saldo Reservado, e nenhum deles gera despesa no Resultado (DRE).",
   },
   "reserveRedemption.purpose": {
     id: "reserveRedemption.purpose",
     section: "reserves",
-    screen: "Resgatar / Utilizar Reserva",
-    title: "Finalidade do resgate",
+    screen: "Retirar / Utilizar Reserva (Resgate)",
+    title: "Finalidade da retirada",
     whatIs:
-      "Devolver ao Saldo Livre libera o valor reservado de volta para uso livre; Utilizar em despesa quita uma conta real usando a reserva.",
+      "Devolver ao Saldo Livre libera o valor reservado de volta para uso livre; Utilizar em despesa paga uma conta real usando a reserva.",
     impact:
-      "Devoluções ao Saldo Livre não geram receita no DRE; ao utilizar em despesa, o gasto entra no DRE uma única vez sem reduzir seu Saldo Livre duas vezes.",
+      "Devoluções ao Saldo Livre não geram receita no DRE; ao utilizar em despesa, o gasto entra no Resultado (DRE) uma única vez sem reduzir seu Saldo Livre duas vezes.",
   },
   "reserveRedemption.mixedPayment": {
     id: "reserveRedemption.mixedPayment",
     section: "reserves",
-    screen: "Resgatar / Utilizar Reserva",
+    screen: "Retirar / Utilizar Reserva (Resgate)",
     title: "Pagamento misto",
     whatIs:
       "Permite usar todo o saldo disponível na reserva e completar a diferença faltante usando o Saldo Livre bancário em um único pagamento.",
@@ -773,25 +773,25 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
   },
 
   // =========================================================================
-  // B1. Contextos Financeiros (ContextsCategoriesPage)
+  // B1. Perfis Financeiros (ContextsCategoriesPage)
   // =========================================================================
   "context.nameAndType": {
     id: "context.nameAndType",
     section: "categories",
-    screen: "Contextos Financeiros",
-    title: "Nome e Finalidade do contexto",
+    screen: "Perfis Financeiros",
+    title: "Nome e Finalidade do perfil",
     whatIs:
-      "Define o nome e o perfil do ambiente (Pessoal, Familiar, Empresarial ou Autônomo).",
+      "Define o nome e o tipo do perfil financeiro (Pessoal, Familiar, Empresarial ou Autônomo).",
     impact:
-      "Contextos separam completamente contas, categorias, cartões e patrimônio dentro da organização para nunca misturar finanças pessoais com empresariais.",
+      "Perfis financeiros separam completamente contas, categorias, cartões e patrimônio dentro da organização para nunca misturar finanças pessoais com empresariais.",
   },
   "context.defaultCurrency": {
     id: "context.defaultCurrency",
     section: "categories",
-    screen: "Contextos Financeiros",
-    title: "Moeda padrão do contexto",
+    screen: "Perfis Financeiros",
+    title: "Moeda padrão do perfil",
     whatIs:
-      "Moeda principal usada para exibir saldos, metas, orçamentos e relatórios deste contexto.",
+      "Moeda principal usada para exibir saldos, metas, orçamentos e relatórios deste perfil.",
     impact:
       "Movimentações ou contas em outras moedas são convertidas para ela usando a cotação oficial registrada.",
   },
@@ -813,11 +813,11 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     id: "category.dreClassification",
     section: "categories",
     screen: "Categorias & Subcategorias",
-    title: "Classificação no DRE",
+    title: "Classificação no Resultado (DRE)",
     whatIs:
       "Define em qual bloco do Demonstrativo de Resultado a categoria entra (Receita Bruta, Deduções, Despesa Fixa, Variável ou Financeira).",
     impact:
-      "Já vem sugerida automaticamente; ajuste apenas se desejar separar custos fixos, variáveis ou impostos sobre venda no DRE.",
+      "Já vem sugerida automaticamente; ajuste apenas se desejar separar custos fixos, variáveis ou impostos sobre venda no Resultado (DRE).",
   },
   "category.dreInheritVsOverride": {
     id: "category.dreInheritVsOverride",
@@ -835,7 +835,7 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     screen: "Categorias & Subcategorias",
     title: "Atualizar subcategorias filhas",
     whatIs:
-      "Ao alterar a classificação DRE da categoria pai, propaga a mudança às subcategorias filhas.",
+      "Ao alterar a classificação no DRE da categoria pai, propaga a mudança às subcategorias filhas.",
     impact:
       "Atualiza automaticamente as que seguiam o padrão anterior, preservando as que possuírem ajuste individual customizado.",
   },
@@ -863,11 +863,11 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     id: "category.mergeClosedPolicy",
     section: "categories",
     screen: "Mesclar / Substituir Categoria",
-    title: "Política de ciclos fechados e Ação após migrar",
+    title: "Política de anos encerrados e Ação após migrar",
     whatIs:
       "Define como tratar vínculos antigos em anos já encerrados e o que fazer com a categoria de origem após transferir tudo para o destino.",
     impact:
-      "Preservar ciclos fechados mantém demonstrativos encerrados intactos e arquiva a origem; Migrar histórico integral exige permissão e justificativa para liberar exclusão definitiva.",
+      "Preservar anos encerrados mantém demonstrativos fechados intactos e arquiva a origem; Migrar histórico integral exige permissão e justificativa para liberar exclusão definitiva.",
   },
 
   // =========================================================================
@@ -891,7 +891,7 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     whatIs:
       "Limite de referência mensal configurado para despesas associadas a este centro de custo.",
     impact:
-      "O Dashboard emite alerta preventivo âmbar em 85% do teto e alerta crítico vermelho ao ultrapassar 100%, sem nunca bloquear lançamentos.",
+      "Os relatórios emitem alerta preventivo âmbar em 85% do teto e alerta crítico vermelho ao ultrapassar 100%, sem nunca bloquear lançamentos.",
   },
   "costCenter.isActive": {
     id: "costCenter.isActive",
@@ -914,7 +914,7 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     title: "Moeda principal do cartão",
     whatIs: "Moeda na qual a fatura do cartão é fechada e paga (ex.: BRL).",
     impact:
-      "Compras internacionais em outras moedas são convertidas inicialmente para esta moeda e conciliadas ao fechamento.",
+      "Compras internacionais em outras moedas são convertidas inicialmente para esta moeda e acertadas no fechamento.",
   },
   "card.creditLimit": {
     id: "card.creditLimit",
@@ -941,15 +941,15 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     title: "Dia de vencimento (1–31)",
     whatIs: "Dia do pagamento do boleto da fatura.",
     impact:
-      "Define tanto o dia da saída prevista no Fluxo de Caixa quanto o mês exato em que as compras compõem o DRE Gerencial.",
+      "Define tanto o dia da saída prevista nas Entradas e Saídas Bancárias quanto o mês exato em que as compras compõem o Resultado (DRE).",
   },
   "card.defaultPaymentAccount": {
     id: "card.defaultPaymentAccount",
     section: "cards",
     screen: "Cadastro de Cartão",
-    title: "Conta padrão para pagamento",
+    title: "Conta / Banco padrão para pagamento",
     whatIs:
-      "Conta bancária pré-selecionada como sugestão rápida ao quitar uma fatura deste cartão.",
+      "Conta bancária pré-selecionada como sugestão rápida ao pagar uma fatura deste cartão.",
     impact:
       "Agiliza pagamentos recorrentes permitindo ainda trocar de conta na hora de pagar.",
   },
@@ -961,7 +961,7 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     whatIs:
       "Taxas contratuais opcionais configuradas no cartão para financiamento ou atraso de fatura.",
     impact:
-      "Ao rolar um saldo parcial para a próxima fatura, o sistema usa estas taxas apenas como sugestão pré-calculada — você sempre pode editar o valor final na hora.",
+      "Ao jogar um saldo parcial para a próxima fatura, o sistema usa estas taxas apenas como sugestão pré-calculada — você sempre pode editar o valor final na hora.",
   },
 
   // =========================================================================
@@ -991,11 +991,11 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     id: "team.roleAndContextPermissions",
     section: "governance",
     screen: "Equipe e Permissões",
-    title: "Papel / Perfil e Permissões por contexto",
+    title: "Papel / Acesso e Permissões por perfil financeiro",
     whatIs:
-      "Define quais contextos financeiros (Empresa, Família, Pessoal) o usuário acessa e quais operações pode realizar em cada um.",
+      "Define quais perfis financeiros (Empresa, Família, Pessoal) o usuário acessa e quais operações pode realizar em cada um.",
     impact:
-      "Por exemplo, um Operador pode registrar contas do dia a dia sem poder excluir categorias, fechar ciclos anuais ou visualizar outros contextos não autorizados.",
+      "Por exemplo, um Operador pode registrar contas do dia a dia sem poder excluir categorias, encerrar planejamento anual ou visualizar outros perfis não autorizados.",
   },
   "team.singleUseLink": {
     id: "team.singleUseLink",
@@ -1019,17 +1019,17 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     whatIs:
       "Fuso oficial adotado pela organização para calendário financeiro.",
     impact:
-      "Controla viradas de dia, cálculo de atrasos, fechamento de ciclos anuais e sincronização de cotações cambiais sem deslocamento por horário UTC.",
+      "Controla viradas de dia, cálculo de atrasos, fechamento anual e sincronização de cotações cambiais sem deslocamento por horário UTC.",
   },
   "profile.committedHorizon": {
     id: "profile.committedHorizon",
     section: "governance",
     screen: "Perfil e Organização",
-    title: "Horizonte do Saldo Comprometido",
+    title: "Prazo das contas a descontar do Saldo Livre",
     whatIs:
       "Define o alcance de curto prazo (Fim do mês corrente ou Próximos 30 dias) considerado no Saldo Comprometido.",
     impact:
-      "Determina quais contas Pendentes já abatem seu Saldo Livre de hoje e quando ocorrências Previstas de recorrências são promovidas para Pendentes.",
+      "Determina quais contas confirmadas já abatem seu Saldo Livre de hoje e quando previsões de recorrências passam a contar como confirmadas.",
   },
   "profile.singleKeyShortcuts": {
     id: "profile.singleKeyShortcuts",

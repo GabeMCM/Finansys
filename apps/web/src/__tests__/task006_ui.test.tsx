@@ -971,7 +971,7 @@ describe("TASK-006 (Etapa 7) — Auth Sem E-mail, 1º Acesso, Códigos Pessoais,
 
     renderAuthenticated(<AnnualCyclesPage />);
     expect(
-      await screen.findByRole("button", { name: /Iniciar ciclo 2026/i }),
+      await screen.findByRole("button", { name: /Iniciar ano 2026/i }),
     ).toBeInTheDocument();
 
     expect(

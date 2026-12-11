@@ -966,4 +966,9 @@ Deno.test("CsvFormatter: PT-BR currency format, UTF-8 BOM, ';' delimiter, CRLF a
   });
   assert(dreCsv.startsWith("\uFEFF"));
   assert(dreCsv.includes(`"R$ 1.234,56"`));
+  assert(dreCsv.includes(`"Perfis financeiros"`));
+  assert(
+    dreCsv.includes(`"Resultado do Período (Lucro e Gastos — DRE)"`),
+  );
+  assert(dreCsv.includes(`"Diferença (Realizado vs. Orçado)"`));
 });

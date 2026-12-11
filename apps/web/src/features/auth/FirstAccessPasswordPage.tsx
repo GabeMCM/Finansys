@@ -100,7 +100,7 @@ export function FirstAccessPasswordPage() {
   return (
     <AuthShellLayout
       title="Defina sua senha definitiva"
-      subtitle="Por segurança no primeiro acesso, substitua a senha temporária antes de visualizar seus contextos financeiros."
+      subtitle="Por segurança no primeiro acesso, substitua a senha temporária antes de visualizar seus perfis financeiros."
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] text-[13px] text-[var(--text-secondary)] flex items-center gap-2">

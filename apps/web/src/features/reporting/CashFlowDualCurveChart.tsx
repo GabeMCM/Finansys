@@ -111,7 +111,7 @@ export function CashFlowDualCurveChart({
 
       {days.length === 0 ? (
         <div className="py-10 text-center text-[13px] text-[var(--text-muted)]">
-          Nenhum dia projetado disponível para este contexto.
+          Nenhum dia projetado disponível para este perfil.
         </div>
       ) : showTable ? (
         <div className="overflow-x-auto max-h-[300px]">

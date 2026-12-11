@@ -128,10 +128,10 @@ export function ConsolidatedAnalyticsPage() {
       >
         <div>
           <h1 className="text-[20px] leading-7 font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-            Consolidador Multi-Contexto
+            Visão Consolidada (Todos os Perfis)
           </h1>
           <p className="text-[13px] text-[var(--text-secondary)]">
-            Consolidação multimoeda auditável entre contextos autorizados com eliminação automática de transferências internas.
+            Soma multimoeda entre perfis autorizados com eliminação automática de transferências internas.
           </p>
         </div>
 
@@ -157,7 +157,7 @@ export function ConsolidatedAnalyticsPage() {
         {readableContexts.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mr-1">
-              Contextos autorizados:
+              Perfis autorizados:
             </span>
             {readableContexts.map((ctx) => {
               const checked = selectedCtxIds.includes(ctx.id);
@@ -193,7 +193,7 @@ export function ConsolidatedAnalyticsPage() {
               htmlFor="cons-rep-from"
               className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
             >
-              Competência inicial
+              Mês inicial
             </label>
             <input
               id="cons-rep-from"
@@ -209,7 +209,7 @@ export function ConsolidatedAnalyticsPage() {
               htmlFor="cons-rep-to"
               className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
             >
-              Competência final
+              Mês final
             </label>
             <input
               id="cons-rep-to"
@@ -338,13 +338,13 @@ export function ConsolidatedAnalyticsPage() {
         <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)]">
           <EmptyState
             icon={<Lock className="w-5 h-5" aria-hidden="true" />}
-            title="Sem contextos autorizados para consolidação"
-            description="Seu perfil precisa de acesso de leitura de relatórios em ao menos um contexto para consolidar resultados."
+            title="Sem perfis autorizados para consolidação"
+            description="Seu acesso precisa de permissão para visualizar relatórios em ao menos um perfil financeiro."
           />
         </div>
       ) : loading && !report ? (
         <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] p-8 text-center text-[13px] text-[var(--text-muted)]">
-          Consolidando saldos e resultados entre os contextos...
+          Somando saldos e resultados entre os perfis...
         </div>
       ) : report ? (
         <>
@@ -375,7 +375,7 @@ export function ConsolidatedAnalyticsPage() {
                   <NeutralDreBadge />
                 </div>
                 <p className="text-[12px] text-[var(--text-secondary)] mt-0.5">
-                  Movimentações entre os contextos selecionados foram compensadas automaticamente para evitar dupla contagem em receitas e despesas consolidadas.
+                  Movimentações entre os perfis selecionados foram compensadas automaticamente para evitar dupla contagem em receitas e despesas consolidadas.
                 </p>
               </div>
             </div>
@@ -459,10 +459,10 @@ export function ConsolidatedAnalyticsPage() {
           <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] overflow-hidden">
             <div className="px-4 py-3 border-b border-[var(--border-hairline)]">
               <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
-                Composição por Contexto Financeiro
+                Composição por Perfil Financeiro
               </h2>
               <p className="text-[12px] text-[var(--text-secondary)]">
-                Valores na moeda nativa de cada contexto comparados aos totais convertidos em {report.targetCurrencyCode}.
+                Valores na moeda nativa de cada perfil comparados aos totais convertidos em {report.targetCurrencyCode}.
               </p>
             </div>
 
@@ -470,7 +470,7 @@ export function ConsolidatedAnalyticsPage() {
               <table className="w-full border-collapse text-left text-[13px]">
                 <thead>
                   <tr className="bg-[var(--bg-surface-subtle)] border-b border-[var(--border-hairline)] text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-secondary)]">
-                    <th className="py-2.5 px-4">Contexto</th>
+                    <th className="py-2.5 px-4">Perfil</th>
                     <th className="py-2.5 px-3">Moeda</th>
                     <th className="py-2.5 px-3 text-right">Saldo Orig.</th>
                     <th className="py-2.5 px-3 text-right">

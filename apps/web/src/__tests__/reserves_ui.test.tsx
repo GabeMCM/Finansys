@@ -331,7 +331,7 @@ describe("Etapa 4 UI — Reservas Financeiras, Quatro Saldos & Cobertura", () =>
     const sidebar = await screen.findByLabelText("Planejamento financeiro");
     expect(within(sidebar).getByText("Reservas")).toBeInTheDocument();
     expect(screen.getByText("Cartões & Faturas")).toBeInTheDocument();
-    expect(screen.getByText("Relatórios & DRE")).toBeInTheDocument();
+    expect(screen.getByText("Relatórios & Resultado (DRE)")).toBeInTheDocument();
   });
 
   it("ReservesPage respeita RBAC de VIEWER (somente leitura sem botões de criação/aporte)", async () => {
@@ -616,7 +616,7 @@ describe("Etapa 4 UI — Reservas Financeiras, Quatro Saldos & Cobertura", () =>
     renderWithProviders(<ReservesPage />);
 
     expect(
-      await screen.findByText(/Aportes programados —/i),
+      await screen.findByText(/Valores programados para guardar —/i),
     ).toBeInTheDocument();
     expect(screen.getAllByText("Reserva de Emergência").length).toBeGreaterThan(
       0,
@@ -639,7 +639,7 @@ describe("Etapa 4 UI — Reservas Financeiras, Quatro Saldos & Cobertura", () =>
 
     // Confirmar aporte programado em 1 clique
     fireEvent.click(screen.getByRole("button", { name: "Confirmar agora" }));
-    await screen.findByText(/Aporte programado de/i);
+    await screen.findByText(/Depósito programado de/i);
 
     const confirmCall = fetchSpy.mock.calls.find(([reqUrl]) =>
       String(reqUrl).includes(`/reserves/${RES_GLOBAL_ID}/schedule/confirm`)
@@ -648,7 +648,7 @@ describe("Etapa 4 UI — Reservas Financeiras, Quatro Saldos & Cobertura", () =>
 
     // Pular mês
     fireEvent.click(screen.getByRole("button", { name: "Pular mês" }));
-    await screen.findByText(/pulado neste ciclo/i);
+    await screen.findByText(/pulado neste mês/i);
   });
 
   it("ReserveDrawer herda e trava moeda da conta vinculada (PD-03) e calcula sugestão mensal", async () => {
@@ -709,7 +709,7 @@ describe("Etapa 4 UI — Reservas Financeiras, Quatro Saldos & Cobertura", () =>
       target: { value: "2027-11-27" },
     });
 
-    expect(screen.getByText(/aporte mensal sugerido/i)).toBeInTheDocument();
+    expect(screen.getByText(/sugerimos guardar por mês/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Criar reserva" }));
     await screen.findByText(/criada com sucesso/i);
@@ -830,14 +830,14 @@ describe("Etapa 4 UI — Reservas Financeiras, Quatro Saldos & Cobertura", () =>
       />,
     );
 
-    fireEvent.click(screen.getByText(/Transferência \+ Aporte/i));
+    fireEvent.click(screen.getByText(/Transferir \+ Guardar na reserva/i));
     const lockedTarget = screen.getByLabelText(
       /Conta bancária de destino/i,
     ) as HTMLInputElement;
     expect(lockedTarget.readOnly).toBe(true);
     expect(lockedTarget.value).toBe("Conta Corrente Principal");
 
-    expect(screen.getByText(/Neutra no DRE/i)).toBeInTheDocument();
+    expect(screen.getByText(/Neutra no Resultado \(DRE\)/i)).toBeInTheDocument();
     expect(screen.getByText(/supera seu Saldo Livre atual/i)).toBeInTheDocument();
   });
 
@@ -963,7 +963,7 @@ describe("Etapa 4 UI — Reservas Financeiras, Quatro Saldos & Cobertura", () =>
     ).toBeInTheDocument();
 
     fireEvent.click(
-      screen.getByRole("button", { name: "Confirmar liquidação" }),
+      screen.getByRole("button", { name: "Confirmar pagamento" }),
     );
     await screen.findByText(/Despesa paga utilizando reserva/i);
 

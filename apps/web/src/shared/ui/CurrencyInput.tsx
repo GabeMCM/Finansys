@@ -1,4 +1,4 @@
-import { type ClipboardEvent, useEffect, useState } from "react";
+import { type ClipboardEvent, useEffect, useRef, useState } from "react";
 import { CurrencyRegistry } from "@finance/money";
 import type { HelpTopicId } from "@/shared/help/helpCatalog.ts";
 import {
@@ -47,15 +47,22 @@ export function CurrencyInput({
     valueMinor !== null ? formatMinorForInput(valueMinor, currencyCode) : ""
   );
   const [isFocused, setIsFocused] = useState(false);
+  const isFocusedRef = useRef(false);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    if (!isFocused) {
-      setTextValue(
-        valueMinor !== null
-          ? formatMinorForInput(valueMinor, currencyCode)
-          : "",
-      );
+    if (
+      isFocused ||
+      isFocusedRef.current ||
+      (inputRef.current && document.activeElement === inputRef.current)
+    ) {
+      return;
     }
+    setTextValue(
+      valueMinor !== null
+        ? formatMinorForInput(valueMinor, currencyCode)
+        : "",
+    );
   }, [valueMinor, currencyCode, isFocused]);
 
   const symbol = getCurrencySymbol(currencyCode);
@@ -105,6 +112,7 @@ export function CurrencyInput({
   }
 
   function handleBlur() {
+    isFocusedRef.current = false;
     setIsFocused(false);
     if (!textValue.trim()) {
       onChangeMinor(null);
@@ -156,6 +164,7 @@ export function CurrencyInput({
           {symbol}
         </span>
         <input
+          ref={inputRef}
           id={id}
           type="text"
           inputMode="decimal"
@@ -164,7 +173,10 @@ export function CurrencyInput({
           value={textValue}
           onChange={(e) => handleChange(e.target.value)}
           onPaste={handlePaste}
-          onFocus={() => setIsFocused(true)}
+          onFocus={() => {
+            isFocusedRef.current = true;
+            setIsFocused(true);
+          }}
           onBlur={handleBlur}
           placeholder={placeholder ?? defaultPlaceholder}
           aria-invalid={Boolean(error)}

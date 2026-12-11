@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Calendar, Info } from "lucide-react";
 import {
   CivilDate,
@@ -127,9 +127,17 @@ export function RecurrenceRuleDrawer({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const lastInitKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      lastInitKeyRef.current = null;
+      return;
+    }
+    const initKey = editingRule ? `EDIT:${editingRule.id}` : "CREATE";
+    if (lastInitKeyRef.current === initKey) return;
+    lastInitKeyRef.current = initKey;
+
     if (editingRule) {
       const ruleMode: AmountMode = editingRule.entryKind === "EXPENSE"
         ? editingRule.amountMode
@@ -679,7 +687,7 @@ export function RecurrenceRuleDrawer({
             <div>
               <LabelWithHelp
                 htmlFor="rec-nature"
-                label="Natureza orçamentária"
+                label="Como estimar no próximo ano"
                 topicId="recurrence.accountNature"
               />
               <select
@@ -733,7 +741,7 @@ export function RecurrenceRuleDrawer({
           <div>
             <LabelWithHelp
               htmlFor="rec-account"
-              label="Conta prevista (opcional)"
+              label="Conta / Banco previsto (opcional)"
               topicId="recurrence.expectedAccount"
             />
             <select
@@ -742,7 +750,7 @@ export function RecurrenceRuleDrawer({
               onChange={(e) => setExpectedAccountId(e.target.value)}
               className="ledger-input text-[13px]"
             >
-              <option value="">Definir ao liquidar</option>
+              <option value="">Definir ao pagar / receber</option>
               {activeAccounts.map((acc) => (
                 <option key={acc.id} value={acc.id}>
                   {acc.name} ({acc.currencyCode})
@@ -898,7 +906,7 @@ export function RecurrenceRuleDrawer({
                   label={
                     effectiveFrequency === "SEMI_MONTHLY"
                       ? "1º dia do mês"
-                      : "Dia fixo de vencimento"
+                      : "Dia padrão de vencimento"
                   }
                   topicId="recurrence.nominalDayShortMonth"
                   labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
@@ -993,7 +1001,7 @@ export function RecurrenceRuleDrawer({
             <div className="space-y-1.5">
               <div className="flex items-center gap-1.5">
                 <span className="block text-[12px] font-medium text-[var(--text-primary)]">
-                  Quando o mês for mais curto (dias 29, 30 ou 31)
+                  Quando o mês for menor (fev/30 dias)
                 </span>
                 <HelpTip topicId="recurrence.nominalDayShortMonth" />
               </div>

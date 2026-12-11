@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
 import type { FinancialAccountDto, ReserveDto } from "@finance/contracts";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
@@ -36,9 +36,16 @@ export function ReserveClosingModal({
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const lastReserveIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!reserve) return;
+    if (!reserve) {
+      lastReserveIdRef.current = null;
+      return;
+    }
+    if (lastReserveIdRef.current === reserve.id) return;
+    lastReserveIdRef.current = reserve.id;
+
     setReturnToFree(reserve.accumulatedBalanceMinor > 0);
     setMovementDate(todayCivilDate(contextTimezone));
     setTransferBack(false);
@@ -245,7 +252,7 @@ export function ReserveClosingModal({
                   <span>
                     Também realizar transferência bancária da conta vinculada (
                     {reserve.linkedAccountName ?? "conta da reserva"}) para outra
-                    conta do contexto
+                    conta do perfil
                   </span>
                 </label>
                 {transferBack && (

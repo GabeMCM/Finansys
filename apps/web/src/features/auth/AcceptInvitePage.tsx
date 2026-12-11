@@ -52,7 +52,7 @@ export function AcceptInvitePage({ token }: { token: string }) {
   return (
     <AuthShellLayout
       title="Aceitar convite de organização"
-      subtitle="Você foi convidado para colaborar em contextos financeiros autorizados."
+      subtitle="Você foi convidado para colaborar em perfis financeiros autorizados."
     >
       {acceptedDone ? (
         recoveryCodes ? (
@@ -67,7 +67,7 @@ export function AcceptInvitePage({ token }: { token: string }) {
           <div className="space-y-4">
             <div className="p-3.5 rounded-[var(--radius-sm)] bg-[var(--semantic-income-bg)] border border-[var(--semantic-income-border)] text-[13px] text-[var(--semantic-income)]">
               Convite aceito com sucesso! Entre com seu login e senha para
-              acessar os contextos autorizados desta organização.
+              acessar os perfis autorizados desta organização.
             </div>
             <Button
               variant="primary"

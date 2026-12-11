@@ -214,7 +214,7 @@ export function ReservesPage() {
       });
       pushToast({
         tone: "success",
-        message: `Aporte programado de ${
+        message: `Depósito programado de ${
           formatMinor(item.plannedAmountMinor, item.currencyCode)
         } confirmado em "${item.reserveName}".`,
       });
@@ -238,7 +238,7 @@ export function ReservesPage() {
       });
       pushToast({
         tone: "info",
-        message: `Aporte programado de "${item.reserveName}" pulado neste ciclo.`,
+        message: `Lembrete de "${item.reserveName}" pulado neste mês.`,
       });
       handleAfterMutation();
     } catch (err) {
@@ -351,7 +351,7 @@ export function ReservesPage() {
       {/* Aportes Programados do Mês */}
       {(scheduledItems.length > 0 || actionableScheduledCount > 0) && (
         <section
-          aria-label="Aportes programados do mês"
+          aria-label="Valores programados para guardar"
           className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] overflow-hidden"
         >
           <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-surface-subtle)]/50">
@@ -362,16 +362,16 @@ export function ReservesPage() {
               />
               <div>
                 <h2 className="text-[13px] font-semibold text-[var(--text-primary)]">
-                  Aportes programados — {formatYearMonthPT(scheduleYearMonth)}
+                  Valores programados para guardar — {formatYearMonthPT(scheduleYearMonth)}
                 </h2>
                 <p className="text-[11px] text-[var(--text-secondary)]">
                   {actionableScheduledCount > 0
                     ? `${actionableScheduledCount} ${
                       actionableScheduledCount === 1
-                        ? "aporte aguardando confirmação"
-                        : "aportes aguardando confirmação"
+                        ? "depósito na reserva aguardando confirmação"
+                        : "depósitos na reserva aguardando confirmação"
                     } em 1 clique`
-                    : "Todas as ocorrências programadas do mês foram tratadas"}
+                    : "Todos os lembretes programados do mês foram tratados"}
                 </p>
               </div>
             </div>
@@ -381,7 +381,7 @@ export function ReservesPage() {
                 type="button"
                 onClick={() =>
                   setSchedulePeriod((p) => shiftYearMonth(p.year, p.month, -1))}
-                aria-label="Mês anterior de aportes"
+                aria-label="Mês anterior"
                 className="px-2 h-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <ChevronLeft className="w-3.5 h-3.5" aria-hidden="true" />
@@ -393,7 +393,7 @@ export function ReservesPage() {
                 type="button"
                 onClick={() =>
                   setSchedulePeriod((p) => shiftYearMonth(p.year, p.month, 1))}
-                aria-label="Próximo mês de aportes"
+                aria-label="Próximo mês"
                 className="px-2 h-full text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
               >
                 <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -435,7 +435,7 @@ export function ReservesPage() {
                       <span>
                         {item.defaultContributionMode === "TRANSFER"
                           ? "Com transferência"
-                          : "Aporte virtual"}
+                          : "Separar saldo existente"}
                       </span>
                     </div>
                   </div>
@@ -596,7 +596,7 @@ export function ReservesPage() {
                         <span className="px-1.5 py-0.5 rounded-[var(--radius-xs)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)]">
                           {res.linkedAccountName
                             ? `Conta: ${res.linkedAccountName}`
-                            : "Global no contexto"}
+                            : "Global no perfil"}
                         </span>
                         <span className="font-mono-ledger text-[var(--text-muted)]">
                           {res.currencyCode}
@@ -683,7 +683,7 @@ export function ReservesPage() {
                         size="sm"
                         onClick={() => setContributeTarget(res)}
                       >
-                        Aportar
+                        Guardar
                       </Button>
                       <Button
                         variant="subtle"
@@ -692,7 +692,7 @@ export function ReservesPage() {
                         onClick={() =>
                           setRedeemTarget({ reserve: res, tab: "FREE" })}
                       >
-                        Resgatar
+                        Retirar
                       </Button>
                     </>
                   )}
@@ -768,7 +768,7 @@ export function ReservesPage() {
                       </td>
                       <td className="py-2.5 px-3 text-[12px] text-[var(--text-secondary)]">
                         <div>
-                          {res.linkedAccountName ?? "Global no contexto"}
+                          {res.linkedAccountName ?? "Global no perfil"}
                         </div>
                         <div className="font-mono-ledger text-[11px] text-[var(--text-muted)]">
                           {res.currencyCode}
@@ -830,7 +830,7 @@ export function ReservesPage() {
                               size="sm"
                               onClick={() => setContributeTarget(res)}
                             >
-                              Aportar
+                              Guardar
                             </Button>
                             <Button
                               variant="ghost"
@@ -845,7 +845,7 @@ export function ReservesPage() {
                               onClick={() =>
                                 setRedeemTarget({ reserve: res, tab: "FREE" })}
                             >
-                              Resgatar
+                              Retirar
                             </Button>
                           </>
                         )}

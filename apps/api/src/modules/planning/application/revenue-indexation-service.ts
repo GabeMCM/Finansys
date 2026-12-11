@@ -35,6 +35,7 @@ import {
 } from "../../../shared/domain/errors.ts";
 import type { AuditService } from "../../audit/application/audit-service.ts";
 import type { CurrencyService } from "../../currency/application/currency-service.ts";
+import { loadSettledAccountsByEntryIdsInTx } from "../../ledger/infrastructure/entry-settlement-queries.ts";
 import { financialEntries } from "../../ledger/infrastructure/schema.ts";
 import {
   categories,
@@ -1720,11 +1721,14 @@ export class RevenueIndexationService implements RevenueIndexationCascadePort {
       for (const d of divRows) openDivMap.set(d.expenseEntryId, d.id);
     }
 
+    const settledMap = await loadSettledAccountsByEntryIdsInTx(tx, rows);
+
     return rows.map((row) => {
       const status = row.status as FinancialEntryDto["status"];
       const remaining = row.plannedAmountMinor > row.settledAmountMinor
         ? row.plannedAmountMinor - row.settledAmountMinor
         : 0n;
+      const settledInfo = settledMap.get(row.id);
 
       let indexation: ExpenseIndexationDto | null = null;
       if (
@@ -1772,6 +1776,8 @@ export class RevenueIndexationService implements RevenueIndexationCascadePort {
         subcategoryId: row.subcategoryId,
         costCenterId: row.costCenterId ?? null,
         expectedAccountId: row.expectedAccountId,
+        lastSettledAccountId: settledInfo?.lastSettledAccountId ?? null,
+        settledAccountIds: settledInfo?.settledAccountIds ?? [],
         competenceDate: row.competenceDate,
         dueDate: row.dueDate,
         lastSettlementDate: row.lastSettlementDate,

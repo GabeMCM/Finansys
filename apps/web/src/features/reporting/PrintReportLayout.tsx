@@ -109,7 +109,7 @@ export function PrintReportLayout({
 
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[12px] text-slate-700 pt-1">
               <span>
-                <strong>Contexto(s):</strong>{" "}
+                <strong>Perfil(is):</strong>{" "}
                 {snapshot.contextNames.join(", ") || "Ambiente ativo"}
               </span>
               <span>
@@ -431,7 +431,7 @@ function PrintableConsolidatedTable({
       <table className="w-full border-collapse text-[12px]">
         <thead>
           <tr className="border-b border-slate-400 bg-slate-100 text-left text-[11px] uppercase tracking-[0.04em] text-slate-700">
-            <th className="py-2 px-2">Contexto</th>
+            <th className="py-2 px-2">Perfil</th>
             <th className="py-2 px-2">Moeda</th>
             <th className="py-2 px-2 text-right">Saldo Consolidado</th>
             <th className="py-2 px-2 text-right">Receita Líquida</th>

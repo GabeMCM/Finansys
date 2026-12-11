@@ -67,25 +67,25 @@ export const ACCOUNT_NATURE_OPTIONS: readonly {
 }[] = [
   {
     value: "CONTINUOUS_VARIABLE",
-    label: "Variável Contínua",
+    label: "Pela média dos gastos",
     hint:
       "Contas de consumo (energia, água, mercado). No fechamento anual, sugere a média pelos meses em que a conta esteve ativa.",
   },
   {
     value: "FIXED_CONTRACT",
-    label: "Fixa Contratual",
+    label: "Valor fixo do contrato",
     hint:
       "Aluguel, salário ou mensalidade fixa. No fechamento anual, utiliza o último valor vigente após eventual reajuste.",
   },
   {
     value: "ANNUAL_PERIODIC",
-    label: "Anual / Periódica Específica",
+    label: "Conta anual em mês fixo (ex.: IPTU)",
     hint:
       "IPTU, IPVA, seguros ou anuidades. Mantém o valor concentrado no mês exato de pagamento, sem diluir mensalmente.",
   },
   {
     value: "SEASONAL",
-    label: "Sazonal",
+    label: "Meses específicos (ex.: 13º)",
     hint:
       "13º salário, bônus ou despesas sazonais. Preserva a projeção exclusivamente nos meses históricos de ocorrência.",
   },
@@ -94,17 +94,17 @@ export const ACCOUNT_NATURE_OPTIONS: readonly {
 export function humanizeBudgetNature(nature: BudgetAccountNature): string {
   switch (nature) {
     case "CONTINUOUS_VARIABLE":
-      return "Variável Contínua";
+      return "Pela média dos gastos";
     case "FIXED_CONTRACT":
-      return "Fixa Contratual";
+      return "Valor fixo do contrato";
     case "ANNUAL_PERIODIC":
-      return "Anual / Periódica";
+      return "Conta anual em mês fixo";
     case "SEASONAL":
-      return "Sazonal";
+      return "Meses específicos";
     case "NO_HISTORY":
       return "Sem Histórico";
     case "LIMITED_COMMITMENT":
-      return "Compromisso Limitado";
+      return "Financiamento / Parcelamento";
   }
 }
 
@@ -234,7 +234,7 @@ export function humanizeAdjustmentType(type: WhatIfAdjustmentType): string {
     case "ADD_RECURRENCE":
       return "Nova recorrência simulada";
     case "ADD_COMMITMENT":
-      return "Novo compromisso parcelado";
+      return "Novo financiamento / parcelamento";
     case "ADD_ONE_OFF":
       return "Lançamento avulso";
     case "SUSPEND_RECURRENCE":

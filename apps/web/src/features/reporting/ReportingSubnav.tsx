@@ -15,7 +15,7 @@ const SUITE_TABS = [
   },
   {
     to: "/reports/dre",
-    label: "DRE Operacional",
+    label: "Lucro e Gastos (DRE)",
     icon: FileSpreadsheet,
   },
   {
@@ -30,7 +30,7 @@ const SUITE_TABS = [
   },
   {
     to: "/reports/consolidated",
-    label: "Consolidador Multi-Contexto",
+    label: "Visão Consolidada (Todos os Perfis)",
     icon: Layers,
   },
 ] as const;

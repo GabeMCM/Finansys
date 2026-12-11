@@ -182,11 +182,11 @@ export function summarizeCategoryUsageRows(
   const rows: { label: string; count: number }[] = [
     { label: "Lançamentos no extrato", count: usage.entriesCount },
     { label: "Regras recorrentes", count: usage.recurrencesCount },
-    { label: "Compromissos limitados", count: usage.commitmentsCount },
+    { label: "Financiamentos e parcelamentos", count: usage.commitmentsCount },
     { label: "Compras no cartão", count: usage.cardPurchasesCount },
     { label: "Itens de fatura", count: usage.cardInvoiceItemsCount },
-    { label: "Orçamentos anuais", count: usage.budgetsCount },
-    { label: "Simulações What-If", count: usage.simulationsCount },
+    { label: "Planejamentos anuais", count: usage.budgetsCount },
+    { label: "Simulações (E se...?)", count: usage.simulationsCount },
     { label: "Despesas indexadas (%)", count: usage.indexedReferencesCount },
   ];
   return rows.filter((r) => r.count > 0);

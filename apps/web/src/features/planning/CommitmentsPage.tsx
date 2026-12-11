@@ -375,7 +375,7 @@ function RenegotiateModal({
       });
       pushToast({
         tone: "success",
-        title: "Compromisso renegociado",
+        title: "Financiamento renegociado",
         message: `Novo cronograma v${
           commitment.scheduleVersion + 1
         } gerado preservando todas as parcelas já pagas.`,
@@ -412,8 +412,8 @@ function RenegotiateModal({
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         <p className="text-[12px] text-[var(--text-secondary)]">
-          As parcelas já liquidadas permanecem preservadas. As parcelas futuras
-          em aberto serão substituídas pelo novo cronograma{" "}
+          As parcelas já pagas permanecem preservadas. As parcelas futuras em
+          aberto serão substituídas pelo novo cronograma{" "}
           <strong>v{commitment.scheduleVersion + 1}</strong>.
         </p>
 
@@ -639,7 +639,7 @@ export function CommitmentsPage() {
     if (!anticipateAccountId) {
       pushToast({
         tone: "error",
-        message: "Selecione a conta financeira da liquidação.",
+        message: "Selecione a conta ou banco do pagamento.",
       });
       return;
     }
@@ -654,7 +654,7 @@ export function CommitmentsPage() {
       pushToast({
         tone: "success",
         title: "Parcelas antecipadas",
-        message: `${selectedInstallmentIds.length} parcela(s) liquidada(s) no caixa atual preservando o valor planejado original.`,
+        message: `${selectedInstallmentIds.length} parcela(s) paga(s) no caixa atual preservando o valor planejado original.`,
       });
       setAnticipateOpen(false);
       notifyDataChanged();
@@ -671,14 +671,14 @@ export function CommitmentsPage() {
 
   if (!activeContext) {
     return (
-      <ContextRequiredNotice featureLabel="gerenciar compromissos limitados" />
+      <ContextRequiredNotice featureLabel="gerenciar financiamentos e parcelamentos" />
     );
   }
 
   const columns: LedgerColumn<FinancialCommitmentDto>[] = [
     {
       key: "name",
-      header: "Compromisso & Modalidade",
+      header: "Financiamento & Modalidade",
       renderCell: (row) => (
         <div className="min-w-[190px]">
           <button
@@ -783,12 +783,12 @@ export function CommitmentsPage() {
           <div className="flex items-center gap-2">
             <ContextDot contextType={activeContext.contextType} />
             <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-              Compromissos Limitados · {activeContext.name}
+              Financiamentos &amp; Parcelamentos · {activeContext.name}
             </h1>
           </div>
           <p className="text-[13px] text-[var(--text-secondary)]">
             Financiamentos, empréstimos e contratos parcelados com soma exata
-            atravessando ciclos anuais sem recriação artificial.
+            atravessando anos do planejamento automaticamente.
           </p>
         </div>
 
@@ -798,7 +798,7 @@ export function CommitmentsPage() {
             iconLeft={<Plus className="w-4 h-4" aria-hidden="true" />}
             onClick={() => setCreateOpen(true)}
           >
-            Novo compromisso
+            Novo financiamento
           </Button>
         )}
       </div>
@@ -810,7 +810,7 @@ export function CommitmentsPage() {
             htmlFor="comm-search"
             className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
           >
-            Buscar compromisso
+            Buscar financiamento
           </label>
           <div className="relative">
             <Search
@@ -889,8 +889,8 @@ export function CommitmentsPage() {
         emptyState={
           <EmptyState
             icon={<CalendarClock className="w-5 h-5" aria-hidden="true" />}
-            title="Nenhum compromisso limitado cadastrado"
-            description="Controle financiamentos, empréstimos e contratos em parcelas exatas que atravessam os anos automaticamente sem distorcer médias orçamentárias."
+            title="Nenhum financiamento ou parcelamento cadastrado"
+            description="Controle financiamentos, empréstimos e contratos em parcelas exatas que atravessam os anos automaticamente sem distorcer o planejamento mensal."
             action={
               canManage ? (
                 <Button
@@ -898,7 +898,7 @@ export function CommitmentsPage() {
                   iconLeft={<Plus className="w-4 h-4" aria-hidden="true" />}
                   onClick={() => setCreateOpen(true)}
                 >
-                  Novo compromisso
+                  Novo financiamento
                 </Button>
               ) : undefined
             }
@@ -923,7 +923,7 @@ export function CommitmentsPage() {
       <Drawer
         open={Boolean(selectedCommitmentId)}
         onClose={() => setSelectedCommitmentId(null)}
-        title={detail?.commitment.name ?? "Cronograma do compromisso"}
+        title={detail?.commitment.name ?? "Cronograma do financiamento"}
         subtitle={
           detail
             ? `${humanizeCommitmentType(detail.commitment.commitmentType)} · Cronograma v${detail.commitment.scheduleVersion}`
@@ -1084,17 +1084,16 @@ export function CommitmentsPage() {
                           />
                         </div>
                         <div className="text-[11px] text-[var(--text-muted)]">
-                          Competência {formatCivilDateBR(inst.competenceDate)}
+                          Mês ref. {formatCivilDateBR(inst.competenceDate)}
                           {inst.lastSettlementDate
-                            ? ` · Liquidada em ${
+                            ? ` · Pago em ${
                               formatCivilDateBR(inst.lastSettlementDate)
                             }`
                             : ""}
                         </div>
                         {isPartial && (
                           <div className="text-[11px] text-[var(--accent-link)]">
-                            Parcela com baixa parcial prévia — liquide o saldo
-                            remanescente diretamente no Extrato.
+                            Parcela já parcialmente paga — quite o restante diretamente em Lançamentos & Extrato.
                           </div>
                         )}
                       </div>
@@ -1161,9 +1160,9 @@ export function CommitmentsPage() {
           className="space-y-3"
         >
           <p className="text-[12px] text-[var(--text-secondary)]">
-            As parcelas selecionadas serão liquidadas na data abaixo e sua
-            competência será ajustada para o mês efetivo do pagamento,
-            preservando o valor planejado original.
+            As parcelas selecionadas serão pagas na data abaixo e seu mês de
+            referência será ajustado para o mês do pagamento, preservando o
+            valor planejado original.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1172,7 +1171,7 @@ export function CommitmentsPage() {
                 htmlFor="ant-account"
                 className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
               >
-                Conta financeira
+                Conta / Banco
               </label>
               <select
                 id="ant-account"
@@ -1248,7 +1247,7 @@ export function CommitmentsPage() {
 
       <ReasonActionModal
         open={cancelOpen}
-        title="Cancelar compromisso limitado"
+        title="Cancelar financiamento / parcelamento"
         subtitle={detail?.commitment.name ?? ""}
         confirmLabel="Confirmar cancelamento"
         placeholder="Ex.: Contrato rescindido sem cobranças futuras"
@@ -1260,7 +1259,7 @@ export function CommitmentsPage() {
           pushToast({
             tone: "info",
             message:
-              "Parcelas futuras canceladas e compromisso marcado como Cancelado.",
+              "Parcelas futuras canceladas e financiamento marcado como Cancelado.",
           });
           notifyDataChanged();
         }}

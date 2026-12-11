@@ -139,8 +139,8 @@ export function humanizeDreLineKey(key: DreLineKey | string): string {
 
 export function humanizeDreMode(mode: DreMode): string {
   return mode === "SETTLED_ONLY"
-    ? "Somente Liquidado (Efetivamente Pago/Recebido)"
-    : "Competência Efetiva (Realizado + Confirmado)";
+    ? "Somente o que já foi pago/recebido"
+    : "Contas do mês (pagas + a pagar)";
 }
 
 export function humanizeFxMode(mode: FxConsolidationMode): string {
@@ -160,7 +160,7 @@ export function humanizeCashFlowEventSource(
     case "CREDIT_CARD_INVOICE":
       return "Fatura de cartão";
     case "RESERVE_SCHEDULE":
-      return "Aporte em reserva";
+      return "Reserva programada";
   }
 }
 

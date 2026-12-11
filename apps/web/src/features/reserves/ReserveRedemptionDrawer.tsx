@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownLeft, ReceiptText, ShieldCheck } from "lucide-react";
 import type {
   CategoryDto,
@@ -108,9 +108,17 @@ export function ReserveRedemptionDrawer({
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const lastInitKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!reserve) return;
+    if (!reserve) {
+      lastInitKeyRef.current = null;
+      return;
+    }
+    const initKey = `${reserve.id}:${prefilledEntry?.id ?? ""}:${initialTab}`;
+    if (lastInitKeyRef.current === initKey) return;
+    lastInitKeyRef.current = initKey;
+
     setTab(prefilledEntry ? "EXPENSE" : initialTab);
     setErrorMsg(null);
     setNeedTransferRate(false);
@@ -475,7 +483,7 @@ export function ReserveRedemptionDrawer({
         <div className="space-y-1.5">
           <div className="flex items-center gap-1.5">
             <span className="text-[12px] font-medium text-[var(--text-secondary)]">
-              Finalidade do resgate
+              Como deseja retirar da reserva
             </span>
             <HelpTip topicId="reserveRedemption.purpose" />
           </div>
@@ -573,8 +581,7 @@ export function ReserveRedemptionDrawer({
                     className="accent-[var(--accent-primary)]"
                   />
                   <span>
-                    Também realizar transferência bancária entre contas do
-                    contexto
+                    Também realizar transferência bancária entre contas do perfil
                   </span>
                 </label>
 
@@ -834,7 +841,7 @@ export function ReserveRedemptionDrawer({
                       htmlFor="utilize-comp-date"
                       className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
                     >
-                      Competência
+                      Mês de referência
                     </label>
                     <input
                       id="utilize-comp-date"
@@ -937,9 +944,9 @@ export function ReserveRedemptionDrawer({
                       setSettlementMode(e.target.value as "FINAL" | "PARTIAL")}
                     className="ledger-input w-full"
                   >
-                    <option value="FINAL">Quitação integral</option>
+                    <option value="FINAL">Quitação total</option>
                     <option value="PARTIAL">
-                      Liquidação parcial (manter saldo restante)
+                      Pagar só uma parte (manter saldo restante)
                     </option>
                   </select>
                 </div>

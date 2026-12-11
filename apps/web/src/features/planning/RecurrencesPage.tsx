@@ -174,7 +174,7 @@ function DeviationReviewModal({
             <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>
               Variação de {formatBpsPercent(deviation.deviationPercentBps)} em{" "}
-              {deviation.sampleCount} liquidações consecutivas
+              {deviation.sampleCount} pagamentos/recebimentos consecutivos
             </span>
           </div>
           <p className="text-[12px] leading-relaxed">{deviation.explanation}</p>
@@ -239,7 +239,7 @@ function DeviationReviewModal({
         </label>
 
         <p className="text-[11px] text-[var(--text-muted)]">
-          Os lançamentos já realizados e liquidados anteriormente permanecem
+          Os lançamentos já pagos ou recebidos anteriormente permanecem
           integralmente preservados.
         </p>
 
@@ -532,7 +532,7 @@ export function RecurrencesPage() {
     },
     {
       key: "nature",
-      header: "Natureza",
+      header: "Como estimar",
       renderCell: (row) => (
         <ToneBadge tone="neutral">
           {humanizeBudgetNature(row.accountNature)}
@@ -840,7 +840,7 @@ export function RecurrencesPage() {
             htmlFor="rec-nature-filter"
             className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
           >
-            Natureza
+            Como estimar no orçamento
           </label>
           <select
             id="rec-nature-filter"
@@ -849,7 +849,7 @@ export function RecurrencesPage() {
               setNatureFilter(e.target.value as AccountNature | "")}
             className="ledger-input h-8 text-[12px]"
           >
-            <option value="">Todas</option>
+            <option value="">Todos</option>
             {ACCOUNT_NATURE_OPTIONS.map((opt) => (
               <option key={opt.value} value={opt.value}>
                 {opt.label}
@@ -975,7 +975,7 @@ export function RecurrencesPage() {
                 iconLeft={<RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />}
                 onClick={() => void handleGenerateRule(ruleDetail.rule.id)}
               >
-                Gerar ocorrências do ciclo
+                Gerar ocorrências do ano
               </Button>
               <Button variant="primary" onClick={() => setDetailRuleId(null)}>
                 Fechar
@@ -1009,7 +1009,7 @@ export function RecurrencesPage() {
               <EmptyState
                 icon={<Repeat className="w-5 h-5" aria-hidden="true" />}
                 title="Nenhuma ocorrência gerada ainda"
-                description="Use o botão abaixo para materializar as ocorrências nos ciclos ativos deste contexto."
+                description="Use o botão abaixo para criar as ocorrências nos anos ativos deste perfil."
               />
             ) : (
               <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] overflow-hidden">
@@ -1051,7 +1051,7 @@ export function RecurrencesPage() {
                           )}
                         </div>
                         <div className="text-[11px] text-[var(--text-muted)]">
-                          Competência {formatCivilDateBR(occ.competenceDate)}
+                          Mês ref. {formatCivilDateBR(occ.competenceDate)}
                         </div>
                       </div>
 
@@ -1066,7 +1066,7 @@ export function RecurrencesPage() {
                             iconLeft={<Check className="w-3 h-3" aria-hidden="true" />}
                             onClick={() => void handleConfirmPending(occ.id)}
                           >
-                            Confirmar pendente
+                            Confirmar conta
                           </Button>
                         )}
                         {canEditOcc && (

@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CalendarCheck2,
@@ -166,9 +166,13 @@ export function CardPurchaseDrawer({
     [expenseCategories],
   );
 
+  const prevOpenRef = useRef(false);
+
   // Inicialização quando abre
   useEffect(() => {
-    if (!open) return;
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = open;
+    if (!open || wasOpen) return;
     const initialCard =
       (defaultCardId
         ? selectableCards.find((c) => c.id === defaultCardId)
@@ -979,7 +983,7 @@ export function CardPurchaseDrawer({
                   className="w-4 h-4 text-[var(--accent-link)]"
                   aria-hidden="true"
                 />
-                <span>Fatura de destino &amp; Competência DRE</span>
+                <span>Fatura de destino &amp; Mês de referência (DRE)</span>
               </span>
               <HelpTip topicId="cardPurchase.targetInvoice" />
             </div>

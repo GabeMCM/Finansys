@@ -33,19 +33,19 @@ export function AuthShellLayout({
             empresariais.
           </h1>
           <p className="mt-4 text-[14px] leading-6 text-white/85 max-w-[440px]">
-            Substitua planilhas fragmentadas por um livro-razão único, com
-            separação estrita por contexto, cálculo exato em centavos e
-            rastreabilidade integral.
+            Substitua planilhas fragmentadas por um controle único, com
+            separação clara por perfil financeiro, cálculo exato em centavos e
+            histórico completo.
           </p>
         </div>
 
         <div className="border-t border-white/20 pt-6 grid grid-cols-2 gap-4 text-[13px] text-white/90">
           <div>
             <div className="font-semibold text-white">
-              Multicontexto sem mistura
+              Vários perfis sem mistura
             </div>
             <p className="mt-0.5 text-[12px] text-white/75">
-              Separe caixa pessoal, família e empresa com transferências
+              Separe dinheiro pessoal, família e empresa com transferências
               auditáveis.
             </p>
           </div>
@@ -54,8 +54,8 @@ export function AuthShellLayout({
               Planejado vs. Realizado
             </div>
             <p className="mt-0.5 text-[12px] text-white/75">
-              Liquidações preservam o orçamento original para análise real de
-              desvio.
+              Pagamentos preservam o orçamento original para você enxergar a
+              diferença real.
             </p>
           </div>
           <div>
@@ -139,7 +139,7 @@ export function LoginPage() {
   return (
     <AuthShellLayout
       title="Acessar sua organização"
-      subtitle="Entre com suas credenciais para gerenciar seus contextos financeiros."
+      subtitle="Entre com suas credenciais para gerenciar seus perfis financeiros."
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         <div>

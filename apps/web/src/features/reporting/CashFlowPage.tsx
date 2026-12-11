@@ -278,7 +278,7 @@ export function CashFlowPage() {
               htmlFor="cf-ctx"
               className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
             >
-              Contexto
+              Perfil
             </label>
             <select
               id="cf-ctx"
@@ -438,7 +438,7 @@ export function CashFlowPage() {
                 onChange={(e) => setIncludeOverdueOnDayZero(e.target.checked)}
                 className="accent-[var(--accent-primary)]"
               />
-              <span>Deduzir contas atrasadas no Dia 0 (Hoje)</span>
+              <span>Descontar contas atrasadas já no saldo de hoje</span>
             </label>
 
             <label className="inline-flex items-center gap-1.5 cursor-pointer">
@@ -458,7 +458,7 @@ export function CashFlowPage() {
                 onChange={(e) => setLiquidAccountsOnly(e.target.checked)}
                 className="accent-[var(--accent-primary)]"
               />
-              <span>Somente contas líquidas</span>
+              <span>Somente contas disponíveis na hora</span>
             </label>
           </div>
         )}
@@ -861,7 +861,8 @@ export function CashFlowPage() {
               <div className="flex items-center gap-2">
                 <NeutralDreBadge />
                 <span className="text-[var(--text-secondary)]">
-                  Transferências internas entre contas/contextos selecionados eliminadas automaticamente para não inflar entradas nem saídas.
+                  Transferências entre contas/perfis selecionados eliminadas
+                  automaticamente para não inflar entradas nem saídas.
                 </span>
               </div>
               <span className="font-semibold tabular-nums text-[var(--text-primary)]">

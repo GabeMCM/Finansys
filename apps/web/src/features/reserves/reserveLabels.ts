@@ -25,16 +25,16 @@ export function humanizeReserveMovement(
   switch (type) {
     case "CONTRIBUTION":
       return hasLinkedTransfer
-        ? "Aporte com transferência"
-        : "Aporte na reserva";
+        ? "Guardar na reserva (com transferência)"
+        : "Guardar na reserva (Aporte)";
     case "RETURN_TO_FREE":
-      return "Devolução ao saldo livre";
+      return "Devolver ao saldo livre";
     case "EXPENSE_UTILIZATION":
-      return "Utilização em despesa";
+      return "Usar para pagar despesa";
     case "INVOICE_UTILIZATION":
-      return "Quitação de fatura de cartão";
+      return "Usar para pagar fatura do cartão";
     case "REVERSAL":
-      return "Estorno de movimentação";
+      return "Desfazer movimentação (Estorno)";
   }
 }
 

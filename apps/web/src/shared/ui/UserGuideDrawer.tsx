@@ -10,24 +10,24 @@ import { Drawer } from "@/shared/ui/Drawer.tsx";
 
 const SYSTEM_PILLARS = [
   {
-    title: "1. Competência (DRE) vs. Caixa (Extrato)",
+    title: "1. Mês de referência (DRE) vs. Movimentação no Banco",
     summary:
-      "A Data de competência posiciona o valor no mês do DRE Gerencial e dos Ciclos Anuais; a Data de liquidação registra quando o dinheiro realmente entrou ou saiu do banco.",
+      "O Mês de referência posiciona o valor no Resultado (DRE) e no Planejamento Anual; a Data do pagamento/recebimento registra quando o dinheiro realmente entrou ou saiu do banco.",
   },
   {
     title: "2. Os 4 Saldos do Painel",
     summary:
-      "Saldo Bancário é o real hoje; Saldo Reservado soma suas metas separadas; Saldo Comprometido projeta contas Pendentes no horizonte; Saldo Livre é o que realmente sobra para gastar.",
+      "Saldo Bancário é o real hoje; Saldo Reservado soma suas metas separadas; Saldo Comprometido projeta contas confirmadas no prazo; Saldo Livre é o que realmente sobra para gastar.",
   },
   {
     title: "3. Cartão de Crédito sem Duplicidade no DRE",
     summary:
-      "Compras no cartão entram no DRE no mês de vencimento da fatura. Quando você paga o boleto da fatura, o dinheiro sai do banco sem lançar a despesa uma segunda vez.",
+      "Compras no cartão entram no Resultado (DRE) no mês de vencimento da fatura. Quando você paga o boleto da fatura, o dinheiro sai do banco sem lançar a despesa uma segunda vez.",
   },
   {
     title: "4. Reservas Sem Dupla Contagem",
     summary:
-      "Aportes apenas movem dinheiro do Saldo Livre para o Reservado (nunca são despesa). Ao pagar uma conta com a reserva, ela entra no DRE uma vez e baixa a reserva junto.",
+      "Guardar na reserva (Aporte) apenas separa dinheiro do Saldo Livre para o Reservado (nunca é despesa). Ao pagar uma conta com a reserva, ela entra no DRE uma vez e abate a reserva junto.",
   },
   {
     title: "5. Equipe e Recuperação 100% Sem E-mail",

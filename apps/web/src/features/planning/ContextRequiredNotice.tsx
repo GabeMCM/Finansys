@@ -17,12 +17,12 @@ export function ContextRequiredNotice({
         </div>
         <div>
           <h1 className="text-[18px] font-semibold text-[var(--text-primary)]">
-            Selecione um contexto para {featureLabel}
+            Selecione um perfil para {featureLabel}
           </h1>
           <p className="mt-1 text-[13px] text-[var(--text-secondary)] max-w-[640px]">
-            Para preservar a separação patrimonial entre finanças pessoais,
-            familiares e empresariais, recorrências, compromissos, ciclos anuais
-            e simulações operam dentro de um contexto financeiro específico.
+            Para preservar a separação entre finanças pessoais, familiares e
+            empresariais, recorrências, financiamentos, planejamento anual e
+            simulações operam dentro de um perfil financeiro específico.
           </p>
         </div>
       </div>

@@ -567,7 +567,7 @@ export function CategoriesPage() {
             Categorias &amp; Subcategorias
           </h1>
           <p className="text-[13px] text-[var(--text-secondary)]">
-            Organize receitas e despesas em até 2 níveis, ajuste o DRE e acompanhe vínculos reais por contexto financeiro.
+            Organize receitas e despesas em até 2 níveis, ajuste o DRE e acompanhe vínculos reais por perfil financeiro.
           </p>
         </div>
 
@@ -596,7 +596,7 @@ export function CategoriesPage() {
               htmlFor="cats-context-select"
               className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
             >
-              Contexto financeiro
+              Perfil financeiro
             </label>
             <select
               id="cats-context-select"
@@ -824,7 +824,7 @@ export function CategoriesPage() {
           <EmptyState
             icon={<FolderTree className="w-5 h-5" aria-hidden="true" />}
             title="Nenhuma categoria encontrada para estes filtros"
-            description="Ajuste a busca ou os filtros de natureza, situação e classificação DRE, ou cadastre uma nova categoria neste contexto."
+            description="Ajuste a busca ou os filtros de tipo, situação e classificação DRE, ou cadastre uma nova categoria neste perfil."
             action={
               hasActiveFilters ? (
                 <Button

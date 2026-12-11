@@ -610,7 +610,7 @@ export function ProjectionsSimulatorPage({
           <div className="flex items-center gap-2">
             <ContextDot contextType={activeContext.contextType} />
             <h1 className="text-[20px] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-              Projeções &amp; Simulador What-If · {activeContext.name}
+              Projeções &amp; Simulador (E se...?) · {activeContext.name}
             </h1>
           </div>
           <p className="text-[13px] text-[var(--text-secondary)]">
@@ -656,7 +656,7 @@ export function ProjectionsSimulatorPage({
               }`}
             >
               <GitCompare className="w-3.5 h-3.5" aria-hidden="true" />
-              Simulador What-If
+              Simulador (E se...?)
             </button>
           </div>
         </div>
@@ -704,7 +704,7 @@ export function ProjectionsSimulatorPage({
             iconRight={<ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />}
             onClick={() => setTab("simulations")}
           >
-            Testar hipóteses no Simulador What-If
+            Testar cenários no Simulador (E se...?)
           </Button>
         )}
       </div>
@@ -912,7 +912,7 @@ export function ProjectionsSimulatorPage({
                     Despesas percentuais acompanham dinamicamente receitas simuladas:
                   </strong>{" "}
                   alterações testadas nas receitas base recalculam automaticamente
-                  as despesas vinculadas abaixo apenas dentro deste cenário What-If,
+                  as despesas vinculadas abaixo apenas dentro desta simulação,
                   preservando o planejamento oficial.
                 </div>
               </div>
@@ -1015,7 +1015,7 @@ export function ProjectionsSimulatorPage({
             <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)]">
               <EmptyState
                 icon={<Layers className="w-5 h-5" aria-hidden="true" />}
-                title="Crie seu primeiro cenário What-If"
+                title="Crie seu primeiro cenário no Simulador (E se...?)"
                 description="Teste mudanças de aluguel, novos financiamentos, cortes por categoria ou metas antes de assumir qualquer compromisso oficial."
                 action={
                   canManageSim ? (
@@ -1322,7 +1322,7 @@ export function ProjectionsSimulatorPage({
       <Modal
         open={newSimOpen}
         onClose={() => setNewSimOpen(false)}
-        title="Nova simulação isolada (What-If)"
+        title="Nova simulação isolada (E se...?)"
         subtitle={activeContext.name}
         footer={
           <>
@@ -1365,7 +1365,7 @@ export function ProjectionsSimulatorPage({
               htmlFor="sim-cycle"
               className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
             >
-              Ciclo anual base
+              Ano base do planejamento
             </label>
             <select
               id="sim-cycle"
@@ -1446,7 +1446,7 @@ export function ProjectionsSimulatorPage({
                 Nova receita ou despesa recorrente
               </option>
               <option value="ADD_COMMITMENT">
-                Novo compromisso parcelado
+                Novo financiamento / parcelamento
               </option>
               <option value="ADD_ONE_OFF">
                 Receita ou despesa avulsa em um mês
@@ -1489,7 +1489,7 @@ export function ProjectionsSimulatorPage({
                 htmlFor="adj-kind"
                 className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
               >
-                Natureza
+                Tipo
               </label>
               <select
                 id="adj-kind"
@@ -1711,7 +1711,7 @@ export function ProjectionsSimulatorPage({
               />
               <span>
                 Revise abaixo o resumo das alterações que serão gravadas de
-                forma atômica no planejamento oficial do contexto{" "}
+                forma atômica no planejamento oficial do perfil{" "}
                 <strong>{activeContext.name}</strong>.
               </span>
             </div>
@@ -1753,7 +1753,7 @@ export function ProjectionsSimulatorPage({
       >
         <p className="text-[13px] text-[var(--text-secondary)]">
           Esta ação remove apenas o rascunho simulado. Todas as recorrências,
-          compromissos e saldos do planejamento oficial permanecem 100%
+          financiamentos e saldos do planejamento oficial permanecem 100%
           intactos.
         </p>
       </Modal>

@@ -57,9 +57,19 @@ export function InlineCategoryCreatePopover({
   const [colorToken, setColorToken] = useState<CategoryColorToken | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const lastInitKeyRef = useRef<string | null>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      lastInitKeyRef.current = null;
+      return;
+    }
+    const initKey = `${parentCategory?.id ?? "ROOT"}:${effectiveNature}`;
+    if (lastInitKeyRef.current === initKey) return;
+    lastInitKeyRef.current = initKey;
+
     setName("");
     setShowOptions(false);
     setDreClassification(
@@ -82,14 +92,14 @@ export function InlineCategoryCreatePopover({
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
-        onClose();
+        onCloseRef.current();
       }
     }
     window.addEventListener("keydown", handleKeyDownCapture, true);
     return () => {
       window.removeEventListener("keydown", handleKeyDownCapture, true);
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -178,7 +188,7 @@ export function InlineCategoryCreatePopover({
             <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
               {contextName && (
                 <span className="px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)]">
-                  Contexto: {contextName}
+                  Perfil: {contextName}
                 </span>
               )}
               <span
@@ -206,7 +216,7 @@ export function InlineCategoryCreatePopover({
           <p className="text-[12px] text-[var(--text-secondary)]">
             {isSubcategory
               ? "A subcategoria será criada e selecionada sem apagar os dados já preenchidos."
-              : "A categoria será salva neste contexto e selecionada automaticamente no formulário."}
+              : "A categoria será salva neste perfil e selecionada automaticamente no formulário."}
           </p>
 
           <div>

@@ -96,7 +96,7 @@ export function RegisterPage() {
   return (
     <AuthShellLayout
       title="Criar organização inicial"
-      subtitle="Configure sua conta e o primeiro contexto financeiro em menos de 1 minuto."
+      subtitle="Configure sua conta e o primeiro perfil financeiro em menos de 1 minuto."
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
         <div className="space-y-3">
@@ -232,7 +232,7 @@ export function RegisterPage() {
                 htmlFor="reg-context"
                 className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
               >
-                Primeiro contexto
+                Primeiro perfil financeiro
               </label>
               <input
                 id="reg-context"

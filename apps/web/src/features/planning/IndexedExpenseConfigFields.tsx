@@ -440,7 +440,7 @@ export function IndexedExpenseConfigFields({
                 htmlFor={`${idPrefix}-base-entry`}
                 className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
               >
-                Lançamento de receita base (neste contexto)
+                Lançamento de receita base (neste perfil)
               </label>
               <select
                 id={`${idPrefix}-base-entry`}
@@ -452,7 +452,7 @@ export function IndexedExpenseConfigFields({
                   <option value="">
                     {loadingTargets
                       ? "Carregando receitas..."
-                      : "Nenhuma receita encontrada neste contexto"}
+                      : "Nenhuma receita encontrada neste perfil"}
                   </option>
                 ) : (
                   incomeEntries.map((inc) => (
@@ -477,7 +477,7 @@ export function IndexedExpenseConfigFields({
                 htmlFor={`${idPrefix}-base-rule`}
                 className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
               >
-                Regra recorrente de receita (pareada por mês de competência)
+                Regra recorrente de receita (pareada pelo mesmo mês de referência)
               </label>
               <select
                 id={`${idPrefix}-base-rule`}
@@ -489,7 +489,7 @@ export function IndexedExpenseConfigFields({
                   <option value="">
                     {loadingTargets
                       ? "Carregando recorrências de receita..."
-                      : "Nenhuma regra recorrente de receita neste contexto"}
+                      : "Nenhuma regra recorrente de receita neste perfil"}
                   </option>
                 ) : (
                   incomeRecurrences.map((rule) => (
@@ -593,7 +593,7 @@ export function IndexedExpenseConfigFields({
                     <strong className="text-[var(--text-primary)]">
                       {preview.formulaLabelPT}
                     </strong>{" "}
-                    · Base na competência:{" "}
+                    · Base no mês de referência:{" "}
                     <span className="font-mono-ledger tabular-nums text-[var(--text-primary)]">
                       {formatMinor(preview.baseAmountMinor, currencyCode)}
                     </span>
@@ -608,7 +608,7 @@ export function IndexedExpenseConfigFields({
                     <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     <span>
                       <strong>Aguardando receita base no mês</strong> — a despesa será salva em{" "}
-                      {formatMinor(0, currencyCode)} e atualizará automaticamente assim que houver receita na competência.
+                      {formatMinor(0, currencyCode)} e atualizará automaticamente assim que houver receita no mês.
                     </span>
                   </div>
                 )}

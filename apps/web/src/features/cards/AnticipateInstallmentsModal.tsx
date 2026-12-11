@@ -396,7 +396,7 @@ export function AnticipateInstallmentsModal({
             {effectiveDiscountMinor > 0 && (
               <p className="text-[11px] text-[var(--semantic-income)]">
                 O desconto recompõe seu limite imediatamente e abate a despesa
-                no DRE da competência alvo.
+                no mês de referência escolhido (DRE).
               </p>
             )}
           </div>

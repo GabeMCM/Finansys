@@ -44,10 +44,34 @@ import {
   ReasonActionModal,
   SettleEntryModal,
 } from "@/features/ledger/EntryActionModals.tsx";
+import { EditEntryModal } from "@/features/ledger/EditEntryModal.tsx";
+import { resolveEntryDisplayAccount } from "@/features/ledger/entryAccountDisplay.ts";
 import { EntryDetailDrawer } from "@/features/ledger/EntryDetailDrawer.tsx";
 import { OccurrenceScopeEditModal } from "@/features/planning/OccurrenceScopeEditModal.tsx";
 
 type LedgerTab = "entries" | "statement";
+
+function sanitizeCsvCell(value: string): string {
+  const safe = /^[\s]*[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function entryStatusLabelPt(status: EffectiveEntryStatus): string {
+  switch (status) {
+    case "PLANNED":
+      return "Previsto";
+    case "PENDING":
+      return "Pendente";
+    case "PARTIALLY_SETTLED":
+      return "Parcialmente realizado";
+    case "SETTLED":
+      return "Realizado";
+    case "OVERDUE":
+      return "Atrasado";
+    case "CANCELLED":
+      return "Cancelado";
+  }
+}
 
 export function LedgerPage() {
   const { hasPermission } = useAuth();
@@ -89,7 +113,15 @@ export function LedgerPage() {
   const [categoryFilter, setCategoryFilter] = useState("");
   const [entryAccountFilter, setEntryAccountFilter] = useState("");
   const [searchText, setSearchText] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [entriesPage, setEntriesPage] = useState(1);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedSearch(searchText);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [searchText]);
 
   const [entries, setEntries] = useState<FinancialEntryDto[]>([]);
   const [entriesTotalPages, setEntriesTotalPages] = useState(1);
@@ -119,6 +151,7 @@ export function LedgerPage() {
     null,
   );
   const [settleUseReserve, setSettleUseReserve] = useState(false);
+  const [editTarget, setEditTarget] = useState<FinancialEntryDto | null>(null);
   const [reverseTarget, setReverseTarget] = useState<FinancialEntryDto | null>(
     null,
   );
@@ -154,7 +187,7 @@ export function LedgerPage() {
         entryKind: kindFilter || undefined,
         categoryId: categoryFilter || undefined,
         accountId: entryAccountFilter || undefined,
-        search: searchText.trim() || undefined,
+        search: debouncedSearch.trim() || undefined,
         page: entriesPage,
         pageSize: 25,
       });
@@ -177,7 +210,7 @@ export function LedgerPage() {
     kindFilter,
     categoryFilter,
     entryAccountFilter,
-    searchText,
+    debouncedSearch,
     entriesPage,
     pushToast,
   ]);
@@ -195,7 +228,7 @@ export function LedgerPage() {
         from: fromDate || undefined,
         to: toDate || undefined,
         movementType: movementTypeFilter || undefined,
-        search: searchText.trim() || undefined,
+        search: debouncedSearch.trim() || undefined,
         page: statementPage,
         pageSize: 25,
       });
@@ -221,7 +254,7 @@ export function LedgerPage() {
     fromDate,
     toDate,
     movementTypeFilter,
-    searchText,
+    debouncedSearch,
     statementPage,
     pushToast,
   ]);
@@ -273,11 +306,6 @@ export function LedgerPage() {
     return activeContextCategories.find((c) => c.id === id)?.name ?? "Categoria";
   }
 
-  function resolveAccountName(id: string | null): string {
-    if (!id) return "—";
-    return allCtxAccounts.find((a) => a.id === id)?.name ?? "Conta";
-  }
-
   function clearFilters() {
     setFromDate(initialMonth.from);
     setToDate(initialMonth.to);
@@ -287,6 +315,7 @@ export function LedgerPage() {
     setEntryAccountFilter("");
     setMovementTypeFilter("");
     setSearchText("");
+    setDebouncedSearch("");
     setEntriesPage(1);
     setStatementPage(1);
   }
@@ -295,24 +324,28 @@ export function LedgerPage() {
     if (entries.length === 0) return;
     const header = [
       "Vencimento",
-      "Competencia",
+      "Mes_Referencia_DRE",
       "Tipo",
       "Descricao",
       "Categoria",
+      "Conta_Banco",
       "Situacao",
       "Moeda",
-      "Planejado",
-      "Realizado",
+      "Previsto",
+      "Pago_ou_Recebido",
     ].join(";");
     const lines = entries.map((e) =>
       [
         formatCivilDateBR(e.dueDate),
         formatCivilDateBR(e.competenceDate),
-        e.entryKind === "INCOME" ? "Receita" : "Despesa",
-        `"${e.description.replace(/"/g, '""')}"`,
-        `"${resolveCategoryName(e.categoryId).replace(/"/g, '""')}"`,
-        e.effectiveStatus,
-        e.currencyCode,
+        sanitizeCsvCell(e.entryKind === "INCOME" ? "Receita" : "Despesa"),
+        sanitizeCsvCell(e.description),
+        sanitizeCsvCell(resolveCategoryName(e.categoryId)),
+        sanitizeCsvCell(
+          resolveEntryDisplayAccount(e, allCtxAccounts).accountName,
+        ),
+        sanitizeCsvCell(entryStatusLabelPt(e.effectiveStatus)),
+        sanitizeCsvCell(e.currencyCode),
         formatMinor(e.plannedAmountMinor, e.currencyCode),
         formatMinor(e.settledAmountMinor, e.currencyCode),
       ].join(";")
@@ -322,12 +355,12 @@ export function LedgerPage() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `extrato-${fromDate || "periodo"}.csv`;
+    link.download = `lancamentos-${fromDate || "periodo"}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   }
 
-  // Totais da tabela de Obrigações (quando mesma moeda no filtro)
+  // Totais da tabela (quando mesma moeda no filtro)
   const entriesTotals = useMemo(() => {
     const currency = activeContext?.defaultCurrencyCode ?? "BRL";
     let planned = 0;
@@ -345,9 +378,9 @@ export function LedgerPage() {
     {
       key: "date",
       header: dateField === "competence"
-        ? "Competência"
+        ? "Mês de referência"
         : dateField === "settlement"
-        ? "Liquidação"
+        ? "Pago / Recebido em"
         : "Vencimento",
       renderCell: (row) => (
         <span className="font-mono-ledger text-[12px] text-[var(--text-secondary)]">
@@ -402,12 +435,15 @@ export function LedgerPage() {
     },
     {
       key: "account",
-      header: "Conta",
-      renderCell: (row) => (
-        <span className="text-[12px] text-[var(--text-secondary)]">
-          {resolveAccountName(row.expectedAccountId)}
-        </span>
-      ),
+      header: "Conta / Banco",
+      renderCell: (row) => {
+        const display = resolveEntryDisplayAccount(row, allCtxAccounts);
+        return (
+          <span className="text-[12px] text-[var(--text-secondary)]">
+            {display.accountName}
+          </span>
+        );
+      },
     },
     {
       key: "status",
@@ -422,7 +458,7 @@ export function LedgerPage() {
     },
     {
       key: "planned",
-      header: "Planejado",
+      header: "Previsto",
       align: "right",
       renderCell: (row) => (
         <span className="text-[var(--text-secondary)]">
@@ -440,7 +476,7 @@ export function LedgerPage() {
     },
     {
       key: "settled",
-      header: "Realizado",
+      header: "Pago / Recebido",
       align: "right",
       renderCell: (row) =>
         row.settledAmountMinor === 0 ? (
@@ -467,7 +503,7 @@ export function LedgerPage() {
     },
     {
       key: "variance",
-      header: "Desvio",
+      header: "Diferença (Pago vs. Previsto)",
       align: "right",
       renderCell: (row) => {
         if (row.settledAmountMinor === 0) {
@@ -516,15 +552,15 @@ export function LedgerPage() {
                 size="sm"
                 onClick={() => setSettleTarget(row)}
               >
-                Liquidar
+                {row.entryKind === "INCOME" ? "Receber" : "Pagar"}
               </Button>
             )}
             {row.settledAmountMinor > 0 && canReverse && (
               <button
                 type="button"
                 onClick={() => setReverseTarget(row)}
-                aria-label={`Estornar ${row.description}`}
-                title="Estornar lançamento"
+                aria-label={`Desfazer pagamento de ${row.description}`}
+                title="Desfazer pagamento (Estorno)"
                 className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:text-[var(--semantic-warning)] hover:bg-[var(--semantic-warning-bg)] cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
@@ -548,12 +584,12 @@ export function LedgerPage() {
     },
     {
       key: "type",
-      header: "Natureza",
+      header: "Tipo",
       renderCell: (row) => <MovementTypeBadge type={row.movementType} />,
     },
     {
       key: "description",
-      header: "Histórico do Razão",
+      header: "Descrição no extrato",
       renderCell: (row) => (
         <div>
           <div className="font-medium text-[var(--text-primary)]">
@@ -561,7 +597,7 @@ export function LedgerPage() {
           </div>
           {row.reversedByMovementId && (
             <div className="text-[11px] text-[var(--semantic-warning)]">
-              Movimentação estornada posteriormente
+              Movimentação desfeita posteriormente (Estorno)
             </div>
           )}
         </div>
@@ -610,8 +646,8 @@ export function LedgerPage() {
       <div className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)]">
         <EmptyState
           icon={<FileSpreadsheet className="w-5 h-5" aria-hidden="true" />}
-          title="Selecione um contexto financeiro"
-          description="Use o seletor no topo da página para consultar o extrato individual de cada contexto."
+          title="Selecione um perfil financeiro"
+          description="Use o seletor no topo da página para consultar os lançamentos e o extrato de cada perfil."
         />
       </div>
     );
@@ -627,7 +663,7 @@ export function LedgerPage() {
             <span>{activeContext.name}</span>
           </div>
           <h1 className="mt-0.5 text-[20px] leading-7 font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-            Extrato &amp; Movimentações
+            Lançamentos &amp; Extrato
           </h1>
         </div>
 
@@ -656,37 +692,44 @@ export function LedgerPage() {
       </div>
 
       {/* Duas Visões Segregadas */}
-      <div
-        role="tablist"
-        aria-label="Visões do extrato financeiro"
-        className="inline-flex flex-wrap p-1 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] gap-1"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "entries"}
-          onClick={() => setActiveTab("entries")}
-          className={`px-3 py-1.5 text-[13px] font-medium rounded-[4px] cursor-pointer transition-colors ${
-            activeTab === "entries"
-              ? "bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)]"
-              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          }`}
+      <div className="space-y-1.5">
+        <div
+          role="tablist"
+          aria-label="Visões dos lançamentos e extrato"
+          className="inline-flex flex-wrap p-1 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] gap-1"
         >
-          Obrigações &amp; Planejado vs. Realizado
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === "statement"}
-          onClick={() => setActiveTab("statement")}
-          className={`px-3 py-1.5 text-[13px] font-medium rounded-[4px] cursor-pointer transition-colors ${
-            activeTab === "statement"
-              ? "bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)]"
-              : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
-          }`}
-        >
-          Razão Bancário Real (Por Conta)
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "entries"}
+            onClick={() => setActiveTab("entries")}
+            className={`px-3 py-1.5 text-[13px] font-medium rounded-[4px] cursor-pointer transition-colors ${
+              activeTab === "entries"
+                ? "bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)]"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            Contas a Pagar / Receber &amp; Lançamentos
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "statement"}
+            onClick={() => setActiveTab("statement")}
+            className={`px-3 py-1.5 text-[13px] font-medium rounded-[4px] cursor-pointer transition-colors ${
+              activeTab === "statement"
+                ? "bg-[var(--bg-surface)] text-[var(--text-primary)] border border-[var(--border-hairline)]"
+                : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            }`}
+          >
+            Movimentação Bancária Real (Por Conta)
+          </button>
+        </div>
+        <p className="text-[12px] text-[var(--text-secondary)]">
+          {activeTab === "entries"
+            ? "Acompanhe o que já foi pago ou recebido e o que ainda está em aberto."
+            : "Veja exatamente o que entrou e saiu em cada conta bancária e o saldo dia a dia."}
+        </p>
       </div>
 
       {/* Barra de Filtros Persistente */}
@@ -697,7 +740,7 @@ export function LedgerPage() {
               htmlFor="stmt-account"
               className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
             >
-              Conta do razão
+              Extrato do banco / conta
             </label>
             <select
               id="stmt-account"
@@ -776,8 +819,8 @@ export function LedgerPage() {
                 className="ledger-input h-8 text-[12px]"
               >
                 <option value="due">Vencimento</option>
-                <option value="competence">Competência</option>
-                <option value="settlement">Liquidação</option>
+                <option value="competence">Mês de referência (DRE)</option>
+                <option value="settlement">Data do pagamento / recebimento</option>
               </select>
             </div>
 
@@ -860,7 +903,7 @@ export function LedgerPage() {
               htmlFor="flt-mtype"
               className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
             >
-              Natureza
+              Tipo de movimentação
             </label>
             <select
               id="flt-mtype"
@@ -872,11 +915,11 @@ export function LedgerPage() {
               className="ledger-input h-8 text-[12px]"
             >
               <option value="">Todas</option>
-              <option value="ENTRY_SETTLEMENT">Liquidação</option>
+              <option value="ENTRY_SETTLEMENT">Pagamento / Recebimento</option>
               <option value="TRANSFER_IN">Transferência (Entrada)</option>
               <option value="TRANSFER_OUT">Transferência (Saída)</option>
               <option value="RECONCILIATION_ADJUSTMENT">
-                Ajuste de Conciliação
+                Ajuste de conferência
               </option>
               <option value="REVERSAL">Estorno</option>
             </select>
@@ -977,16 +1020,16 @@ export function LedgerPage() {
                     row.status === "PLANNED" ||
                     row.status === "PARTIALLY_SETTLED") &&
                     canSettle && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSettleTarget(row);
-                      }}
-                      className="text-[12px] font-semibold text-[var(--accent-link)]"
-                    >
-                      Liquidar
-                    </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSettleTarget(row);
+                        }}
+                        className="text-[12px] font-semibold text-[var(--accent-link)]"
+                      >
+                        {row.entryKind === "INCOME" ? "Receber" : "Pagar"}
+                      </button>
                   )}
                 </div>
               </div>
@@ -1076,7 +1119,7 @@ export function LedgerPage() {
                   onClick={() =>
                     navigate(`/accounts/${statementAccountId}/reconcile`)}
                 >
-                  Conciliar esta conta
+                  Conferir saldo com o banco
                 </Button>
               )}
             </div>
@@ -1125,7 +1168,7 @@ export function LedgerPage() {
                   <FileSpreadsheet className="w-5 h-5" aria-hidden="true" />
                 }
                 title="Nenhuma movimentação efetivada nesta conta"
-                description="O razão bancário exibe exclusivamente liquidações, transferências, ajustes e estornos confirmados."
+                description="A movimentação bancária real exibe exclusivamente pagamentos, recebimentos, transferências, ajustes e estornos confirmados."
               />
             }
           />
@@ -1201,6 +1244,12 @@ export function LedgerPage() {
           setSelectedEntry(null);
           setCancelTarget(e);
         }}
+        onRequestEdit={canUpdate
+          ? (e) => {
+            setSelectedEntry(null);
+            setEditTarget(e);
+          }
+          : undefined}
         onRequestEditScope={canManageRecurrence
           ? (e) => {
             setSelectedEntry(null);
@@ -1256,16 +1305,30 @@ export function LedgerPage() {
         }}
       />
 
+      <EditEntryModal
+        entry={editTarget}
+        categories={activeContextCategories}
+        accounts={allCtxAccounts}
+        contextTimezone={activeContext.timezone}
+        onClose={() => setEditTarget(null)}
+        onSuccess={(updated) => {
+          setEditTarget(null);
+          setSelectedEntry(updated);
+          void refreshWorkspace();
+          notifyDataChanged();
+        }}
+      />
+
       <ReasonActionModal
         open={Boolean(reverseTarget)}
-        title="Estornar liquidação"
+        title="Desfazer pagamento (Estorno)"
         subtitle={
           reverseTarget
-            ? `Esta ação cria um movimento inverso auditável para "${reverseTarget.description}", preservando o histórico.`
+            ? `Esta ação cria um movimento inverso auditável para "${reverseTarget.description}", preservando todo o histórico.`
             : ""
         }
         confirmLabel="Confirmar estorno"
-        placeholder="Ex.: Lançamento liquidado na conta incorreta"
+        placeholder="Ex.: Lançamento pago na conta incorreta"
         onClose={() => setReverseTarget(null)}
         onConfirm={async (reason, closedCycleOverrideReason) => {
           if (!reverseTarget) return;
@@ -1275,7 +1338,7 @@ export function LedgerPage() {
           });
           pushToast({
             tone: "info",
-            message: "Estorno registrado no razão mantendo trilha completa.",
+            message: "Pagamento desfeito (Estorno) preservando o histórico completo.",
           });
           await refreshWorkspace();
           notifyDataChanged();
@@ -1284,7 +1347,7 @@ export function LedgerPage() {
 
       <ReasonActionModal
         open={Boolean(cancelTarget)}
-        title="Cancelar obrigação"
+        title="Cancelar lançamento"
         subtitle={
           cancelTarget
             ? `Cancelar "${cancelTarget.description}" mantém o registro marcado como Cancelado para fins de histórico.`
@@ -1302,7 +1365,7 @@ export function LedgerPage() {
           });
           pushToast({
             tone: "info",
-            message: "Obrigação cancelada mantendo registro histórico.",
+            message: "Lançamento cancelado mantendo registro histórico.",
           });
           await refreshWorkspace();
           notifyDataChanged();

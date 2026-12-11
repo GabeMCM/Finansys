@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowLeftRight, Lock, PiggyBank } from "lucide-react";
 import type {
   FinancialAccountDto,
@@ -56,9 +56,16 @@ export function ReserveContributionDrawer({
   const [notes, setNotes] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const lastReserveIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!reserve) return;
+    if (!reserve) {
+      lastReserveIdRef.current = null;
+      return;
+    }
+    if (lastReserveIdRef.current === reserve.id) return;
+    lastReserveIdRef.current = reserve.id;
+
     setErrorMsg(null);
     setMode("VIRTUAL");
     setAmountMinor(reserve.suggestedMonthlyContributionMinor ?? null);
@@ -107,7 +114,7 @@ export function ReserveContributionDrawer({
     setErrorMsg(null);
 
     if (!amountMinor || amountMinor <= 0) {
-      setErrorMsg("Informe um valor maior que zero para registrar o aporte.");
+      setErrorMsg("Informe um valor maior que zero para guardar na reserva.");
       return;
     }
 
@@ -156,9 +163,9 @@ export function ReserveContributionDrawer({
 
       pushToast({
         tone: "success",
-        message: `Aporte de ${
+        message: `Valor de ${
           formatMinor(amountMinor, reserve.currencyCode)
-        } registrado em "${reserve.name}".`,
+        } guardado na reserva "${reserve.name}".`,
       });
       onSuccess();
       onClose();
@@ -177,7 +184,7 @@ export function ReserveContributionDrawer({
     <Drawer
       open={Boolean(reserve)}
       onClose={onClose}
-      title="Aportar na reserva"
+      title="Guardar na reserva (Aporte)"
       subtitle={
         <span className="inline-flex items-center gap-1.5 flex-wrap">
           <strong className="text-[var(--text-primary)]">{reserve.name}</strong>
@@ -200,7 +207,7 @@ export function ReserveContributionDrawer({
             loading={submitting}
             iconLeft={<PiggyBank className="w-4 h-4" aria-hidden="true" />}
           >
-            Confirmar aporte
+            Confirmar depósito na reserva
           </Button>
         </div>
       }
@@ -214,7 +221,7 @@ export function ReserveContributionDrawer({
         <div className="space-y-1.5">
           <div className="flex items-center gap-1.5">
             <span className="block text-[12px] font-medium text-[var(--text-secondary)]">
-              Modalidade do aporte
+              Como deseja guardar
             </span>
             <HelpTip topicId="reserveContribution.mode" />
           </div>
@@ -229,10 +236,10 @@ export function ReserveContributionDrawer({
               }`}
             >
               <div className="text-[12px] font-semibold">
-                Aporte virtual
+                Separar saldo existente
               </div>
               <div className="text-[11px] text-[var(--text-muted)]">
-                Carimba saldo já existente sem mover dinheiro entre bancos
+                Separa dinheiro que já está nas contas sem mover entre bancos
               </div>
             </button>
             <button
@@ -247,10 +254,10 @@ export function ReserveContributionDrawer({
             >
               <div className="inline-flex items-center gap-1 text-[12px] font-semibold">
                 <ArrowLeftRight className="w-3.5 h-3.5" aria-hidden="true" />
-                Transferência + Aporte
+                Transferir + Guardar na reserva
               </div>
               <div className="text-[11px] text-[var(--text-muted)]">
-                Transfere da conta corrente e aporta atomicamente
+                Transfere da conta corrente e guarda na reserva ao mesmo tempo
               </div>
             </button>
           </div>
@@ -259,7 +266,7 @@ export function ReserveContributionDrawer({
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <CurrencyInput
             id="contrib-amount"
-            label={`Valor do aporte (${reserve.currencyCode}) *`}
+            label={`Valor a guardar (${reserve.currencyCode}) *`}
             currencyCode={reserve.currencyCode}
             valueMinor={amountMinor}
             onChangeMinor={setAmountMinor}
@@ -391,7 +398,7 @@ export function ReserveContributionDrawer({
             type="text"
             value={notes}
             onChange={(e) => setNotes(e.target.value)}
-            placeholder="Ex.: Aporte referente ao salário do mês"
+            placeholder="Ex.: Valor guardado referente ao salário do mês"
             className="ledger-input w-full"
           />
         </div>
@@ -425,7 +432,7 @@ export function ReserveContributionDrawer({
               aria-hidden="true"
             />
             <span>
-              Este aporte supera seu Saldo Livre atual (
+              Este valor supera seu Saldo Livre atual (
               {formatMinor(contextFreeBalanceMinor ?? 0, reserve.currencyCode)}).
               A operação será registrada normalmente, mas poderá gerar um alerta
               não-bloqueante de Reserva Descoberta.

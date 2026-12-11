@@ -241,7 +241,7 @@ export function ExecutiveDashboardPage() {
             Dashboard Executivo
           </h1>
           <p className="text-[13px] text-[var(--text-secondary)]">
-            Visão integrada de resultado, liquidez real, distribuição de gastos e alertas preventivos.
+            Visão integrada de resultado, saldo disponível na hora, distribuição de gastos e alertas.
           </p>
         </div>
 
@@ -334,7 +334,7 @@ export function ExecutiveDashboardPage() {
             htmlFor="dash-ctx"
             className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
           >
-            Contexto
+            Perfil
           </label>
           <select
             id="dash-ctx"
@@ -415,7 +415,7 @@ export function ExecutiveDashboardPage() {
           <EmptyState
             icon={<Lock className="w-5 h-5" aria-hidden="true" />}
             title="Sem permissão para visualizar relatórios"
-            description="Seu perfil atual não possui autorização de leitura de relatórios nos contextos desta organização."
+            description="Seu acesso atual não possui permissão para ver relatórios nos perfis desta organização."
           />
         </div>
       ) : loading && !dashboard ? (

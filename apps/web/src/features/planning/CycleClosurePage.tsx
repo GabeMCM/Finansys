@@ -648,8 +648,8 @@ export function CycleClosurePage({ year }: { year: number }) {
       );
       pushToast({
         tone: "success",
-        title: `Ciclo ${year} encerrado e ${data.activeNextCycle.year} ativado`,
-        message: `${data.generatedEntriesCount} ocorrência(s) recorrente(s) geradas e ${data.linkedCommitmentsCount} compromisso(s) transportados.`,
+        title: `Ano ${year} encerrado e ${data.activeNextCycle.year} ativado`,
+        message: `${data.generatedEntriesCount} ocorrência(s) recorrente(s) geradas e ${data.linkedCommitmentsCount} financiamento(s) transportados.`,
       });
       await refreshWorkspace();
       notifyDataChanged();
@@ -682,7 +682,7 @@ export function CycleClosurePage({ year }: { year: number }) {
             className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--accent-link)] hover:underline cursor-pointer mb-1"
           >
             <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-            Voltar para Ciclos &amp; Orçamento
+            Voltar para Planejamento Anual
           </button>
           <div className="flex items-center gap-2">
             <ContextDot contextType={activeContext.contextType} />
@@ -691,7 +691,7 @@ export function CycleClosurePage({ year }: { year: number }) {
             </h1>
           </div>
           <p className="text-[12px] text-[var(--text-secondary)]">
-            Rascunho salvo automaticamente · O ciclo {year} permanece{" "}
+            Rascunho salvo automaticamente · O ano {year} permanece{" "}
             <strong>Ativo</strong> até a confirmação final na Etapa 3.
           </p>
         </div>
@@ -718,12 +718,12 @@ export function CycleClosurePage({ year }: { year: number }) {
             {
               num: 1 as ClosureStep,
               title: `1. Pendências de ${year}`,
-              desc: "Liquidar, cancelar ou manter em aberto",
+              desc: "Pagar, receber, cancelar ou manter em aberto",
             },
             {
               num: 2 as ClosureStep,
-              title: `2. Orçamento ${nextYear}`,
-              desc: "Revisar sugestões explicáveis por natureza",
+              title: `2. Planejamento ${nextYear}`,
+              desc: "Revisar sugestões explicáveis de como estimar",
             },
             {
               num: 3 as ClosureStep,
@@ -770,9 +770,10 @@ export function CycleClosurePage({ year }: { year: number }) {
         /* PASSO 1: Pendências em aberto no ciclo */
         <div className="space-y-4">
           <div className="p-3.5 rounded-[var(--radius-md)] bg-[var(--flow-neutral-bg)] border border-[var(--flow-neutral-border)] text-[13px] text-[var(--flow-neutral)]">
-            <strong>Obrigações em aberto não impedem o fechamento.</strong>{" "}
-            Contas mantidas em aberto preservam a competência original de{" "}
-            {year} e poderão ser baixadas normalmente no caixa em {nextYear}.
+            <strong>Contas em aberto não impedem o encerramento.</strong>{" "}
+            Contas mantidas em aberto preservam o mês de referência original de{" "}
+            {year} e poderão ser pagas ou recebidas normalmente no caixa em{" "}
+            {nextYear}.
           </div>
 
           {review.openObligations.length === 0 ? (
@@ -785,7 +786,7 @@ export function CycleClosurePage({ year }: { year: number }) {
                   />
                 }
                 title={`Nenhuma pendência em aberto em ${year}`}
-                description={`Todas as obrigações de ${year} já estão liquidadas ou encerradas. Você pode avançar diretamente para revisar o orçamento de ${nextYear}.`}
+                description={`Todas as contas de ${year} já estão pagas, recebidas ou encerradas. Você pode avançar para revisar o planejamento de ${nextYear}.`}
                 action={
                   <Button
                     variant="primary"
@@ -819,7 +820,7 @@ export function CycleClosurePage({ year }: { year: number }) {
                     </div>
                     <div className="text-[11px] text-[var(--text-secondary)]">
                       Vencimento {formatCivilDateBR(ob.dueDate)} · Padrão: manter
-                      em aberto na competência {year}
+                      em aberto no mês de referência {year}
                     </div>
                   </div>
 
@@ -833,7 +834,7 @@ export function CycleClosurePage({ year }: { year: number }) {
                         size="sm"
                         onClick={() => setSettleTarget(ob)}
                       >
-                        Liquidar agora
+                        {ob.entryKind === "INCOME" ? "Receber agora" : "Pagar agora"}
                       </Button>
                     )}
                     {canCancel && ob.settledAmountMinor === 0 && (
@@ -857,7 +858,7 @@ export function CycleClosurePage({ year }: { year: number }) {
               iconRight={<ArrowRight className="w-4 h-4" aria-hidden="true" />}
               onClick={() => setStep(2)}
             >
-              Avançar para Orçamento de {nextYear}
+              Avançar para Planejamento de {nextYear}
             </Button>
           </div>
         </div>
@@ -983,8 +984,8 @@ export function CycleClosurePage({ year }: { year: number }) {
               </div>
               <p className="text-[12px] text-[var(--text-secondary)]">
                 Será gravado um retrato histórico imutável do fechamento de{" "}
-                {year}, preservando todas as liquidações, planejamentos e taxas
-                cambiais históricas.
+                {year}, preservando todos os pagamentos e recebimentos,
+                planejamentos e taxas cambiais históricas.
               </p>
               <div className="pt-2 border-t border-[var(--border-hairline)] text-[13px] space-y-1.5">
                 <div className="flex justify-between">
@@ -996,8 +997,9 @@ export function CycleClosurePage({ year }: { year: number }) {
                   </strong>
                 </div>
                 <div className="text-[11px] text-[var(--text-muted)]">
-                  Estas obrigações continuarão disponíveis para liquidação
-                  normal em {nextYear} mantendo competência em {year}.
+                  Estas contas continuarão disponíveis para pagamento ou
+                  recebimento normal em {nextYear}, mantendo o mês de referência
+                  em {year}.
                 </div>
               </div>
             </div>
@@ -1057,8 +1059,8 @@ export function CycleClosurePage({ year }: { year: number }) {
 
           <div className="p-3.5 rounded-[var(--radius-md)] bg-[var(--semantic-warning-bg)] border border-[var(--semantic-warning-border)] text-[13px] text-[var(--semantic-warning)]">
             <strong>Confirmação definitiva:</strong> Ao confirmar abaixo, o
-            ciclo {year} será encerrado e o ciclo {nextYear} será ativado
-            imediatamente com geração das ocorrências planejadas.
+            ano {year} será encerrado e o planejamento de {nextYear} será ativado
+            imediatamente com geração das contas previstas.
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3">

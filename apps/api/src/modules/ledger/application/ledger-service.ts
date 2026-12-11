@@ -87,6 +87,11 @@ import {
 } from "../domain/balance-calculator.ts";
 import type { LocalAttachmentStorage } from "../infrastructure/attachment-storage.ts";
 import {
+  applySettledAccountsToEntryDtos,
+  type EntrySettledAccountsInfo,
+  loadSettledAccountsByEntryIdsInTx,
+} from "../infrastructure/entry-settlement-queries.ts";
+import {
   bankReconciliations,
   entryAttachments,
   financialAccounts,
@@ -148,6 +153,7 @@ function toMovementDto(
 function toEntryDto(
   row: typeof financialEntries.$inferSelect,
   todayInContextTz: string,
+  settledInfo?: EntrySettledAccountsInfo,
 ): FinancialEntryDto {
   const status = row.status as EntryStatus;
   const remaining = row.plannedAmountMinor > row.settledAmountMinor
@@ -170,6 +176,8 @@ function toEntryDto(
     subcategoryId: row.subcategoryId,
     costCenterId: row.costCenterId ?? null,
     expectedAccountId: row.expectedAccountId,
+    lastSettledAccountId: settledInfo?.lastSettledAccountId ?? null,
+    settledAccountIds: settledInfo?.settledAccountIds ?? [],
     competenceDate: row.competenceDate,
     dueDate: row.dueDate,
     lastSettlementDate: row.lastSettlementDate,
@@ -271,17 +279,22 @@ export class LedgerService {
     rows: readonly (typeof financialEntries.$inferSelect)[],
     todayInContextTz: string,
   ): Promise<FinancialEntryDto[]> {
+    if (rows.length === 0) return [];
+    const settledMap = await loadSettledAccountsByEntryIdsInTx(tx, rows);
     if (
       this.revenueIndexationPort &&
       rows.some((r) => r.amountMode === "PERCENTAGE_OF_REVENUE")
     ) {
-      return await this.revenueIndexationPort.enrichEntryDtosInTx(
+      const enriched = await this.revenueIndexationPort.enrichEntryDtosInTx(
         tx,
         rows,
         todayInContextTz,
       );
+      return applySettledAccountsToEntryDtos(enriched, settledMap);
     }
-    return rows.map((r) => toEntryDto(r, todayInContextTz));
+    return rows.map((r) =>
+      toEntryDto(r, todayInContextTz, settledMap.get(r.id))
+    );
   }
 
   private async enrichSingleEntryInTx(

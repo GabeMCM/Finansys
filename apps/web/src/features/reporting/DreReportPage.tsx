@@ -180,7 +180,11 @@ export function DreReportPage() {
         params.yearMonth
           ? formatYearMonthShortPT(params.yearMonth)
           : `${formatYearMonthShortPT(fromYearMonth)} a ${formatYearMonthShortPT(toYearMonth)}`
-      } • ${mode === "SETTLED_ONLY" ? "Somente Liquidado" : "Competência Efetiva"}`,
+      } • ${
+        mode === "SETTLED_ONLY"
+          ? "Somente pago/recebido"
+          : "Contas do mês (pagas + a pagar)"
+      }`,
     );
     setDrillData(null);
     setDrillError(null);
@@ -318,7 +322,7 @@ export function DreReportPage() {
               htmlFor="dre-ctx"
               className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
             >
-              Contexto
+              Perfil
             </label>
             <select
               id="dre-ctx"
@@ -416,7 +420,7 @@ export function DreReportPage() {
                     : "text-[var(--text-secondary)]"
                 }`}
               >
-                Competência Efetiva
+                Contas do mês (pagas + a pagar)
               </button>
               <button
                 type="button"
@@ -429,7 +433,7 @@ export function DreReportPage() {
                     : "text-[var(--text-secondary)]"
                 }`}
               >
-                Somente Liquidado
+                Somente pago / recebido
               </button>
             </div>
           </div>
@@ -840,7 +844,9 @@ export function DreReportPage() {
             <div className="flex items-center gap-2">
               <NeutralDreBadge />
               <span>
-                Transferências internas, aportes em reservas e principal de faturas anteriores permanecem neutros no DRE. Clique em qualquer valor para auditar os itens.
+                Transferências entre contas, valores guardados em reservas e
+                pagamento de faturas antigas não entram como despesa dupla no
+                DRE. Clique em qualquer valor para ver os lançamentos.
               </span>
             </div>
             {dre.appliedRates.length > 0 && (

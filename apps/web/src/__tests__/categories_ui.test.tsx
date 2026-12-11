@@ -506,7 +506,7 @@ describe("TASK-008 — Gestão Completa de Categorias e Subcategorias", () => {
       name: /Categorias & Subcategorias/i,
     });
     const ctxLink = screen.getByRole("link", {
-      name: /Contextos Financeiros/i,
+      name: /Perfis Financeiros/i,
     });
     const costCenterLink = screen.getByRole("link", {
       name: /Centros de Custo/i,
@@ -734,7 +734,7 @@ describe("TASK-008 — Gestão Completa de Categorias e Subcategorias", () => {
     );
     fireEvent.change(mergeTargetSel, { target: { value: SUB_SUPER_ID } });
     expect(
-      screen.getByText(/2 vínculo\(s\) em ciclo fechado/i),
+      screen.getByText(/2 vínculo\(s\) em ano encerrado/i),
     ).toBeInTheDocument();
     fireEvent.click(
       screen.getByRole("button", { name: /Confirmar mesclagem/i }),
@@ -905,7 +905,7 @@ describe("TASK-008 — Gestão Completa de Categorias e Subcategorias", () => {
     );
 
     fireEvent.click(
-      screen.getByRole("button", { name: /Salvar e Liquidar/i }),
+      screen.getByRole("button", { name: /Salvar e Pagar/i }),
     );
 
     await waitFor(() => {

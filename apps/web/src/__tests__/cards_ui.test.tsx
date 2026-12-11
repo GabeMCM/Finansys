@@ -433,7 +433,7 @@ describe("Etapa 5 UI — Cartões de Crédito, Faturas, Parcelamentos 120x, Rola
 
     const sidebar = await screen.findByLabelText("Módulos operacionais");
     expect(within(sidebar).getByText("Cartões & Faturas")).toBeInTheDocument();
-    expect(screen.getByText("Relatórios & DRE")).toBeInTheDocument();
+    expect(screen.getByText("Relatórios & Resultado (DRE)")).toBeInTheDocument();
 
     // Aguarda sessão e workspace carregarem antes do atalho global N
     await screen.findByText(/Proprietário · BRL/i);
@@ -508,7 +508,7 @@ describe("Etapa 5 UI — Cartões de Crédito, Faturas, Parcelamentos 120x, Rola
     // Expande parâmetros de encargos opcionais
     fireEvent.click(
       screen.getByRole("button", {
-        name: /Parâmetros de encargos para rolagem parcial/i,
+        name: /Taxas opcionais se deixar saldo em aberto/i,
       }),
     );
     fireEvent.change(screen.getByLabelText(/Juros rotativo mensal/i), {
@@ -1178,7 +1178,7 @@ describe("Etapa 5 UI — Cartões de Crédito, Faturas, Parcelamentos 120x, Rola
 
     const { container } = renderWithProviders(<AuditLogPage />);
     expect(
-      await screen.findByText("Rolagem de saldo da fatura confirmada"),
+      await screen.findByText("Saldo restante jogado para a próxima fatura"),
     ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Comparar/i }));

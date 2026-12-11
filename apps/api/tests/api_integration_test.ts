@@ -1112,6 +1112,141 @@ Deno.test({
           assertEquals(stmtPagination.page, 1);
           assertEquals(stmtPagination.pageSize, 1);
           assertEquals((stmtPagination.totalItems as number) >= 2, true);
+        },
+      );
+
+      await t.step(
+        "TASK-010 RF-112: lastSettledAccountId & settledAccountIds tracked accurately across create, settle, listEntries, and reverse",
+        async () => {
+          const createdRes = await callApi(
+            app,
+            `/api/v1/contexts/${anaContextId}/entries`,
+            {
+              method: "POST",
+              token: anaToken,
+              orgId: anaOrgId,
+              body: {
+                entryKind: "EXPENSE",
+                description: "Internet Sem Conta Prevista",
+                plannedAmountMinor: 10000,
+                currencyCode: "BRL",
+                categoryId: anaExpenseCategoryId,
+                competenceDate: "2026-11-05",
+                dueDate: "2026-11-28",
+              },
+            },
+          );
+          assertEquals(createdRes.status, 201);
+          const createdEntry = createdRes.json.data as Record<string, unknown>;
+          const testEntryId = createdEntry.id as string;
+          assertEquals(createdEntry.expectedAccountId, null);
+          assertEquals(createdEntry.lastSettledAccountId, null);
+          assertEquals(createdEntry.settledAccountIds, []);
+
+          // 1. Partial settle in anaCheckingId
+          const s1 = await callApi(
+            app,
+            `/api/v1/entries/${testEntryId}/settle`,
+            {
+              method: "POST",
+              token: anaToken,
+              body: {
+                accountId: anaCheckingId,
+                amountMinor: 4000,
+                settlementDate: "2026-11-20",
+                mode: "PARTIAL",
+              },
+            },
+          );
+          assertEquals(s1.status, 200);
+          const s1Entry = (s1.json.data as Record<string, unknown>)
+            .entry as Record<string, unknown>;
+          const mov1Id = ((s1.json.data as Record<string, unknown>)
+            .movement as Record<string, unknown>).id as string;
+          assertEquals(s1Entry.lastSettledAccountId, anaCheckingId);
+          assertEquals(s1Entry.settledAccountIds, [anaCheckingId]);
+
+          // 2. Second settlement in anaSavingsId on newer date
+          const s2 = await callApi(
+            app,
+            `/api/v1/entries/${testEntryId}/settle`,
+            {
+              method: "POST",
+              token: anaToken,
+              body: {
+                accountId: anaSavingsId,
+                amountMinor: 6000,
+                settlementDate: "2026-11-26",
+                mode: "FINAL",
+              },
+            },
+          );
+          assertEquals(s2.status, 200);
+          const s2Entry = (s2.json.data as Record<string, unknown>)
+            .entry as Record<string, unknown>;
+          const mov2Id = ((s2.json.data as Record<string, unknown>)
+            .movement as Record<string, unknown>).id as string;
+          assertEquals(s2Entry.lastSettledAccountId, anaSavingsId);
+          assertEquals(s2Entry.settledAccountIds, [
+            anaSavingsId,
+            anaCheckingId,
+          ]);
+
+          // 3. Batch listEntries returns exact settled accounts without N+1
+          const listRes = await callApi(
+            app,
+            `/api/v1/contexts/${anaContextId}/entries?search=Internet%20Sem%20Conta%20Prevista`,
+            { token: anaToken },
+          );
+          assertEquals(listRes.status, 200);
+          const listedItems = listRes.json.data as Array<
+            Record<string, unknown>
+          >;
+          assertEquals(listedItems.length, 1);
+          assertEquals(listedItems[0].expectedAccountId, null);
+          assertEquals(listedItems[0].lastSettledAccountId, anaSavingsId);
+          assertEquals(listedItems[0].settledAccountIds, [
+            anaSavingsId,
+            anaCheckingId,
+          ]);
+
+          // 4. Reverse second settlement -> falls back to anaCheckingId
+          const r2 = await callApi(
+            app,
+            `/api/v1/entries/${testEntryId}/reverse`,
+            {
+              method: "POST",
+              token: anaToken,
+              body: {
+                ledgerMovementId: mov2Id,
+                reason: "Estorno parcial para teste",
+              },
+            },
+          );
+          assertEquals(r2.status, 200);
+          const r2Entry = (r2.json.data as Record<string, unknown>)
+            .entry as Record<string, unknown>;
+          assertEquals(r2Entry.lastSettledAccountId, anaCheckingId);
+          assertEquals(r2Entry.settledAccountIds, [anaCheckingId]);
+
+          // 5. Reverse first settlement -> clears back to null / []
+          const r1 = await callApi(
+            app,
+            `/api/v1/entries/${testEntryId}/reverse`,
+            {
+              method: "POST",
+              token: anaToken,
+              body: {
+                ledgerMovementId: mov1Id,
+                reason: "Estorno total para teste",
+              },
+            },
+          );
+          assertEquals(r1.status, 200);
+          const r1Entry = (r1.json.data as Record<string, unknown>)
+            .entry as Record<string, unknown>;
+          assertEquals(r1Entry.lastSettledAccountId, null);
+          assertEquals(r1Entry.settledAccountIds, []);
 
           // 4. [ALTO-04] Logout with allSessions: true revokes all sessions of user
           const sess1 = await callApi(app, "/api/v1/auth/login", {

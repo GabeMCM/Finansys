@@ -149,7 +149,11 @@ export function EntryStatusBadge({
   }
 }
 
-export function NeutralDreBadge({ label = "Neutra no DRE" }: { label?: string }) {
+export function NeutralDreBadge({
+  label = "Neutra no Resultado (DRE)",
+}: {
+  label?: string;
+}) {
   return (
     <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-[var(--radius-xs)] bg-[var(--flow-neutral-bg)] text-[var(--flow-neutral)] border border-[var(--flow-neutral-border)]">
       <ArrowLeftRight className="w-3 h-3" aria-hidden="true" />
@@ -163,7 +167,7 @@ export function MovementTypeBadge({ type }: { type: MovementType }) {
     case "ENTRY_SETTLEMENT":
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-[var(--radius-xs)] bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)]">
-          Liquidação
+          Pagamento / Recebimento
         </span>
       );
     case "TRANSFER_IN":
@@ -178,7 +182,7 @@ export function MovementTypeBadge({ type }: { type: MovementType }) {
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-[var(--radius-xs)] bg-[var(--semantic-warning-bg)] text-[var(--semantic-warning)]">
           <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-          Ajuste Conciliação
+          Ajuste de Conferência
         </span>
       );
     case "REVERSAL":
@@ -235,7 +239,7 @@ export function CycleStatusBadge({ status }: { status: AnnualCycleStatus }) {
       return (
         <ToneBadge tone="income">
           <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
-          Ciclo Ativo
+          Ano Ativo
         </ToneBadge>
       );
     case "PLANNING":
@@ -249,7 +253,7 @@ export function CycleStatusBadge({ status }: { status: AnnualCycleStatus }) {
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-[var(--radius-xs)] bg-[var(--bg-surface-active)] text-[var(--text-secondary)] border border-[var(--border-strong)]">
           <Lock className="w-3 h-3" aria-hidden="true" />
-          Ciclo Fechado
+          Ano Encerrado
         </span>
       );
   }
@@ -295,7 +299,7 @@ export function InstallmentTagBadge({
   return (
     <span className="inline-flex items-center gap-1 px-1.5 py-0.5 text-[10px] font-medium rounded-[var(--radius-xs)] bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] border border-[var(--border-hairline)] font-mono-ledger">
       <CalendarClock className="w-2.5 h-2.5" aria-hidden="true" />
-      {current ? (total ? `Parcela ${current}/${total}` : `Parcela ${current}`) : "Compromisso"}
+      {current ? (total ? `Parcela ${current}/${total}` : `Parcela ${current}`) : "Parcelamento"}
     </span>
   );
 }

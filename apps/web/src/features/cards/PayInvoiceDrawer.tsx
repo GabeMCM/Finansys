@@ -1,5 +1,5 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
-import { PiggyBank, RefreshCw, ShieldCheck } from "lucide-react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { Landmark, PiggyBank, RefreshCw, ShieldCheck } from "lucide-react";
 import type {
   CreditCardDto,
   CreditCardInvoiceSummaryDto,
@@ -8,6 +8,7 @@ import type {
   RolloverPreviewDto,
 } from "@finance/contracts";
 import { useAuth } from "@/app/providers/AuthProvider.tsx";
+import { useFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
 import { cardsApi, reservesApi } from "@/shared/api/services.ts";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
@@ -22,6 +23,10 @@ import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
+import {
+  InlineAccountCreateModal,
+  useMergedInlineAccounts,
+} from "@/shared/ui/InlineAccountCreateModal.tsx";
 import { formatInvoiceMonthLabel } from "./cardLabels.tsx";
 
 export interface PayInvoiceDrawerProps {
@@ -44,16 +49,27 @@ export function PayInvoiceDrawer({
   onSuccess,
 }: PayInvoiceDrawerProps) {
   const { hasPermission } = useAuth();
+  const { contexts, accountsLoadError, refreshWorkspace } =
+    useFinanceWorkspace();
   const { pushToast } = useToast();
   const today = todayCivilDate(contextTimezone);
 
   const canManageReserves = invoice
     ? hasPermission(invoice.contextId, "reserve:manage")
     : false;
+  const canCreateAccount = invoice
+    ? hasPermission(invoice.contextId, "account:write")
+    : false;
+
+  const {
+    accounts: mergedAccounts,
+    registerCreatedAccount,
+  } = useMergedInlineAccounts(accounts);
 
   const [paidAmountMinor, setPaidAmountMinor] = useState<number | null>(null);
   const [accountId, setAccountId] = useState("");
   const [paymentDate, setPaymentDate] = useState(today);
+  const [createAccountOpen, setCreateAccountOpen] = useState(false);
 
   // Integração Reserva Financeira (PD-06)
   const [reserves, setReserves] = useState<ReserveDto[]>([]);
@@ -80,10 +96,10 @@ export function PayInvoiceDrawer({
 
   const matchingAccounts = useMemo(() => {
     if (!invoice) return [];
-    return accounts.filter(
+    return mergedAccounts.filter(
       (a) => a.status === "ACTIVE" && a.currencyCode === invoice.currencyCode,
     );
-  }, [accounts, invoice]);
+  }, [mergedAccounts, invoice]);
 
   const eligibleReserves = useMemo(() => {
     if (!invoice) return [];
@@ -100,9 +116,18 @@ export function PayInvoiceDrawer({
     [eligibleReserves, selectedReserveId],
   );
 
-  // Reset quando abre
+  const lastInitKeyRef = useRef<string | null>(null);
+
+  // Reset somente quando abre ou muda fatura/cartão
   useEffect(() => {
-    if (!open || !invoice || !card) return;
+    if (!open || !invoice || !card) {
+      lastInitKeyRef.current = null;
+      return;
+    }
+    const initKey = `${invoice.id}:${card.id}`;
+    if (lastInitKeyRef.current === initKey) return;
+    lastInitKeyRef.current = initKey;
+
     setPaidAmountMinor(invoice.remainingAmountMinor);
     const preferredAccount =
       (card.defaultPaymentAccountId &&
@@ -111,6 +136,7 @@ export function PayInvoiceDrawer({
         : matchingAccounts[0]?.id) ?? "";
     setAccountId(preferredAccount);
     setPaymentDate(today);
+    setCreateAccountOpen(false);
     setUseReserve(false);
     setSelectedReserveId("");
     setPartialMode("ROLLOVER");
@@ -121,7 +147,7 @@ export function PayInvoiceDrawer({
     setIofDailyMinor(0);
     setNotes("");
     setFormError(null);
-  }, [open, invoice?.id, card?.id, today]);
+  }, [open, invoice, card, matchingAccounts, today]);
 
   // Garante conta selecionada caso a lista de contas carregue após a abertura do drawer
   useEffect(() => {
@@ -178,39 +204,44 @@ export function PayInvoiceDrawer({
   const effectivePartialAction = !canKeepPartial ? "ROLLOVER" : partialMode;
   const isRolloverActive = isPartial && effectivePartialAction === "ROLLOVER";
 
-  // Carrega sugestão de encargos para rolagem via POST /rollover-preview (PD-03)
+  // Carrega sugestão de encargos para rolagem via POST /rollover-preview com debounce (250ms)
   useEffect(() => {
     if (!open || !invoice || !isRolloverActive) {
       setRolloverPreview(null);
+      setLoadingPreview(false);
       return;
     }
     if (effectivePaidMinor > invoice.remainingAmountMinor) return;
 
     let active = true;
-    setLoadingPreview(true);
-    void cardsApi
-      .rolloverPreview(invoice.id, {
-        paidAmountMinor: effectivePaidMinor,
-        paymentDate,
-      })
-      .then((res) => {
-        if (!active) return;
-        setRolloverPreview(res.data);
-        setFineMinor(res.data.suggestedFineMinor);
-        setInterestMinor(res.data.suggestedInterestMinor);
-        setIofAdditionalMinor(res.data.suggestedIofAdditionalMinor);
-        setIofDailyMinor(res.data.suggestedIofDailyMinor);
-      })
-      .catch(() => {
-        if (active) setRolloverPreview(null);
-      })
-      .finally(() => {
-        if (active) setLoadingPreview(false);
-      });
+    const timer = window.setTimeout(() => {
+      setLoadingPreview(true);
+      void cardsApi
+        .rolloverPreview(invoice.id, {
+          paidAmountMinor: effectivePaidMinor,
+          paymentDate,
+        })
+        .then((res) => {
+          if (!active) return;
+          setRolloverPreview(res.data);
+          setFineMinor(res.data.suggestedFineMinor);
+          setInterestMinor(res.data.suggestedInterestMinor);
+          setIofAdditionalMinor(res.data.suggestedIofAdditionalMinor);
+          setIofDailyMinor(res.data.suggestedIofDailyMinor);
+        })
+        .catch(() => {
+          if (active) setRolloverPreview(null);
+        })
+        .finally(() => {
+          if (active) setLoadingPreview(false);
+        });
+    }, 250);
+
     return () => {
       active = false;
+      window.clearTimeout(timer);
     };
-  }, [open, invoice?.id, isRolloverActive, effectivePaidMinor, paymentDate]);
+  }, [open, invoice?.id, invoice?.remainingAmountMinor, isRolloverActive, effectivePaidMinor, paymentDate]);
 
   if (!invoice || !card) return null;
 
@@ -414,12 +445,24 @@ export function PayInvoiceDrawer({
         {/* Conta debitada e Data do pagamento */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
-            <LabelWithHelp
-              htmlFor="pi-account"
-              label="Conta bancária debitada"
-              required={effectivePaidMinor > 0}
-              topicId="payInvoice.account"
-            />
+            <div className="flex items-center justify-between gap-2 mb-1">
+              <LabelWithHelp
+                htmlFor="pi-account"
+                label="Conta / Banco de saída"
+                required={effectivePaidMinor > 0}
+                topicId="payInvoice.account"
+                className="flex items-center gap-1.5"
+              />
+              {canCreateAccount && effectivePaidMinor > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCreateAccountOpen(true)}
+                  className="text-[11px] font-semibold text-[var(--accent-link)] hover:underline cursor-pointer shrink-0"
+                >
+                  + Nova
+                </button>
+              )}
+            </div>
             <select
               id="pi-account"
               value={accountId}
@@ -434,10 +477,42 @@ export function PayInvoiceDrawer({
               )}
               {matchingAccounts.map((acc) => (
                 <option key={acc.id} value={acc.id}>
-                  {acc.name} ({formatMinor(acc.derivedCurrentBalanceMinor, acc.currencyCode)})
+                  {acc.name} · {formatMinor(acc.derivedCurrentBalanceMinor, acc.currencyCode)}
                 </option>
               ))}
             </select>
+            {matchingAccounts.length === 0 && effectivePaidMinor > 0 && (
+              <div className="mt-1.5 p-2 rounded-[var(--radius-xs)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)] space-y-1.5">
+                <p>
+                  {accountsLoadError
+                    ? "Não foi possível carregar as contas deste perfil."
+                    : `Você ainda não cadastrou uma conta em ${invoice.currencyCode} neste perfil.`}
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  {canCreateAccount && (
+                    <Button
+                      type="button"
+                      variant="subtle"
+                      size="sm"
+                      iconLeft={<Landmark className="w-3.5 h-3.5" aria-hidden="true" />}
+                      onClick={() => setCreateAccountOpen(true)}
+                    >
+                      + Cadastrar conta / banco
+                    </Button>
+                  )}
+                  {accountsLoadError && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void refreshWorkspace()}
+                    >
+                      Tentar recarregar contas
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
           <div>
@@ -566,11 +641,11 @@ export function PayInvoiceDrawer({
                   />
                   <span>
                     <strong>
-                      Rolar saldo restante (
+                      Jogar saldo restante (
                       {formatMinor(rolledPrincipalMinor, invoice.currencyCode)})
-                      para a fatura seguinte
+                      para o próximo mês (Rolagem)
                     </strong>{" "}
-                    — transfere o principal e calcula encargos editáveis.
+                    — transfere o saldo e calcula juros e IOF editáveis.
                   </span>
                 </label>
               </div>
@@ -710,8 +785,7 @@ export function PayInvoiceDrawer({
         {/* Nota de zero dupla contagem quando pagamento simples */}
         {!isRolloverActive && (
           <p className="text-[11px] text-[var(--text-muted)]">
-            Pagamento de fatura é uma liquidação de obrigação: debita a conta
-            bancária e recompõe o limite do cartão sem duplicar despesa no DRE.
+            Pagar a fatura debita a conta bancária escolhida e recompõe o limite do cartão sem duplicar a despesa no Resultado (DRE).
           </p>
         )}
 
@@ -724,6 +798,21 @@ export function PayInvoiceDrawer({
           </div>
         )}
       </form>
+
+      <InlineAccountCreateModal
+        open={createAccountOpen}
+        contextId={invoice.contextId}
+        contextName={
+          contexts.find((c) => c.id === invoice.contextId)?.name
+        }
+        fixedCurrencyCode={invoice.currencyCode}
+        contextTimezone={contextTimezone}
+        onClose={() => setCreateAccountOpen(false)}
+        onCreated={(created) => {
+          registerCreatedAccount(created);
+          setAccountId(created.id);
+        }}
+      />
     </Drawer>
   );
 }

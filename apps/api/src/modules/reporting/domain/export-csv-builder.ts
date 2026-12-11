@@ -43,7 +43,7 @@ export function serializeDreToCsv(params: {
     ...(showMonths ? dre.months : []),
     "Total do Período",
     "Orçado",
-    "Desvio",
+    "Diferença (Realizado vs. Orçado)",
   ];
 
   const rows: CsvCell[][] = [];
@@ -90,9 +90,15 @@ export function serializeDreToCsv(params: {
 
   return buildPtBrCsvDocument({
     metadataRows: [
-      ["Demonstrativo", "DRE Gerencial Operacional (Competência)"],
+      ["Demonstrativo", "Resultado do Período (Lucro e Gastos — DRE)"],
+      [
+        "Considerar no cálculo",
+        dre.mode === "SETTLED_ONLY"
+          ? "Somente o que já foi pago/recebido"
+          : "Contas do mês (pagas + a pagar)",
+      ],
       ["Organização", params.organizationName],
-      ["Contextos", params.contextNames.join(", ")],
+      ["Perfis financeiros", params.contextNames.join(", ")],
       ["Período", `${dre.fromYearMonth} a ${dre.toYearMonth}`],
       ["Moeda", dre.currencyCode],
       ["Gerado em (UTC)", params.generatedAtIso],
@@ -144,9 +150,12 @@ export function serializeRealizedCashFlowToCsv(params: {
 
   return buildPtBrCsvDocument({
     metadataRows: [
-      ["Demonstrativo", "Fluxo de Caixa Realizado"],
+      [
+        "Demonstrativo",
+        "Fluxo de Caixa Realizado (Entradas e Saídas Bancárias)",
+      ],
       ["Organização", params.organizationName],
-      ["Contextos", params.contextNames.join(", ")],
+      ["Perfis financeiros", params.contextNames.join(", ")],
       ["Período", `${cashFlow.from} a ${cashFlow.to}`],
       ["Moeda", cashFlow.currencyCode],
       [
@@ -203,7 +212,7 @@ export function serializeProjectedCashFlowToCsv(params: {
         `Fluxo de Caixa Projetado (${projected.horizonDays} dias)`,
       ],
       ["Organização", params.organizationName],
-      ["Contextos", params.contextNames.join(", ")],
+      ["Perfis financeiros", params.contextNames.join(", ")],
       ["Período", `${projected.asOfDate} a ${projected.endDate}`],
       ["Moeda", projected.currencyCode],
       [
@@ -260,7 +269,7 @@ export function serializeYoyToCsv(params: {
     metadataRows: [
       ["Demonstrativo", "Comparativo Anual (YoY)"],
       ["Organização", params.organizationName],
-      ["Contextos", params.contextNames.join(", ")],
+      ["Perfis financeiros", params.contextNames.join(", ")],
       ["Anos", yoy.years.join(" vs ")],
       ["Moeda", yoy.currencyCode],
       ["Gerado em (UTC)", params.generatedAtIso],
@@ -277,7 +286,7 @@ export function serializeConsolidatedToCsv(params: {
 }): string {
   const { consolidated } = params;
   const headers = [
-    "Contexto",
+    "Perfil financeiro",
     "Moeda Original",
     "Saldo Bancário (Original)",
     `Saldo Bancário (${consolidated.targetCurrencyCode})`,
@@ -338,7 +347,7 @@ export function serializeConsolidatedToCsv(params: {
 
   return buildPtBrCsvDocument({
     metadataRows: [
-      ["Demonstrativo", "Consolidador Multi-Contexto"],
+      ["Demonstrativo", "Visão Consolidada (Todos os Perfis)"],
       ["Organização", params.organizationName],
       [
         "Período",

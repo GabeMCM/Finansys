@@ -89,9 +89,9 @@ export function humanizeInvoiceItemType(
     case "FX_ADJUSTMENT":
       return "Ajuste cambial / Encargo internacional";
     case "ROLLOVER_PRINCIPAL":
-      return "Principal rolado da fatura anterior";
+      return "Saldo restante da fatura anterior";
     case "ROLLOVER_CHARGE":
-      return "Encargos de rolagem (juros, multa e IOF)";
+      return "Juros, multa e IOF da fatura anterior";
     case "REFUND":
       return "Estorno / Reembolso";
     case "ANTICIPATION_DISCOUNT":

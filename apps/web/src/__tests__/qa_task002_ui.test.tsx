@@ -220,10 +220,10 @@ describe("QA TASK-002 — Diretriz PO de Linguagem 100% Humana (Etapa 3)", () =>
     );
 
     expect(
-      await screen.findByText("Quitação antecipada de compromisso registrada"),
+      await screen.findByText("Quitação antecipada do parcelamento registrada"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("Intervenção excepcional em ciclo fechado"),
+      screen.getByText("Alteração registrada em ano já encerrado"),
     ).toBeInTheDocument();
 
     const compareBtns = screen.getAllByRole("button", { name: /Comparar/i });

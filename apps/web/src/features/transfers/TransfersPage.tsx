@@ -160,8 +160,8 @@ export function TransfersPage() {
   }
 
   function resolveContextName(id: string | null): string {
-    if (!id) return "Contexto";
-    return contexts.find((c) => c.id === id)?.name ?? "Contexto";
+    if (!id) return "Perfil";
+    return contexts.find((c) => c.id === id)?.name ?? "Perfil";
   }
 
   const canCreate = activeContext
@@ -259,7 +259,7 @@ export function TransfersPage() {
       header: "Situação",
       renderCell: (row) =>
         row.status === "REVERSED"
-          ? <ToneBadge tone="warning">Estornada</ToneBadge>
+          ? <ToneBadge tone="warning">Desfeita (Estorno)</ToneBadge>
           : <ToneBadge tone="income">Concluída</ToneBadge>,
     },
     {
@@ -271,8 +271,8 @@ export function TransfersPage() {
           <button
             type="button"
             onClick={() => setReverseTarget(row)}
-            aria-label="Estornar transferência"
-            title="Estornar transferência"
+            aria-label="Desfazer transferência (Estorno)"
+            title="Desfazer transferência (Estorno)"
             className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:text-[var(--semantic-warning)] hover:bg-[var(--semantic-warning-bg)] cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
@@ -286,11 +286,10 @@ export function TransfersPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-[20px] leading-7 font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
-            Transferências entre Contas e Contextos
+            Transferências entre Contas e Perfis
           </h1>
           <p className="text-[13px] text-[var(--text-secondary)]">
-            Movimentações patrimoniais neutras sem duplicação de receitas ou
-            despesas no resultado.
+            Apenas troca de conta (não altera lucro nem gastos no resultado).
           </p>
         </div>
 
@@ -332,7 +331,7 @@ export function TransfersPage() {
                   {formatCivilDateBR(row.transferDate)}
                 </span>
                 {row.isIntercontext && (
-                  <ToneBadge tone="flow">Intercontexto</ToneBadge>
+                  <ToneBadge tone="flow">Entre Perfis</ToneBadge>
                 )}
                 {row.description && <span>· {row.description}</span>}
               </div>
@@ -343,7 +342,7 @@ export function TransfersPage() {
           <EmptyState
             icon={<ArrowLeftRight className="w-5 h-5" aria-hidden="true" />}
             title="Nenhuma transferência registrada"
-            description="Transfira recursos entre contas do mesmo contexto ou entre contextos diferentes mantendo total neutralidade patrimonial."
+            description="Transfira recursos entre contas do mesmo perfil ou entre perfis diferentes sem alterar lucro nem gastos."
             action={
               canCreate ? (
                 <Button
@@ -361,8 +360,8 @@ export function TransfersPage() {
 
       <ReasonActionModal
         open={Boolean(reverseTarget)}
-        title="Estornar transferência"
-        subtitle="O estorno reverte atomicamente a saída na origem e a entrada no destino, preservando a trilha no razão."
+        title="Desfazer transferência (Estorno)"
+        subtitle="O estorno reverte atomicamente a saída na origem e a entrada no destino, preservando todo o histórico no extrato."
         confirmLabel="Confirmar estorno"
         placeholder="Ex.: Valor ou conta de destino informada incorretamente"
         onClose={() => setReverseTarget(null)}
@@ -372,7 +371,7 @@ export function TransfersPage() {
           pushToast({
             tone: "info",
             message:
-              "Transferência estornada com atualização atômica das contas.",
+              "Transferência desfeita (Estorno) com atualização das contas.",
           });
           await refreshWorkspace();
           notifyDataChanged();
