@@ -7,6 +7,7 @@ import {
   RotateCcw,
   Scale,
   Search,
+  Trash2,
 } from "lucide-react";
 import type {
   AccountStatementDto,
@@ -20,7 +21,11 @@ import { useAuth } from "@/app/providers/AuthProvider.tsx";
 import { useFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
 import { useRouter } from "@/app/router.tsx";
-import { ledgerApi, planningApi } from "@/shared/api/services.ts";
+import {
+  type LedgerMovementViewDto,
+  ledgerApi,
+  planningApi,
+} from "@/shared/api/services.ts";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import {
   formatCivilDateBR,
@@ -40,6 +45,8 @@ import {
 import { Button } from "@/shared/ui/Button.tsx";
 import { DataLedgerTable, type LedgerColumn } from "@/shared/ui/DataLedgerTable.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
+import { formatEntryDisplayHeader } from "@/shared/ui/entryDisplayLabel.ts";
+import { SafeDeleteConfirmModal } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
 import {
   ReasonActionModal,
   SettleEntryModal,
@@ -79,6 +86,7 @@ export function LedgerPage() {
     activeContext,
     activeContextAccounts,
     accountsByContext,
+    paymentMethodsByAccount,
     activeContextCategories,
     loadingWorkspace,
     dataRevision,
@@ -112,6 +120,7 @@ export function LedgerPage() {
   const [kindFilter, setKindFilter] = useState<EntryKind | "">("");
   const [categoryFilter, setCategoryFilter] = useState("");
   const [entryAccountFilter, setEntryAccountFilter] = useState("");
+  const [paymentMethodFilter, setPaymentMethodFilter] = useState("");
   const [searchText, setSearchText] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [entriesPage, setEntriesPage] = useState(1);
@@ -158,9 +167,25 @@ export function LedgerPage() {
   const [cancelTarget, setCancelTarget] = useState<FinancialEntryDto | null>(
     null,
   );
+  const [deleteTarget, setDeleteTarget] = useState<FinancialEntryDto | null>(
+    null,
+  );
   const [scopeEditTarget, setScopeEditTarget] = useState<
     FinancialEntryDto | null
   >(null);
+
+  const ctxPaymentMethodOptions = useMemo(() => {
+    const out: { id: string; label: string }[] = [];
+    for (const acc of allCtxAccounts) {
+      for (const pm of paymentMethodsByAccount[acc.id] ?? []) {
+        out.push({
+          id: pm.id,
+          label: `${pm.name} · ${acc.name}`,
+        });
+      }
+    }
+    return out;
+  }, [allCtxAccounts, paymentMethodsByAccount]);
 
   // Sincroniza conta default do Razão ao trocar contexto
   useEffect(() => {
@@ -187,6 +212,7 @@ export function LedgerPage() {
         entryKind: kindFilter || undefined,
         categoryId: categoryFilter || undefined,
         accountId: entryAccountFilter || undefined,
+        paymentMethodId: paymentMethodFilter || undefined,
         search: debouncedSearch.trim() || undefined,
         page: entriesPage,
         pageSize: 25,
@@ -210,6 +236,7 @@ export function LedgerPage() {
     kindFilter,
     categoryFilter,
     entryAccountFilter,
+    paymentMethodFilter,
     debouncedSearch,
     entriesPage,
     pushToast,
@@ -228,6 +255,7 @@ export function LedgerPage() {
         from: fromDate || undefined,
         to: toDate || undefined,
         movementType: movementTypeFilter || undefined,
+        paymentMethodId: paymentMethodFilter || undefined,
         search: debouncedSearch.trim() || undefined,
         page: statementPage,
         pageSize: 25,
@@ -254,6 +282,7 @@ export function LedgerPage() {
     fromDate,
     toDate,
     movementTypeFilter,
+    paymentMethodFilter,
     debouncedSearch,
     statementPage,
     pushToast,
@@ -302,10 +331,6 @@ export function LedgerPage() {
     ? hasPermission(activeContext.id, "reserve:manage")
     : false;
 
-  function resolveCategoryName(id: string): string {
-    return activeContextCategories.find((c) => c.id === id)?.name ?? "Categoria";
-  }
-
   function clearFilters() {
     setFromDate(initialMonth.from);
     setToDate(initialMonth.to);
@@ -313,6 +338,7 @@ export function LedgerPage() {
     setKindFilter("");
     setCategoryFilter("");
     setEntryAccountFilter("");
+    setPaymentMethodFilter("");
     setMovementTypeFilter("");
     setSearchText("");
     setDebouncedSearch("");
@@ -326,30 +352,36 @@ export function LedgerPage() {
       "Vencimento",
       "Mes_Referencia_DRE",
       "Tipo",
-      "Descricao",
+      "Identificacao",
       "Categoria",
       "Conta_Banco",
+      "Forma_de_Pagamento",
       "Situacao",
       "Moeda",
       "Previsto",
       "Pago_ou_Recebido",
     ].join(";");
-    const lines = entries.map((e) =>
-      [
+    const lines = entries.map((e) => {
+      const display = resolveEntryDisplayAccount(
+        e,
+        allCtxAccounts,
+        paymentMethodsByAccount,
+      );
+      const headerInfo = formatEntryDisplayHeader(e, activeContextCategories);
+      return [
         formatCivilDateBR(e.dueDate),
         formatCivilDateBR(e.competenceDate),
         sanitizeCsvCell(e.entryKind === "INCOME" ? "Receita" : "Despesa"),
-        sanitizeCsvCell(e.description),
-        sanitizeCsvCell(resolveCategoryName(e.categoryId)),
-        sanitizeCsvCell(
-          resolveEntryDisplayAccount(e, allCtxAccounts).accountName,
-        ),
+        sanitizeCsvCell(headerInfo.title),
+        sanitizeCsvCell(headerInfo.categoryLabel),
+        sanitizeCsvCell(display.accountName),
+        sanitizeCsvCell(display.paymentMethodName ?? "Não informada"),
         sanitizeCsvCell(entryStatusLabelPt(e.effectiveStatus)),
         sanitizeCsvCell(e.currencyCode),
         formatMinor(e.plannedAmountMinor, e.currencyCode),
         formatMinor(e.settledAmountMinor, e.currencyCode),
-      ].join(";")
-    );
+      ].join(";");
+    });
     const csv = `\uFEFF${[header, ...lines].join("\n")}`;
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
@@ -396,52 +428,79 @@ export function LedgerPage() {
     },
     {
       key: "description",
-      header: "Descrição & Categoria",
-      renderCell: (row) => (
-        <div className="min-w-[180px]">
-          <div
-            className={`font-medium text-[var(--text-primary)] ${
-              row.status === "CANCELLED" ? "line-through text-[var(--text-muted)]" : ""
-            }`}
-          >
-            {row.description}
+      header: "Categoria / Identificação",
+      renderCell: (row) => {
+        const displayHeader = formatEntryDisplayHeader(
+          row,
+          activeContextCategories,
+        );
+        return (
+          <div className="min-w-[180px]">
+            <div
+              className={`font-medium text-[var(--text-primary)] ${
+                row.status === "CANCELLED" ? "line-through text-[var(--text-muted)]" : ""
+              }`}
+            >
+              {displayHeader.title}
+            </div>
+            <div className="text-[11px] text-[var(--text-secondary)] flex flex-wrap items-center gap-1.5 mt-0.5">
+              <span>
+                {row.entryKind === "INCOME" ? "Receita" : "Despesa"}
+                {displayHeader.secondaryCategoryLabel
+                  ? ` · ${displayHeader.secondaryCategoryLabel}`
+                  : ""}
+              </span>
+              {row.notes && (
+                <span
+                  className="text-[var(--text-muted)] truncate max-w-[220px]"
+                  title={row.notes}
+                >
+                  · {row.notes}
+                </span>
+              )}
+              {row.amountMode === "PERCENTAGE_OF_REVENUE" && row.indexation && (
+                <ToneBadge tone="accent">
+                  <Percent className="w-2.5 h-2.5" aria-hidden="true" />
+                  {row.indexation.formulaLabelPT}
+                </ToneBadge>
+              )}
+              {row.amountMode === "PERCENTAGE_OF_REVENUE" &&
+                row.indexation?.awaitingBaseRevenue &&
+                row.plannedAmountMinor === 0 && (
+                <ToneBadge tone="flow">Aguardando receita base</ToneBadge>
+              )}
+              {row.recurrenceRuleId && (
+                <RecurrenceTagBadge isOverride={row.isRecurrenceOverride} />
+              )}
+              {row.commitmentId && (
+                <InstallmentTagBadge current={row.commitmentInstallmentNo} />
+              )}
+            </div>
           </div>
-          <div className="text-[11px] text-[var(--text-secondary)] flex flex-wrap items-center gap-1.5 mt-0.5">
-            <span>
-              {row.entryKind === "INCOME" ? "Receita" : "Despesa"} ·{" "}
-              {resolveCategoryName(row.categoryId)}
-            </span>
-            {row.amountMode === "PERCENTAGE_OF_REVENUE" && row.indexation && (
-              <ToneBadge tone="accent">
-                <Percent className="w-2.5 h-2.5" aria-hidden="true" />
-                {row.indexation.formulaLabelPT}
-              </ToneBadge>
-            )}
-            {row.amountMode === "PERCENTAGE_OF_REVENUE" &&
-              row.indexation?.awaitingBaseRevenue &&
-              row.plannedAmountMinor === 0 && (
-              <ToneBadge tone="flow">Aguardando receita base</ToneBadge>
-            )}
-            {row.recurrenceRuleId && (
-              <RecurrenceTagBadge isOverride={row.isRecurrenceOverride} />
-            )}
-            {row.commitmentId && (
-              <InstallmentTagBadge current={row.commitmentInstallmentNo} />
-            )}
-          </div>
-        </div>
-      ),
+        );
+      },
       footerCell: <span>Saldo líquido do filtro</span>,
     },
     {
       key: "account",
       header: "Conta / Banco",
       renderCell: (row) => {
-        const display = resolveEntryDisplayAccount(row, allCtxAccounts);
+        const display = resolveEntryDisplayAccount(
+          row,
+          allCtxAccounts,
+          paymentMethodsByAccount,
+        );
         return (
-          <span className="text-[12px] text-[var(--text-secondary)]">
-            {display.accountName}
-          </span>
+          <div className="text-[12px] text-[var(--text-secondary)]">
+            <div className="font-medium text-[var(--text-primary)]">
+              {display.accountName}
+            </div>
+            {display.paymentMethodName && (
+              <div className="text-[11px] text-[var(--text-muted)]">
+                {display.paymentMethodName}
+              </div>
+            )}
+          </div>
         );
       },
     },
@@ -566,6 +625,19 @@ export function LedgerPage() {
                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             )}
+            {canCancel &&
+              row.settledAmountMinor === 0 &&
+              row.status !== "CANCELLED" && (
+              <button
+                type="button"
+                onClick={() => setDeleteTarget(row)}
+                aria-label={`Excluir ${row.description}`}
+                title="Excluir definitivamente"
+                className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:text-[var(--semantic-expense)] hover:bg-[var(--semantic-expense-bg)] cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
           </div>
         );
       },
@@ -589,19 +661,27 @@ export function LedgerPage() {
     },
     {
       key: "description",
-      header: "Descrição no extrato",
-      renderCell: (row) => (
-        <div>
-          <div className="font-medium text-[var(--text-primary)]">
-            {row.description}
-          </div>
-          {row.reversedByMovementId && (
-            <div className="text-[11px] text-[var(--semantic-warning)]">
-              Movimentação desfeita posteriormente (Estorno)
+      header: "Identificação no extrato",
+      renderCell: (row) => {
+        const mv = row as LedgerMovementViewDto;
+        return (
+          <div>
+            <div className="font-medium text-[var(--text-primary)]">
+              {row.description}
             </div>
-          )}
-        </div>
-      ),
+            {mv.paymentMethodName && (
+              <div className="text-[11px] text-[var(--text-secondary)]">
+                Forma: {mv.paymentMethodName}
+              </div>
+            )}
+            {row.reversedByMovementId && (
+              <div className="text-[11px] text-[var(--semantic-warning)]">
+                Movimentação desfeita posteriormente (Estorno)
+              </div>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: "amount",
@@ -896,6 +976,31 @@ export function LedgerPage() {
                 ))}
               </select>
             </div>
+
+            <div>
+              <label
+                htmlFor="flt-payment-method"
+                className="block text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)] mb-1"
+              >
+                Forma de pagamento
+              </label>
+              <select
+                id="flt-payment-method"
+                value={paymentMethodFilter}
+                onChange={(e) => {
+                  setPaymentMethodFilter(e.target.value);
+                  setEntriesPage(1);
+                }}
+                className="ledger-input h-8 text-[12px]"
+              >
+                <option value="">Todas</option>
+                {ctxPaymentMethodOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </>
         ) : (
           <div>
@@ -947,7 +1052,7 @@ export function LedgerPage() {
                 setEntriesPage(1);
                 setStatementPage(1);
               }}
-              placeholder="Buscar descrição..."
+              placeholder="Buscar por categoria, observação, forma..."
               className="ledger-input h-8 pl-8 text-[12px]"
             />
           </div>
@@ -969,71 +1074,91 @@ export function LedgerPage() {
             loading={loadingEntries}
             showFooter={entries.length > 0}
             onRowClick={(row) => setSelectedEntry(row)}
-            renderMobileRow={(row) => (
-              <div className="space-y-1.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0 space-y-1">
-                    <span className="block text-[13px] font-medium text-[var(--text-primary)]">
-                      {row.description}
-                    </span>
-                    {row.amountMode === "PERCENTAGE_OF_REVENUE" && row.indexation && (
-                      <div className="flex flex-wrap items-center gap-1">
-                        <ToneBadge tone="accent">
-                          <Percent className="w-2.5 h-2.5" aria-hidden="true" />
-                          {row.indexation.formulaLabelPT}
-                        </ToneBadge>
-                        {row.indexation.awaitingBaseRevenue &&
-                          row.plannedAmountMinor === 0 && (
-                          <ToneBadge tone="flow">
-                            Aguardando receita base
-                          </ToneBadge>
+            renderMobileRow={(row) => {
+              const displayHeader = formatEntryDisplayHeader(
+                row,
+                activeContextCategories,
+              );
+              const displayAccount = resolveEntryDisplayAccount(
+                row,
+                allCtxAccounts,
+                paymentMethodsByAccount,
+              );
+              return (
+                <div className="space-y-1.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 space-y-1">
+                      <span className="block text-[13px] font-medium text-[var(--text-primary)]">
+                        {displayHeader.title}
+                      </span>
+                      {displayHeader.secondaryCategoryLabel && (
+                        <span className="block text-[11px] text-[var(--text-secondary)]">
+                          {displayHeader.secondaryCategoryLabel}
+                        </span>
+                      )}
+                      {row.amountMode === "PERCENTAGE_OF_REVENUE" &&
+                        row.indexation && (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <ToneBadge tone="accent">
+                              <Percent
+                                className="w-2.5 h-2.5"
+                                aria-hidden="true"
+                              />
+                              {row.indexation.formulaLabelPT}
+                            </ToneBadge>
+                            {row.indexation.awaitingBaseRevenue &&
+                              row.plannedAmountMinor === 0 && (
+                              <ToneBadge tone="flow">
+                                Aguardando receita base
+                              </ToneBadge>
+                            )}
+                          </div>
                         )}
-                      </div>
-                    )}
-                  </div>
-                  <span
-                    className={`text-[13px] font-semibold tabular-nums shrink-0 ${
-                      row.entryKind === "INCOME"
-                        ? "text-[var(--semantic-income)]"
-                        : "text-[var(--text-primary)]"
-                    }`}
-                  >
-                    {row.entryKind === "INCOME" ? "+" : "−"}
-                    {formatMinor(
-                      row.settledAmountMinor > 0
-                        ? row.settledAmountMinor
-                        : row.plannedAmountMinor,
-                      row.currencyCode,
-                    )}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono-ledger">
-                      {formatCivilDateBR(row.dueDate)}
+                    </div>
+                    <span
+                      className={`text-[13px] font-semibold tabular-nums shrink-0 ${
+                        row.entryKind === "INCOME"
+                          ? "text-[var(--semantic-income)]"
+                          : "text-[var(--text-primary)]"
+                      }`}
+                    >
+                      {row.entryKind === "INCOME" ? "+" : "−"}
+                      {formatMinor(
+                        row.settledAmountMinor > 0
+                          ? row.settledAmountMinor
+                          : row.plannedAmountMinor,
+                        row.currencyCode,
+                      )}
                     </span>
-                    <span>·</span>
-                    <span>{resolveCategoryName(row.categoryId)}</span>
-                    <EntryStatusBadge status={row.effectiveStatus} />
                   </div>
-                  {(row.status === "PENDING" ||
-                    row.status === "PLANNED" ||
-                    row.status === "PARTIALLY_SETTLED") &&
-                    canSettle && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setSettleTarget(row);
-                        }}
-                        className="text-[12px] font-semibold text-[var(--accent-link)]"
-                      >
-                        {row.entryKind === "INCOME" ? "Receber" : "Pagar"}
-                      </button>
-                  )}
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono-ledger">
+                        {formatCivilDateBR(row.dueDate)}
+                      </span>
+                      <span>·</span>
+                      <span>{displayAccount.combinedLabel}</span>
+                      <EntryStatusBadge status={row.effectiveStatus} />
+                    </div>
+                    {(row.status === "PENDING" ||
+                      row.status === "PLANNED" ||
+                      row.status === "PARTIALLY_SETTLED") &&
+                      canSettle && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSettleTarget(row);
+                          }}
+                          className="text-[12px] font-semibold text-[var(--accent-link)]"
+                        >
+                          {row.entryKind === "INCOME" ? "Receber" : "Pagar"}
+                        </button>
+                      )}
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            }}
             emptyState={
               <EmptyState
                 icon={
@@ -1244,6 +1369,12 @@ export function LedgerPage() {
           setSelectedEntry(null);
           setCancelTarget(e);
         }}
+        onRequestDelete={canCancel
+          ? (e) => {
+            setSelectedEntry(null);
+            setDeleteTarget(e);
+          }
+          : undefined}
         onRequestEdit={canUpdate
           ? (e) => {
             setSelectedEntry(null);
@@ -1310,11 +1441,69 @@ export function LedgerPage() {
         categories={activeContextCategories}
         accounts={allCtxAccounts}
         contextTimezone={activeContext.timezone}
+        canDelete={canCancel}
         onClose={() => setEditTarget(null)}
+        onRequestDelete={(e) => setDeleteTarget(e)}
+        onRequestReverse={(e) => setReverseTarget(e)}
         onSuccess={(updated) => {
           setEditTarget(null);
           setSelectedEntry(updated);
           void refreshWorkspace();
+          notifyDataChanged();
+        }}
+      />
+
+      <SafeDeleteConfirmModal
+        open={Boolean(deleteTarget)}
+        entityLabel="lançamento"
+        itemName={
+          deleteTarget
+            ? formatEntryDisplayHeader(deleteTarget, activeContextCategories).title
+            : ""
+        }
+        itemSummary={
+          deleteTarget
+            ? formatMinor(deleteTarget.plannedAmountMinor, deleteTarget.currencyCode)
+            : undefined
+        }
+        blockedReason={
+          deleteTarget && deleteTarget.settledAmountMinor > 0
+            ? `Este lançamento já possui pagamento/recebimento ativo no valor de ${formatMinor(deleteTarget.settledAmountMinor, deleteTarget.currencyCode)}.`
+            : null
+        }
+        alternatives={
+          deleteTarget
+            ? [
+                ...(deleteTarget.settledAmountMinor > 0 && canReverse
+                  ? [
+                      {
+                        label: "Desfazer pagamento (Estorno)",
+                        icon: <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />,
+                        onClick: () => setReverseTarget(deleteTarget),
+                      },
+                    ]
+                  : []),
+                ...(deleteTarget.settledAmountMinor === 0 && canCancel
+                  ? [
+                      {
+                        label: "Cancelar mantendo histórico",
+                        variant: "subtle" as const,
+                        onClick: () => setCancelTarget(deleteTarget),
+                      },
+                    ]
+                  : []),
+              ]
+            : []
+        }
+        onClose={() => setDeleteTarget(null)}
+        onConfirmDelete={async () => {
+          if (!deleteTarget) return;
+          await ledgerApi.deleteEntry(deleteTarget.id);
+          pushToast({
+            tone: "success",
+            message: "Lançamento excluído definitivamente.",
+          });
+          await refreshWorkspace();
           notifyDataChanged();
         }}
       />

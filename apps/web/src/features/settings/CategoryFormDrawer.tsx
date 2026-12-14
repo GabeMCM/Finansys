@@ -178,6 +178,14 @@ export function CategoryFormDrawer({
       ((editingUsage?.childrenCount ?? 0) > 0 ||
         allCategories.some((c) => c.parentId === editingCategory.id)),
   );
+  const canEditNatureOnEdit = Boolean(
+    isEditing &&
+      !isSubcategory &&
+      editingCategory &&
+      !editingCategory.systemCode &&
+      !editingHasChildren &&
+      (editingUsage?.totalLinksCount ?? 0) === 0,
+  );
   const editingRootDreChanged = Boolean(
     isEditing &&
       !isSubcategory &&
@@ -221,6 +229,9 @@ export function CategoryFormDrawer({
 
         await contextsApi.updateCategory(contextId, mode.category.id, {
           name: trimmedName,
+          ...(canEditNatureOnEdit && nature !== mode.category.nature
+            ? { nature }
+            : {}),
           dreClassification: nextDre,
           colorToken: isSubcategory ? null : colorToken,
           iconName: isSubcategory ? null : iconName,
@@ -341,8 +352,8 @@ export function CategoryFormDrawer({
           </span>
         </div>
 
-        {/* Natureza (somente seleção ao criar categoria raiz) */}
-        {mode?.kind === "CREATE_ROOT" && (
+        {/* Natureza (criação raiz ou edição de raiz vazia sem vínculos) */}
+        {(mode?.kind === "CREATE_ROOT" || canEditNatureOnEdit) && (
           <div>
             <span className="block text-[13px] font-medium text-[var(--text-primary)] mb-1">
               Natureza

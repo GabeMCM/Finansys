@@ -36,6 +36,7 @@ import {
   ResourceNotFoundError,
 } from "../../../shared/domain/errors.ts";
 import type { AuditService } from "../../audit/application/audit-service.ts";
+import { loadPaymentMethodNamesByIdsInTx } from "../../ledger/application/payment-method-helper.ts";
 import type { LedgerService } from "../../ledger/application/ledger-service.ts";
 import { financialAccounts } from "../../ledger/infrastructure/schema.ts";
 import {
@@ -67,7 +68,11 @@ import {
 
 function toPaymentDto(
   row: typeof creditCardPayments.$inferSelect,
-  extras?: { accountName?: string | null; reserveName?: string | null },
+  extras?: {
+    accountName?: string | null;
+    reserveName?: string | null;
+    paymentMethodName?: string | null;
+  },
 ): CreditCardPaymentDto {
   return {
     id: row.id,
@@ -85,6 +90,8 @@ function toPaymentDto(
     currencyCode: row.currencyCode.trim(),
     paymentDate: row.paymentDate,
     paymentKind: row.paymentKind as CardPaymentKind,
+    paymentMethodId: row.paymentMethodId ?? null,
+    paymentMethodName: extras?.paymentMethodName ?? null,
     notes: row.notes ?? null,
     status: row.status as CardPaymentStatus,
     reversedAt: row.reversedAt ? row.reversedAt.toISOString() : null,
@@ -296,6 +303,7 @@ export class InvoiceService {
     card: typeof creditCards.$inferSelect,
     params: {
       accountId: string;
+      paymentMethodId?: string | null;
       amountMinor: bigint;
       paymentDate: string;
       paymentKind: CardPaymentKind;
@@ -322,6 +330,7 @@ export class InvoiceService {
       .createInvoicePaymentMovementInTx(tx, {
         contextId: invoice.contextId,
         accountId: params.accountId,
+        paymentMethodId: params.paymentMethodId ?? null,
         creditCardPaymentId: paymentId,
         amountMinor: params.amountMinor,
         currencyCode: invoice.currencyCode.trim(),
@@ -356,6 +365,7 @@ export class InvoiceService {
         creditCardId: invoice.creditCardId,
         invoiceId: invoice.id,
         accountId: params.accountId,
+        paymentMethodId: ledgerMovement.paymentMethodId ?? null,
         ledgerMovementId: ledgerMovement.id,
         reserveId: params.reserveId ?? null,
         reserveMovementId: reserveMovement?.id ?? null,
@@ -531,6 +541,10 @@ export class InvoiceService {
 
       const cardInvoices = invMap.get(card.id) ?? [];
       const invoiceSummary = cardInvoices.find((i) => i.id === inv.id)!;
+      const pmNames = await loadPaymentMethodNamesByIdsInTx(
+        tx,
+        payRows.map((p) => p.paymentMethodId),
+      );
 
       return {
         invoice: invoiceSummary,
@@ -552,6 +566,9 @@ export class InvoiceService {
             accountName: accNameMap.get(p.accountId) ?? null,
             reserveName: p.reserveId
               ? (resNameMap.get(p.reserveId) ?? null)
+              : null,
+            paymentMethodName: p.paymentMethodId
+              ? (pmNames.get(p.paymentMethodId) ?? null)
               : null,
           })
         ),
@@ -1036,6 +1053,7 @@ export class InvoiceService {
 
             const exec = await this.executePaymentInTx(tx, inv, card, {
               accountId: input.accountId,
+              paymentMethodId: input.paymentMethodId ?? null,
               amountMinor: payAmount,
               paymentDate: input.paymentDate,
               paymentKind,
@@ -1298,6 +1316,7 @@ export class InvoiceService {
               }
               const exec = await this.executePaymentInTx(tx, inv, card, {
                 accountId: input.accountId,
+                paymentMethodId: input.paymentMethodId ?? null,
                 amountMinor: paidNow,
                 paymentDate: input.paymentDate,
                 paymentKind: "PARTIAL",

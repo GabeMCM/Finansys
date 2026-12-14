@@ -1,7 +1,8 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Calendar, Info } from "lucide-react";
+import { Calendar, Info, Trash2 } from "lucide-react";
 import {
   CivilDate,
+  CurrencyRegistry,
   generateRecurrenceSlots,
   type OccurrenceSlot,
 } from "@finance/money";
@@ -41,6 +42,8 @@ import {
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
+import { PaymentMethodSelector } from "@/shared/ui/PaymentMethodSelector.tsx";
+import { ProtectedFieldNotice } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
 import { IndexedExpenseConfigFields } from "./IndexedExpenseConfigFields.tsx";
 import {
   ACCOUNT_NATURE_OPTIONS,
@@ -71,6 +74,7 @@ export function RecurrenceRuleDrawer({
   editingRule,
   onClose,
   onSuccess,
+  onRequestDelete,
 }: {
   open: boolean;
   context: FinancialContextDto;
@@ -79,10 +83,14 @@ export function RecurrenceRuleDrawer({
   editingRule: RecurrenceRuleDto | null;
   onClose: () => void;
   onSuccess: () => void;
+  onRequestDelete?: (rule: RecurrenceRuleDto) => void;
 }) {
   const { pushToast } = useToast();
+  const availableCurrencies = useMemo(() => CurrencyRegistry.list(true), []);
 
   const [entryKind, setEntryKind] = useState<RecurrenceEntryKind>("EXPENSE");
+  const [currencyCode, setCurrencyCode] = useState(context.defaultCurrencyCode);
+  const [hasSettledOccurrences, setHasSettledOccurrences] = useState(false);
   const [description, setDescription] = useState("");
   const [accountNature, setAccountNature] =
     useState<AccountNature>("FIXED_CONTRACT");
@@ -102,6 +110,7 @@ export function RecurrenceRuleDrawer({
   const [categoryId, setCategoryId] = useState("");
   const [subcategoryId, setSubcategoryId] = useState("");
   const [expectedAccountId, setExpectedAccountId] = useState("");
+  const [expectedPaymentMethodId, setExpectedPaymentMethodId] = useState("");
   const [notes, setNotes] = useState("");
 
   // Frequência e Calendário (PD-01, PD-02)
@@ -143,6 +152,8 @@ export function RecurrenceRuleDrawer({
         ? editingRule.amountMode
         : "FIXED";
       setEntryKind(editingRule.entryKind);
+      setCurrencyCode(editingRule.currencyCode);
+      setHasSettledOccurrences(false);
       setDescription(editingRule.description);
       setAccountNature(editingRule.accountNature);
       setDefaultAmountMinor(editingRule.defaultAmountMinor);
@@ -173,6 +184,7 @@ export function RecurrenceRuleDrawer({
       setCategoryId(editingRule.categoryId ?? "");
       setSubcategoryId(editingRule.subcategoryId ?? "");
       setExpectedAccountId(editingRule.expectedAccountId ?? "");
+      setExpectedPaymentMethodId(editingRule.expectedPaymentMethodId ?? "");
       setNotes(editingRule.notes ?? "");
       setFreqGroup(toUiFrequencyGroup(editingRule.frequency));
       setBiweeklyVariant(
@@ -196,6 +208,8 @@ export function RecurrenceRuleDrawer({
       const today = todayCivilDate(context.timezone);
       const dayNum = Number(today.slice(8, 10)) || 10;
       setEntryKind("EXPENSE");
+      setCurrencyCode(context.defaultCurrencyCode);
+      setHasSettledOccurrences(false);
       setDescription("");
       setAccountNature("FIXED_CONTRACT");
       setDefaultAmountMinor(null);
@@ -210,6 +224,7 @@ export function RecurrenceRuleDrawer({
       setCategoryId("");
       setSubcategoryId("");
       setExpectedAccountId("");
+      setExpectedPaymentMethodId("");
       setNotes("");
       setFreqGroup("MONTHLY");
       setBiweeklyVariant("BIWEEKLY_14D");
@@ -226,7 +241,32 @@ export function RecurrenceRuleDrawer({
     }
     setErrorMsg(null);
     setFieldErrors({});
-  }, [open, editingRule, context.timezone]);
+  }, [open, editingRule, context.timezone, context.defaultCurrencyCode]);
+
+  useEffect(() => {
+    if (!open || !editingRule) return;
+    let cancelled = false;
+    void planningApi
+      .getRecurrenceDetail(editingRule.id)
+      .then((res) => {
+        if (cancelled) return;
+        const settled = res.data.occurrences.some(
+          (o) =>
+            o.settledAmountMinor > 0 ||
+            o.effectiveStatus === "SETTLED" ||
+            o.effectiveStatus === "PARTIALLY_SETTLED",
+        );
+        setHasSettledOccurrences(settled);
+      })
+      .catch(() => {
+        // Mantém fallback conservador
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, editingRule]);
+
+  const canEditStructural = !editingRule || !hasSettledOccurrences;
 
   const effectiveFrequency: RecurrenceFrequency = freqGroup === "BIWEEKLY"
     ? biweeklyVariant
@@ -253,7 +293,7 @@ export function RecurrenceRuleDrawer({
   );
 
   useEffect(() => {
-    if (!open || editingRule) return;
+    if (!open || !canEditStructural) return;
     if (entryKind === "PLANNED_RESERVE") return;
     if (
       !categoryId || !parentCategories.some((c) => c.id === categoryId)
@@ -261,7 +301,7 @@ export function RecurrenceRuleDrawer({
       setCategoryId(parentCategories[0]?.id ?? "");
       setSubcategoryId("");
     }
-  }, [open, editingRule, entryKind, categoryId, parentCategories]);
+  }, [open, canEditStructural, entryKind, categoryId, parentCategories]);
 
   const usesNominalDay =
     effectiveFrequency === "SEMI_MONTHLY" ||
@@ -427,17 +467,38 @@ export function RecurrenceRuleDrawer({
           editingRule.id,
           {
             description: description.trim(),
+            ...(canEditStructural
+              ? {
+                  entryKind,
+                  currencyCode,
+                  frequency: effectiveFrequency,
+                  customIntervalUnit:
+                    effectiveFrequency === "CUSTOM" ? customIntervalUnit : null,
+                  customIntervalValue:
+                    effectiveFrequency === "CUSTOM" ? customIntervalValue : null,
+                  nominalDay: usesNominalDay ? nominalDay : null,
+                  semiMonthlySecondDay:
+                    effectiveFrequency === "SEMI_MONTHLY"
+                      ? semiMonthlySecondDay
+                      : null,
+                  weekday: effectiveFrequency === "WEEKLY" ? weekday : null,
+                  startDate,
+                }
+              : {}),
             accountNature,
             defaultAmountMinor: isIndexedExpense
               ? undefined
               : (defaultAmountMinor ?? 0),
-            amountMode: editingRule.entryKind === "EXPENSE"
+            amountMode: (canEditStructural ? entryKind : editingRule.entryKind) === "EXPENSE"
               ? (isIndexedExpense ? "PERCENTAGE_OF_REVENUE" : "FIXED")
               : undefined,
-            indexation: editingRule.entryKind === "EXPENSE"
+            indexation: (canEditStructural ? entryKind : editingRule.entryKind) === "EXPENSE"
               ? (isIndexedExpense ? resolvedIndexation : null)
               : undefined,
             expectedAccountId: expectedAccountId || null,
+            expectedPaymentMethodId: expectedAccountId
+              ? expectedPaymentMethodId || null
+              : null,
             categoryId: categoryId || undefined,
             subcategoryId: subcategoryId || null,
             shortMonthPolicy,
@@ -478,7 +539,7 @@ export function RecurrenceRuleDrawer({
               : (defaultAmountMinor ?? 0),
             amountMode: isIndexedExpense ? "PERCENTAGE_OF_REVENUE" : "FIXED",
             indexation: isIndexedExpense ? resolvedIndexation : null,
-            currencyCode: context.defaultCurrencyCode,
+            currencyCode,
             frequency: effectiveFrequency,
             customIntervalUnit:
               effectiveFrequency === "CUSTOM" ? customIntervalUnit : null,
@@ -494,6 +555,9 @@ export function RecurrenceRuleDrawer({
             startDate,
             endDate: endDate || null,
             expectedAccountId: expectedAccountId || null,
+            expectedPaymentMethodId: expectedAccountId
+              ? expectedPaymentMethodId || null
+              : null,
             categoryId: categoryId || null,
             subcategoryId: subcategoryId || null,
             notes: notes.trim() || null,
@@ -534,21 +598,38 @@ export function RecurrenceRuleDrawer({
       open={open}
       onClose={onClose}
       title={editingRule ? "Editar regra recorrente" : "Nova recorrência"}
-      subtitle={`${context.name} (${context.defaultCurrencyCode})`}
+      subtitle={`${context.name} (${currencyCode})`}
       widthClass="w-full sm:w-[500px]"
       footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button
-            variant="primary"
-            loading={submitting}
-            onClick={(e) => void handleSubmit(e)}
-          >
-            {editingRule ? "Salvar alterações na série" : "Salvar recorrência"}
-          </Button>
-        </>
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <div>
+            {editingRule && onRequestDelete && (
+              <Button
+                variant="danger"
+                size="sm"
+                iconLeft={<Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={() => {
+                  onClose();
+                  onRequestDelete(editingRule);
+                }}
+              >
+                Excluir definitivamente
+              </Button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={onClose}>
+              Cancelar
+            </Button>
+            <Button
+              variant="primary"
+              loading={submitting}
+              onClick={(e) => void handleSubmit(e)}
+            >
+              {editingRule ? "Salvar alterações na série" : "Salvar recorrência"}
+            </Button>
+          </div>
+        </div>
       }
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-5">
@@ -558,7 +639,7 @@ export function RecurrenceRuleDrawer({
             1. Definição Financeira
           </h3>
 
-          {!editingRule && (
+          {canEditStructural ? (
             <div className="space-y-1.5">
               <div className="flex items-center gap-1.5">
                 <span className="text-[12px] font-medium text-[var(--text-secondary)]">
@@ -601,6 +682,31 @@ export function RecurrenceRuleDrawer({
                 ))}
               </div>
             </div>
+          ) : (
+            <ProtectedFieldNotice message="Tipo, moeda, frequência e data inicial ficam bloqueados porque esta recorrência já possui ocorrências liquidadas." />
+          )}
+
+          {canEditStructural && (
+            <div>
+              <label
+                htmlFor="rec-currency"
+                className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
+              >
+                Moeda
+              </label>
+              <select
+                id="rec-currency"
+                value={currencyCode}
+                onChange={(e) => setCurrencyCode(e.target.value)}
+                className="ledger-input text-[13px] font-mono-ledger"
+              >
+                {availableCurrencies.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.code} · {c.name}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
 
           {entryKind === "PLANNED_RESERVE" && (
@@ -636,7 +742,7 @@ export function RecurrenceRuleDrawer({
           {entryKind === "EXPENSE" && (
             <IndexedExpenseConfigFields
               contextId={context.id}
-              currencyCode={editingRule?.currencyCode ?? context.defaultCurrencyCode}
+              currencyCode={currencyCode}
               competenceDate={startDate}
               allowEntryTarget={false}
               excludeRecurrenceRuleId={editingRule?.id}
@@ -677,7 +783,7 @@ export function RecurrenceRuleDrawer({
                 helpId="entry.amount"
                 required
                 allowZero
-                currencyCode={editingRule?.currencyCode ?? context.defaultCurrencyCode}
+                currencyCode={currencyCode}
                 valueMinor={defaultAmountMinor}
                 onChangeMinor={setDefaultAmountMinor}
                 error={fieldErrors.defaultAmountMinor}
@@ -758,6 +864,23 @@ export function RecurrenceRuleDrawer({
               ))}
             </select>
           </div>
+
+          {expectedAccountId && (
+            <PaymentMethodSelector
+              contextId={context.id}
+              accountId={expectedAccountId}
+              accountName={
+                activeAccounts.find((a) => a.id === expectedAccountId)?.name
+              }
+              value={expectedPaymentMethodId}
+              onChange={setExpectedPaymentMethodId}
+              label="Forma de pagamento prevista (opcional)"
+              allowEmptyOption
+              emptyOptionLabel="Definir ao pagar / receber"
+              helpId="entry.paymentMethod"
+              selectId="rec-expected-pm"
+            />
+          )}
         </section>
 
         {/* Bloco 2: Frequência e Calendário Civil */}
@@ -766,7 +889,7 @@ export function RecurrenceRuleDrawer({
             2. Frequência &amp; Calendário Civil
           </h3>
 
-          {!editingRule && (
+          {canEditStructural && (
             <div>
               <LabelWithHelp
                 htmlFor="rec-freq"
@@ -793,7 +916,7 @@ export function RecurrenceRuleDrawer({
             </div>
           )}
 
-          {!editingRule && freqGroup === "BIWEEKLY" && (
+          {canEditStructural && freqGroup === "BIWEEKLY" && (
             <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] space-y-2">
               <span className="block text-[12px] font-semibold text-[var(--text-primary)]">
                 Como funciona sua quinzena?
@@ -827,7 +950,7 @@ export function RecurrenceRuleDrawer({
             </div>
           )}
 
-          {!editingRule && freqGroup === "CUSTOM" && (
+          {canEditStructural && freqGroup === "CUSTOM" && (
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label
@@ -869,7 +992,7 @@ export function RecurrenceRuleDrawer({
             </div>
           )}
 
-          {!editingRule && freqGroup === "WEEKLY" && (
+          {canEditStructural && freqGroup === "WEEKLY" && (
             <div>
               <label
                 htmlFor="rec-weekday"
@@ -892,7 +1015,7 @@ export function RecurrenceRuleDrawer({
             </div>
           )}
 
-          {!editingRule && usesNominalDay && (
+          {canEditStructural && usesNominalDay && (
             <div
               className={`grid gap-3 ${
                 effectiveFrequency === "SEMI_MONTHLY"
@@ -962,11 +1085,11 @@ export function RecurrenceRuleDrawer({
                 id="rec-start"
                 type="date"
                 value={startDate}
-                disabled={Boolean(editingRule)}
+                disabled={!canEditStructural}
                 onChange={(e) => {
                   const val = e.target.value;
                   setStartDate(val);
-                  if (!editingRule && val.length === 10) {
+                  if (canEditStructural && val.length === 10) {
                     const d = Number(val.slice(8, 10));
                     if (d >= 1 && d <= 31) setNominalDay(d);
                   }

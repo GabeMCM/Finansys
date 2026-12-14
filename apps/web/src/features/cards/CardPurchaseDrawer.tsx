@@ -11,6 +11,7 @@ import type {
   CategoryDto,
   CreateCardPurchaseResponse,
   CreditCardDto,
+  CreditCardPurchaseDto,
   CurrencyDto,
   ResolveTargetInvoiceResponse,
 } from "@finance/contracts";
@@ -67,6 +68,7 @@ export interface CardPurchaseDrawerProps {
   defaultPurchaseDate?: string;
   contextTimezone?: string;
   canManageCards: boolean;
+  editingPurchase?: CreditCardPurchaseDto | null;
   onSuccess: (res: CreateCardPurchaseResponse) => void;
 }
 
@@ -81,9 +83,11 @@ export function CardPurchaseDrawer({
   defaultPurchaseDate,
   contextTimezone,
   canManageCards,
+  editingPurchase = null,
   onSuccess,
 }: CardPurchaseDrawerProps) {
   const { pushToast } = useToast();
+  const isEditing = Boolean(editingPurchase);
   const today = todayCivilDate(contextTimezone);
 
   const activeCards = useMemo(
@@ -173,6 +177,36 @@ export function CardPurchaseDrawer({
     const wasOpen = prevOpenRef.current;
     prevOpenRef.current = open;
     if (!open || wasOpen) return;
+    if (editingPurchase) {
+      setSelectedCardId(editingPurchase.creditCardId);
+      setDescription(editingPurchase.description);
+      setPurchaseDate(editingPurchase.purchaseDate);
+      setIsInternational(editingPurchase.isInternational);
+      const fallbackOrigCur =
+        editingPurchase.currencyCode === "USD" ? "EUR" : "USD";
+      setOriginalCurrencyCode(
+        editingPurchase.isInternational
+          ? editingPurchase.originalCurrencyCode
+          : fallbackOrigCur,
+      );
+      setOriginalAmountMinor(editingPurchase.originalAmountMinor);
+      setFxSuggestion(null);
+      setFxFetchError(null);
+      setShowFxOverride(false);
+      setCustomRateInput(editingPurchase.initialExchangeRate ?? "");
+      setCustomConvertedMinor(editingPurchase.totalAmountMinor);
+      setInstallmentsCount(editingPurchase.installmentsCount);
+      setCustomInstallmentsOpen(false);
+      setCustomInstallments([]);
+      setCategoryId(editingPurchase.categoryId);
+      setSubcategoryId(editingPurchase.subcategoryId ?? "");
+      setNotes(editingPurchase.notes ?? "");
+      setSelectedTargetInvoiceId(defaultTargetInvoiceId ?? "AUTO");
+      setFormError(null);
+      setFieldErrors({});
+      return;
+    }
+
     const initialCard =
       (defaultCardId
         ? selectableCards.find((c) => c.id === defaultCardId)
@@ -203,6 +237,7 @@ export function CardPurchaseDrawer({
     setFieldErrors({});
   }, [
     open,
+    editingPurchase,
     defaultCardId,
     defaultTargetInvoiceId,
     defaultPurchaseDate,
@@ -461,6 +496,42 @@ export function CardPurchaseDrawer({
           ? normalizeRateInput(customRateInput)
           : null;
 
+      if (editingPurchase) {
+        const res = await cardsApi.updatePurchase(editingPurchase.id, {
+          description: description.trim(),
+          originalAmountMinor,
+          originalCurrencyCode: isInternational
+            ? originalCurrencyCode
+            : selectedCard.currencyCode,
+          customExchangeRate: normalizedCustomRate ?? undefined,
+          convertedTotalAmountMinor:
+            isInternational && showFxOverride && customConvertedMinor
+              ? customConvertedMinor
+              : undefined,
+          installmentsCount,
+          customInstallmentsMinor: customInstallmentsOpen
+            ? (customInstallments as number[])
+            : undefined,
+          purchaseDate,
+          categoryId,
+          subcategoryId: subcategoryId || null,
+          notes: notes.trim() || null,
+        });
+        const limitWarn = res.warnings.find(
+          (w) => w.code === "CREDIT_CARD_LIMIT_EXCEEDED",
+        );
+        pushToast({
+          tone: limitWarn ? "warning" : "success",
+          title: "Compra atualizada",
+          message: limitWarn
+            ? humanizeWarningText(limitWarn)
+            : `Parcelas e limite do cartão "${selectedCard.name}" recalculados em tempo real.`,
+        });
+        onSuccess(res.data);
+        onClose();
+        return;
+      }
+
       const res = await cardsApi.createPurchase(selectedCard.id, {
         description: description.trim(),
         originalAmountMinor,
@@ -520,8 +591,16 @@ export function CardPurchaseDrawer({
     <Drawer
       open={open}
       onClose={onClose}
-      title="Nova Compra no Cartão"
-      subtitle="Registro ágil à vista, parcelado em até 120x, internacional ou retroativo."
+      title={
+        isEditing
+          ? `Editar Compra · ${editingPurchase?.description}`
+          : "Nova Compra no Cartão"
+      }
+      subtitle={
+        isEditing
+          ? "Ajuste valor, parcelas, categoria ou data enquanto a fatura estiver aberta."
+          : "Registro ágil à vista, parcelado em até 120x, internacional ou retroativo."
+      }
       widthClass="sm:max-w-[540px]"
       footer={
         <>
@@ -534,7 +613,7 @@ export function CardPurchaseDrawer({
             disabled={!selectedCard || selectedCard.status !== "ACTIVE"}
             onClick={() => void handleSubmit()}
           >
-            Confirmar Compra
+            {isEditing ? "Salvar alterações" : "Confirmar Compra"}
           </Button>
         </>
       }
@@ -553,6 +632,7 @@ export function CardPurchaseDrawer({
             <select
               id="cp-card"
               value={selectedCard?.id ?? ""}
+              disabled={isEditing}
               onChange={(e) => {
                 setSelectedCardId(e.target.value);
                 setSelectedTargetInvoiceId("AUTO");
@@ -1063,32 +1143,34 @@ export function CardPurchaseDrawer({
             </div>
           )}
 
-          <div>
-            <label
-              htmlFor="cp-target-invoice"
-              className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
-            >
-              Fatura alvo (ajuste livre para compras retroativas)
-            </label>
-            <select
-              id="cp-target-invoice"
-              value={selectedTargetInvoiceId}
-              onChange={(e) => setSelectedTargetInvoiceId(e.target.value)}
-              className="ledger-input text-[13px]"
-            >
-              <option value="AUTO">
-                {suggested
-                  ? `Automática (${formatInvoiceMonthLabel(suggested.referenceYearMonth, "full")} · Venc. ${formatCivilDateBR(suggested.dueDate)})`
-                  : "Sugestão automática pelo corte"}
-              </option>
-              {(targetResolution?.availableOpenInvoices ?? []).map((inv) => (
-                <option key={inv.id} value={inv.id}>
-                  {formatInvoiceMonthLabel(inv.referenceYearMonth, "full")} ·
-                  Aberta (Venc. {formatCivilDateBR(inv.dueDate)})
+          {!isEditing && (
+            <div>
+              <label
+                htmlFor="cp-target-invoice"
+                className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
+              >
+                Fatura alvo (ajuste livre para compras retroativas)
+              </label>
+              <select
+                id="cp-target-invoice"
+                value={selectedTargetInvoiceId}
+                onChange={(e) => setSelectedTargetInvoiceId(e.target.value)}
+                className="ledger-input text-[13px]"
+              >
+                <option value="AUTO">
+                  {suggested
+                    ? `Automática (${formatInvoiceMonthLabel(suggested.referenceYearMonth, "full")} · Venc. ${formatCivilDateBR(suggested.dueDate)})`
+                    : "Sugestão automática pelo corte"}
                 </option>
-              ))}
-            </select>
-          </div>
+                {(targetResolution?.availableOpenInvoices ?? []).map((inv) => (
+                  <option key={inv.id} value={inv.id}>
+                    {formatInvoiceMonthLabel(inv.referenceYearMonth, "full")} ·
+                    Aberta (Venc. {formatCivilDateBR(inv.dueDate)})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         {/* 6. Observações */}

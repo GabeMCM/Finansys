@@ -12,6 +12,7 @@ import {
   Play,
   RotateCcw,
   Square,
+  Trash2,
   XCircle,
 } from "lucide-react";
 import type {
@@ -36,6 +37,7 @@ import { ToneBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
+import { SafeDeleteConfirmModal } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
 import { MONTH_SHORT_PT } from "@/features/planning/planningLabels.ts";
 import {
   describeRemainingTargetDate,
@@ -55,6 +57,7 @@ export interface ReserveDetailDrawerProps {
   onOpenRedeem: (reserve: ReserveDto, tab?: "FREE" | "EXPENSE") => void;
   onOpenEdit: (reserve: ReserveDto) => void;
   onOpenClosing: (reserve: ReserveDto, mode: "complete" | "cancel") => void;
+  onRequestDelete?: (reserve: ReserveDto) => void;
 }
 
 export function ReserveDetailDrawer({
@@ -67,6 +70,7 @@ export function ReserveDetailDrawer({
   onOpenRedeem,
   onOpenEdit,
   onOpenClosing,
+  onRequestDelete,
 }: ReserveDetailDrawerProps) {
   const { pushToast } = useToast();
   const today = todayCivilDate(contextTimezone);
@@ -96,6 +100,7 @@ export function ReserveDetailDrawer({
   const [reversing, setReversing] = useState(false);
   const [reverseError, setReverseError] = useState<string | null>(null);
   const [updatingScheduleStatus, setUpdatingScheduleStatus] = useState(false);
+  const [deleteScheduleOpen, setDeleteScheduleOpen] = useState(false);
 
   useEffect(() => {
     setLiveReserve(reserve);
@@ -390,7 +395,35 @@ export function ReserveDetailDrawer({
                 >
                   Cancelar
                 </Button>
+                {onRequestDelete && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    iconLeft={
+                      <Trash2
+                        className="w-3.5 h-3.5 text-[var(--semantic-expense)]"
+                        aria-hidden="true"
+                      />
+                    }
+                    onClick={() => onRequestDelete(current)}
+                  >
+                    Excluir
+                  </Button>
+                )}
               </div>
+            </div>
+          )}
+
+          {canManage && !isActive && onRequestDelete && (
+            <div className="flex items-center justify-end">
+              <Button
+                variant="danger"
+                size="sm"
+                iconLeft={<Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={() => onRequestDelete(current)}
+              >
+                Excluir definitivamente
+              </Button>
             </div>
           )}
 
@@ -492,6 +525,9 @@ export function ReserveDetailDrawer({
                             )}
                             {mov.linkedTransferDescription && (
                               <span>· {mov.linkedTransferDescription}</span>
+                            )}
+                            {mov.paymentMethodName && (
+                              <span>· {mov.paymentMethodName}</span>
                             )}
                           </div>
                           {mov.notes && (
@@ -660,6 +696,19 @@ export function ReserveDetailDrawer({
                             Encerrar
                           </Button>
                         )}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          iconLeft={
+                            <Trash2
+                              className="w-3 h-3 text-[var(--semantic-expense)]"
+                              aria-hidden="true"
+                            />
+                          }
+                          onClick={() => setDeleteScheduleOpen(true)}
+                        >
+                          Excluir cronograma
+                        </Button>
                       </div>
                     )}
                   </>
@@ -908,6 +957,40 @@ export function ReserveDetailDrawer({
           </div>
         )}
       </Modal>
+
+      <SafeDeleteConfirmModal
+        open={deleteScheduleOpen}
+        entityLabel="cronograma da reserva"
+        itemName={current?.name ?? ""}
+        itemSummary="Remove apenas os lembretes programados; o saldo já guardado permanece intacto."
+        alternatives={
+          current?.activeSchedule && current.activeSchedule.status !== "ENDED"
+            ? [
+                {
+                  label: "Encerrar cronograma (mantém histórico)",
+                  variant: "secondary",
+                  onClick: () => {
+                    setDeleteScheduleOpen(false);
+                    void handleScheduleStatus("ENDED");
+                  },
+                },
+              ]
+            : []
+        }
+        onClose={() => setDeleteScheduleOpen(false)}
+        onConfirmDelete={async () => {
+          if (!current) return;
+          await reservesApi.deleteSchedule(current.id);
+          pushToast({
+            tone: "success",
+            title: "Cronograma excluído",
+            message: `Os lembretes programados de "${current.name}" foram excluídos.`,
+          });
+          setDeleteScheduleOpen(false);
+          onChanged();
+          void loadMovements();
+        }}
+      />
     </>
   );
 }

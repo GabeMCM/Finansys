@@ -165,6 +165,21 @@ const STATE_KEY_LABELS: Record<string, string> = {
   closedCyclesPolicy: "Tratamento de ciclos fechados",
   preservedClosedCycleLinksCount: "Vínculos preservados em ciclos fechados",
   closedCycleLinksUpdatedCount: "Vínculos atualizados em ciclos fechados",
+  // Formas de Pagamento por Conta & Autonomia Segura (Etapa 10)
+  methodKind: "Modalidade do meio de pagamento",
+  kind: "Modalidade do meio de pagamento",
+  isDefault: "Forma padrão da conta",
+  usageCount: "Vínculos apurados",
+  paymentMethodName: "Forma de pagamento",
+  expectedPaymentMethodName: "Forma de pagamento prevista",
+  sourcePaymentMethodName: "Forma de pagamento na saída",
+  destinationPaymentMethodName: "Forma de pagamento na entrada",
+  isDescriptionAutoDerived: "Identificação automática pela categoria",
+  notes: "Observações",
+  accountName: "Conta / Banco",
+  direction: "Sentido do lançamento",
+  cancelledOpenCount: "Ocorrências em aberto removidas",
+  deletedInstallmentsCount: "Parcelas removidas",
 };
 
 const ENUM_VALUE_LABELS: Record<string, string> = {
@@ -251,6 +266,18 @@ const ENUM_VALUE_LABELS: Record<string, string> = {
   OPERATOR: "Operador",
   VIEWER: "Visualizador",
   CUSTOM: "Personalizado",
+  // Formas de pagamento
+  PIX: "PIX",
+  DEBIT_CARD: "Cartão de Débito",
+  TED: "TED",
+  DOC: "DOC",
+  BANK_TRANSFER: "Transferência / TED",
+  BOLETO: "Boleto Bancário",
+  DIRECT_DEBIT: "Débito Automático",
+  AUTO_DEBIT: "Débito Automático",
+  VOUCHER: "Vale / Voucher",
+  WALLET_BALANCE: "Saldo da Carteira",
+  CHECK: "Cheque",
   // Horizonte de compromissos
   END_OF_MONTH: "Até o fim do mês",
   NEXT_30_DAYS: "Próximos 30 dias",
@@ -568,6 +595,7 @@ export function AuditLogPage() {
             <option value="transfer">Transferências</option>
             <option value="bank_reconciliation">Conferências de saldo</option>
             <option value="financial_account">Contas &amp; bancos</option>
+            <option value="account_payment_method">Formas de pagamento da conta</option>
             <option value="financial_context">Perfis financeiros</option>
             <option value="category">Categorias</option>
             <option value="cost_center">Centros de custo</option>

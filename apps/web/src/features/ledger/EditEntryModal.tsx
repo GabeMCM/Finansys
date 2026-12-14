@@ -1,15 +1,21 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Landmark, Lock } from "lucide-react";
+import { Landmark, Lock, Trash2 } from "lucide-react";
+import { CurrencyRegistry } from "@finance/money";
 import type {
   CategoryDto,
   CostCenterDto,
+  EntryKind,
   FinancialAccountDto,
   FinancialEntryDto,
 } from "@finance/contracts";
 import { useAuth } from "@/app/providers/AuthProvider.tsx";
 import { useFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
-import { costCentersApi, ledgerApi } from "@/shared/api/services.ts";
+import {
+  costCentersApi,
+  type FinancialEntryViewDto,
+  ledgerApi,
+} from "@/shared/api/services.ts";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import { formatMinor } from "@/shared/money/moneyFormatters.ts";
 import { Button } from "@/shared/ui/Button.tsx";
@@ -18,20 +24,28 @@ import {
   useMergedInlineCategories,
 } from "@/shared/ui/CategorySubcategorySelector.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
+import { formatEntryDisplayHeader } from "@/shared/ui/entryDisplayLabel.ts";
 import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import {
   InlineAccountCreateModal,
   useMergedInlineAccounts,
 } from "@/shared/ui/InlineAccountCreateModal.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
+import { PaymentMethodSelector } from "@/shared/ui/PaymentMethodSelector.tsx";
+import { ProtectedFieldNotice } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
+
+const FALLBACK_CURRENCIES = CurrencyRegistry.list(true);
 
 export interface EditEntryModalProps {
   entry: FinancialEntryDto | null;
   categories: CategoryDto[];
   accounts: FinancialAccountDto[];
   contextTimezone?: string;
+  canDelete?: boolean;
   onClose: () => void;
   onSuccess: (updated: FinancialEntryDto) => void;
+  onRequestDelete?: (entry: FinancialEntryDto) => void;
+  onRequestReverse?: (entry: FinancialEntryDto) => void;
 }
 
 export function EditEntryModal({
@@ -39,11 +53,14 @@ export function EditEntryModal({
   categories,
   accounts,
   contextTimezone,
+  canDelete = false,
   onClose,
   onSuccess,
+  onRequestDelete,
+  onRequestReverse,
 }: EditEntryModalProps) {
   const { hasPermission } = useAuth();
-  const { contexts, accountsLoadError, refreshWorkspace } =
+  const { contexts, currencies, accountsLoadError, refreshWorkspace } =
     useFinanceWorkspace();
   const { pushToast } = useToast();
 
@@ -61,11 +78,13 @@ export function EditEntryModal({
     registerCreatedCategory,
   } = useMergedInlineCategories(categories);
 
-  const [description, setDescription] = useState("");
+  const [entryKind, setEntryKind] = useState<EntryKind>("EXPENSE");
+  const [currencyCode, setCurrencyCode] = useState("BRL");
   const [plannedAmountMinor, setPlannedAmountMinor] = useState<number | null>(
     null,
   );
   const [expectedAccountId, setExpectedAccountId] = useState("");
+  const [expectedPaymentMethodId, setExpectedPaymentMethodId] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [subcategoryId, setSubcategoryId] = useState("");
   const [costCenterId, setCostCenterId] = useState("");
@@ -93,9 +112,12 @@ export function EditEntryModal({
     if (lastEntryIdRef.current === entry.id) return;
     lastEntryIdRef.current = entry.id;
 
-    setDescription(entry.description);
+    const ext = entry as FinancialEntryViewDto;
+    setEntryKind(entry.entryKind);
+    setCurrencyCode(entry.currencyCode);
     setPlannedAmountMinor(entry.plannedAmountMinor);
     setExpectedAccountId(entry.expectedAccountId ?? "");
+    setExpectedPaymentMethodId(ext.expectedPaymentMethodId ?? "");
     setCategoryId(entry.categoryId);
     setSubcategoryId(entry.subcategoryId ?? "");
     setCostCenterId(entry.costCenterId ?? "");
@@ -126,21 +148,22 @@ export function EditEntryModal({
 
   if (!entry) return null;
 
-  const isIncome = entry.entryKind === "INCOME";
+  const isIncome = entryKind === "INCOME";
   const hasPartialOrFullSettlement = entry.settledAmountMinor > 0;
+  const isManualOrigin = entry.originType === "MANUAL";
+  const canEditKindAndCurrency = !hasPartialOrFullSettlement && isManualOrigin;
   const isIndexed = entry.amountMode === "PERCENTAGE_OF_REVENUE";
   const canCreateAccount = hasPermission(entry.contextId, "account:write");
   const contextObj = contexts.find((c) => c.id === entry.contextId);
+  const availableCurrencies =
+    currencies.length > 0 ? currencies : FALLBACK_CURRENCIES;
+  const displayHeader = formatEntryDisplayHeader(entry, mergedCategories);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!entry) return;
     setErrorMsg(null);
 
-    if (!description.trim()) {
-      setErrorMsg("Informe a descrição do lançamento.");
-      return;
-    }
     if (!categoryId) {
       setErrorMsg("Selecione uma categoria.");
       return;
@@ -159,7 +182,12 @@ export function EditEntryModal({
     setSubmitting(true);
     try {
       const { data: updated } = await ledgerApi.updateEntry(entry.id, {
-        description: description.trim(),
+        ...(canEditKindAndCurrency
+          ? {
+              entryKind,
+              currencyCode,
+            }
+          : {}),
         plannedAmountMinor:
           !hasPartialOrFullSettlement && !isIndexed && plannedAmountMinor !== null
             ? plannedAmountMinor
@@ -168,6 +196,9 @@ export function EditEntryModal({
         subcategoryId: subcategoryId || null,
         costCenterId: costCenterId || null,
         expectedAccountId: expectedAccountId || null,
+        expectedPaymentMethodId: expectedAccountId
+          ? expectedPaymentMethodId || null
+          : null,
         competenceDate,
         dueDate,
         notes: notes.trim() || null,
@@ -197,38 +228,113 @@ export function EditEntryModal({
       open={Boolean(entry)}
       onClose={onClose}
       title="Editar lançamento"
-      subtitle={entry.description}
+      subtitle={
+        displayHeader.isAutoDerived
+          ? displayHeader.title
+          : `Registro histórico: ${displayHeader.title}`
+      }
       footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button
-            variant="primary"
-            loading={submitting}
-            onClick={(e) => void handleSubmit(e)}
-          >
-            Salvar alterações
-          </Button>
-        </>
+        <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+          <div>
+            {canDelete && onRequestDelete && (
+              <Button
+                variant="ghost"
+                size="sm"
+                iconLeft={<Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={() => {
+                  const target = entry;
+                  onClose();
+                  onRequestDelete(target);
+                }}
+              >
+                Excluir definitivamente
+              </Button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={onClose}>
+              Cancelar
+            </Button>
+            <Button
+              variant="primary"
+              loading={submitting}
+              onClick={(e) => void handleSubmit(e)}
+            >
+              Salvar alterações
+            </Button>
+          </div>
+        </div>
       }
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-        <div>
-          <label
-            htmlFor="edit-entry-desc"
-            className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-          >
-            Descrição <span className="text-[var(--semantic-expense)]">*</span>
-          </label>
-          <input
-            id="edit-entry-desc"
-            type="text"
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            className="ledger-input"
+        {hasPartialOrFullSettlement && (
+          <ProtectedFieldNotice
+            message="Este lançamento já possui pagamento/recebimento ativo no extrato; tipo, moeda e valor ficam protegidos."
+            actionLabel={onRequestReverse ? "Desfazer pagamento (Estorno)" : undefined}
+            onAction={
+              onRequestReverse
+                ? () => {
+                    const target = entry;
+                    onClose();
+                    onRequestReverse(target);
+                  }
+                : undefined
+            }
           />
-        </div>
+        )}
+
+        {canEditKindAndCurrency && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <LabelWithHelp
+                htmlFor="edit-entry-kind"
+                label="Tipo de lançamento"
+                topicId="entry.kind"
+                labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
+              />
+              <select
+                id="edit-entry-kind"
+                value={entryKind}
+                onChange={(e) => {
+                  const nextKind = e.target.value as EntryKind;
+                  setEntryKind(nextKind);
+                  const currentCat = mergedCategories.find(
+                    (c) => c.id === categoryId,
+                  );
+                  if (currentCat && currentCat.nature !== nextKind) {
+                    setCategoryId("");
+                    setSubcategoryId("");
+                  }
+                }}
+                className="ledger-input text-[13px]"
+              >
+                <option value="EXPENSE">Despesa</option>
+                <option value="INCOME">Receita</option>
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="edit-entry-currency"
+                className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
+              >
+                Moeda
+              </label>
+              <select
+                id="edit-entry-currency"
+                value={currencyCode}
+                onChange={(e) => setCurrencyCode(e.target.value)}
+                className="ledger-input font-mono-ledger text-[13px]"
+              >
+                {availableCurrencies.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.code} ({c.symbol})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
 
         <div className="p-3 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)]/50 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
@@ -272,6 +378,25 @@ export function EditEntryModal({
               </option>
             ))}
           </select>
+
+          <PaymentMethodSelector
+            contextId={entry.contextId}
+            accountId={expectedAccountId}
+            accountName={
+              activeAccounts.find((a) => a.id === expectedAccountId)?.name
+            }
+            value={expectedPaymentMethodId}
+            onChange={setExpectedPaymentMethodId}
+            label="Forma de pagamento prevista"
+            allowEmptyOption
+            emptyOptionLabel={
+              isIncome
+                ? "Definir depois (no recebimento)"
+                : "Definir depois (no pagamento)"
+            }
+            helpId="entry.paymentMethod"
+            selectId="edit-entry-pm"
+          />
 
           {activeAccounts.length === 0 && (
             <div className="p-2 rounded-[var(--radius-xs)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11px] text-[var(--text-secondary)] space-y-1.5">
@@ -326,7 +451,7 @@ export function EditEntryModal({
             helpId="entry.amount"
             required
             allowZero
-            currencyCode={entry.currencyCode}
+            currencyCode={currencyCode}
             valueMinor={plannedAmountMinor}
             onChangeMinor={setPlannedAmountMinor}
           />
@@ -335,7 +460,7 @@ export function EditEntryModal({
         <CategorySubcategorySelector
           contextId={entry.contextId}
           contextName={contextObj?.name}
-          nature={entry.entryKind}
+          nature={entryKind}
           categories={mergedCategories}
           categoryId={categoryId}
           subcategoryId={subcategoryId}
@@ -349,6 +474,7 @@ export function EditEntryModal({
           subcategorySelectId="edit-entry-subcategory"
           categoryLabel="Categoria"
           subcategoryLabel="Subcategoria"
+          categoryHelpId="entry.categoryAsTitle"
           emptySubcategoryOptionLabel="Geral"
           required
         />
@@ -491,7 +617,7 @@ export function EditEntryModal({
         open={createAccountOpen}
         contextId={entry.contextId}
         contextName={contextObj?.name}
-        defaultCurrencyCode={entry.currencyCode}
+        defaultCurrencyCode={currencyCode}
         contextTimezone={contextTimezone ?? contextObj?.timezone}
         onClose={() => setCreateAccountOpen(false)}
         onCreated={(created) => {

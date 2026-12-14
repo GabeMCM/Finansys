@@ -955,10 +955,28 @@ export function CategoriesPage() {
                     <div className="md:col-span-3 pl-8 md:pl-0 flex flex-wrap items-center md:justify-end gap-1.5">
                       {canManage ? (
                         isSystem ? (
-                          <span className="text-[11px] text-[var(--text-muted)] inline-flex items-center gap-1">
-                            <Lock className="w-3 h-3" aria-hidden="true" />
-                            Protegida
-                          </span>
+                          <div className="inline-flex items-center gap-1.5">
+                            <span className="text-[11px] text-[var(--text-muted)] inline-flex items-center gap-1">
+                              <Lock className="w-3 h-3" aria-hidden="true" />
+                              Protegida
+                            </span>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              aria-label={`Editar ${root.name}`}
+                              iconLeft={
+                                <Pencil className="w-3 h-3" aria-hidden="true" />
+                              }
+                              onClick={() =>
+                                setFormDrawerMode({
+                                  kind: "EDIT",
+                                  category: root,
+                                  parent: null,
+                                })}
+                            >
+                              Editar
+                            </Button>
+                          </div>
                         ) : (
                           <>
                             <div className="inline-flex items-center border border-[var(--border-hairline)] rounded-[var(--radius-sm)] overflow-hidden">

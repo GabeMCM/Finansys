@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { CalendarClock, Info, Lock, PiggyBank } from "lucide-react";
+import { CalendarClock, Info, Lock, PiggyBank, Trash2 } from "lucide-react";
 import { CurrencyRegistry } from "@finance/money";
 import type {
   CurrencyDto,
@@ -20,6 +20,7 @@ import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 import { HelpTip } from "@/shared/ui/HelpTip.tsx";
+import { ProtectedFieldNotice } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
 import {
   previewSuggestedMonthlyMinor,
   RESERVE_FREQUENCY_OPTIONS,
@@ -37,6 +38,7 @@ export interface ReserveDrawerProps {
   currencies: CurrencyDto[];
   editingReserve?: ReserveDto | null;
   onSuccess: () => void;
+  onRequestDelete?: (reserve: ReserveDto) => void;
 }
 
 export function ReserveDrawer({
@@ -49,6 +51,7 @@ export function ReserveDrawer({
   currencies,
   editingReserve = null,
   onSuccess,
+  onRequestDelete,
 }: ReserveDrawerProps) {
   const { pushToast } = useToast();
   const isEditing = Boolean(editingReserve);
@@ -104,6 +107,7 @@ export function ReserveDrawer({
   const [scheduleSourceAccountId, setScheduleSourceAccountId] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
+  const [hasMovements, setHasMovements] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const lastInitKeyRef = useRef<string | null>(null);
@@ -120,6 +124,7 @@ export function ReserveDrawer({
     setErrorMsg(null);
     setFieldErrors({});
     if (editingReserve) {
+      setHasMovements(editingReserve.accumulatedBalanceMinor > 0);
       setName(editingReserve.name);
       setDescription(editingReserve.description ?? "");
       setAllocationKind(editingReserve.linkedAccountId ? "LINKED" : "GLOBAL");
@@ -154,6 +159,7 @@ export function ReserveDrawer({
         setScheduleSourceAccountId(activeAccounts[0]?.id ?? "");
       }
     } else {
+      setHasMovements(false);
       setName("");
       setDescription("");
       setAllocationKind("GLOBAL");
@@ -177,6 +183,26 @@ export function ReserveDrawer({
       setScheduleSourceAccountId(activeAccounts[0]?.id ?? "");
     }
   }, [open, editingReserve, contextCurrencyCode, activeAccounts, today]);
+
+  useEffect(() => {
+    if (!open || !editingReserve) return;
+    let cancelled = false;
+    void reservesApi
+      .listMovements(editingReserve.id, { page: 1, pageSize: 1 })
+      .then((res) => {
+        if (!cancelled) {
+          setHasMovements(
+            editingReserve.accumulatedBalanceMinor > 0 || res.data.length > 0,
+          );
+        }
+      })
+      .catch(() => {
+        // Fallback conservador já calculado pelo saldo acumulado
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, editingReserve]);
 
   const effectiveLinkedAccount = useMemo(
     () =>
@@ -263,6 +289,9 @@ export function ReserveDrawer({
           name: name.trim(),
           description: description.trim() || null,
           linkedAccountId: allocationKind === "LINKED" ? linkedAccountId : null,
+          ...( !hasMovements && effectiveCurrency !== editingReserve.currencyCode
+            ? { currencyCode: effectiveCurrency }
+            : {}),
           targetAmountMinor: targetAmountMinor ?? null,
           targetDate: targetDate || null,
           plannedMonthlyContributionMinor: plannedMonthlyMinor ?? null,
@@ -340,19 +369,36 @@ export function ReserveDrawer({
       }
       widthClass="sm:max-w-[520px]"
       footer={
-        <div className="flex items-center justify-end gap-2">
-          <Button variant="ghost" onClick={onClose} disabled={submitting}>
-            Cancelar
-          </Button>
-          <Button
-            type="submit"
-            form="reserve-form"
-            variant="primary"
-            loading={submitting}
-            iconLeft={<PiggyBank className="w-4 h-4" aria-hidden="true" />}
-          >
-            {isEditing ? "Salvar alterações" : "Criar reserva"}
-          </Button>
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <div>
+            {isEditing && editingReserve && onRequestDelete && (
+              <Button
+                variant="danger"
+                size="sm"
+                iconLeft={<Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={() => {
+                  onClose();
+                  onRequestDelete(editingReserve);
+                }}
+              >
+                Excluir definitivamente
+              </Button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" onClick={onClose} disabled={submitting}>
+              Cancelar
+            </Button>
+            <Button
+              type="submit"
+              form="reserve-form"
+              variant="primary"
+              loading={submitting}
+              iconLeft={<PiggyBank className="w-4 h-4" aria-hidden="true" />}
+            >
+              {isEditing ? "Salvar alterações" : "Criar reserva"}
+            </Button>
+          </div>
         </div>
       }
     >
@@ -454,6 +500,7 @@ export function ReserveDrawer({
                 <option value="">Selecione uma conta...</option>
                 {activeAccounts.map((acc) => {
                   const currencyIncompatible = isEditing &&
+                    hasMovements &&
                     editingReserve &&
                     acc.currencyCode !== editingReserve.currencyCode;
                   return (
@@ -480,26 +527,24 @@ export function ReserveDrawer({
             </div>
           )}
 
-          {/* Moeda (Herdada e travada se vinculada ou em edição) */}
+          {/* Moeda (Herdada se vinculada; editável se global e sem movimentações) */}
           <div className="pt-1">
             <label
               htmlFor="res-currency"
               className="flex items-center justify-between text-[12px] font-medium text-[var(--text-secondary)] mb-1"
             >
               <span>Moeda da reserva</span>
-              {(allocationKind === "LINKED" || isEditing) && (
+              {allocationKind === "LINKED" && (
                 <span className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
                   <Lock className="w-3 h-3" aria-hidden="true" />
-                  {allocationKind === "LINKED"
-                    ? "Herdada da conta vinculada"
-                    : "Imutável após criação"}
+                  Herdada da conta vinculada
                 </span>
               )}
             </label>
             <select
               id="res-currency"
               value={effectiveCurrency}
-              disabled={allocationKind === "LINKED" || isEditing}
+              disabled={allocationKind === "LINKED" || (isEditing && hasMovements)}
               onChange={(e) => setCurrencyCode(e.target.value)}
               className="ledger-input w-full font-mono-ledger disabled:opacity-75"
             >
@@ -509,6 +554,9 @@ export function ReserveDrawer({
                 </option>
               ))}
             </select>
+            {isEditing && hasMovements && allocationKind !== "LINKED" && (
+              <ProtectedFieldNotice message="Esta reserva já possui movimentações registradas." />
+            )}
           </div>
         </div>
 

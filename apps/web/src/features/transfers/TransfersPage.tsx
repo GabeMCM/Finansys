@@ -4,7 +4,7 @@ import type { StatementMovementLineDto } from "@finance/contracts";
 import { useAuth } from "@/app/providers/AuthProvider.tsx";
 import { useFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
-import { ledgerApi } from "@/shared/api/services.ts";
+import { ledgerApi, type LedgerMovementViewDto } from "@/shared/api/services.ts";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import {
   formatCivilDateBR,
@@ -30,6 +30,8 @@ interface TransferViewRow {
   targetCurrencyCode: string | null;
   appliedExchangeRate: string;
   description: string;
+  sourcePaymentMethodName?: string | null;
+  targetPaymentMethodName?: string | null;
   isIntercontext: boolean;
   status: "COMPLETED" | "REVERSED";
 }
@@ -112,11 +114,15 @@ export function TransfersPage() {
           existing.sourceAmountMinor = line.amountMinor;
           existing.sourceCurrencyCode = line.currencyCode;
           existing.description = line.description;
+          existing.sourcePaymentMethodName =
+            (line as LedgerMovementViewDto).paymentMethodName ?? null;
         } else if (line.movementType === "TRANSFER_IN") {
           existing.targetAccountId = line.accountId;
           existing.targetContextId = line.contextId;
           existing.targetAmountMinor = line.amountMinor;
           existing.targetCurrencyCode = line.currencyCode;
+          existing.targetPaymentMethodName =
+            (line as LedgerMovementViewDto).paymentMethodName ?? null;
         }
 
         if (line.reversedByMovementId) {
@@ -187,8 +193,10 @@ export function TransfersPage() {
       renderCell: (row) => (
         <div>
           <div className="font-medium text-[var(--text-primary)]">
-            {resolveAccountName(row.sourceAccountId)} →{" "}
-            {resolveAccountName(row.targetAccountId)}
+            {resolveAccountName(row.sourceAccountId)}
+            {row.sourcePaymentMethodName ? ` (${row.sourcePaymentMethodName})` : ""}{" "}
+            → {resolveAccountName(row.targetAccountId)}
+            {row.targetPaymentMethodName ? ` (${row.targetPaymentMethodName})` : ""}
           </div>
           <div className="text-[11px] text-[var(--text-secondary)] flex items-center gap-1.5 flex-wrap mt-0.5">
             {row.isIntercontext ? (
@@ -319,8 +327,14 @@ export function TransfersPage() {
             <div className="space-y-1">
               <div className="flex items-start justify-between gap-2">
                 <span className="text-[13px] font-medium text-[var(--text-primary)]">
-                  {resolveAccountName(row.sourceAccountId)} →{" "}
-                  {resolveAccountName(row.targetAccountId)}
+                  {resolveAccountName(row.sourceAccountId)}
+                  {row.sourcePaymentMethodName
+                    ? ` (${row.sourcePaymentMethodName})`
+                    : ""}{" "}
+                  → {resolveAccountName(row.targetAccountId)}
+                  {row.targetPaymentMethodName
+                    ? ` (${row.targetPaymentMethodName})`
+                    : ""}
                 </span>
                 <span className="text-[13px] font-semibold tabular-nums text-[var(--flow-neutral)]">
                   {formatMinor(mainMinor, mainCur)}

@@ -181,6 +181,7 @@ export const creditCardPayments = pgTable("credit_card_payments", {
   creditCardId: uuid("credit_card_id").notNull(),
   invoiceId: uuid("invoice_id").notNull(),
   accountId: uuid("account_id").notNull(),
+  paymentMethodId: uuid("payment_method_id"),
   ledgerMovementId: uuid("ledger_movement_id").notNull(),
   reserveId: uuid("reserve_id"),
   reserveMovementId: uuid("reserve_movement_id"),

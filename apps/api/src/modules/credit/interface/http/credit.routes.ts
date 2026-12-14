@@ -16,6 +16,7 @@ import {
   ResolveTargetInvoiceQuerySchema,
   ReverseCardPaymentRequestSchema,
   RolloverPreviewRequestSchema,
+  UpdateCardPurchaseRequestSchema,
   UpdateCreditCardRequestSchema,
   UpdateCreditCardStatusRequestSchema,
 } from "@finance/contracts";
@@ -136,6 +137,17 @@ export function createCreditRoutes(
     return jsonSuccess(c, card);
   });
 
+  router.delete("/credit-cards/:cardId", async (c) => {
+    const auth = requireAuth(c);
+    const cardId = parseUuidParam(c, "cardId");
+    const res = await creditCardService.deleteCard(
+      auth.organizationId,
+      auth.userId,
+      cardId,
+    );
+    return jsonSuccess(c, res);
+  });
+
   // Purchases, Target Invoice Resolution, Refunds & Anticipation
   router.get("/credit-cards/:cardId/resolve-target-invoice", async (c) => {
     const auth = requireAuth(c);
@@ -181,6 +193,30 @@ export function createCreditRoutes(
       res.status as ContentfulStatusCode,
       res.warnings,
     );
+  });
+
+  router.patch("/credit-card-purchases/:purchaseId", async (c) => {
+    const auth = requireAuth(c);
+    const purchaseId = parseUuidParam(c, "purchaseId");
+    const body = await parseJsonBody(c, UpdateCardPurchaseRequestSchema);
+    const res = await creditCardService.updatePurchase(
+      auth.organizationId,
+      auth.userId,
+      purchaseId,
+      body,
+    );
+    return jsonSuccess(c, res);
+  });
+
+  router.delete("/credit-card-purchases/:purchaseId", async (c) => {
+    const auth = requireAuth(c);
+    const purchaseId = parseUuidParam(c, "purchaseId");
+    const res = await creditCardService.deletePurchase(
+      auth.organizationId,
+      auth.userId,
+      purchaseId,
+    );
+    return jsonSuccess(c, res);
   });
 
   router.post("/credit-card-purchases/:purchaseId/cancel", async (c) => {

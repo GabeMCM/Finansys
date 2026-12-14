@@ -160,7 +160,18 @@ export type HelpTopicId =
   | "profile.recoveryCodes"
   // B7 - Moedas e Cotações (2)
   | "currency.pairAndDate"
-  | "currency.customRate";
+  | "currency.customRate"
+  // B8 - Formas de Pagamento por Conta & Autonomia Segura (TASK-011 - 8)
+  | "account.paymentMethods"
+  | "entry.paymentMethod"
+  | "entry.categoryAsTitle"
+  | "transfer.paymentMethods"
+  | "governance.safeDeleteVsArchive"
+  | "card.editOrDeletePurchase"
+  | "planning.editOrDeleteRule"
+  | "owner.fullAutonomyScope"
+  // B9 - Baixa em Previsão Existente & Lançamento Extra (TASK-012 - 1)
+  | "entry.matchPendingOrExtra";
 
 export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
   // =========================================================================
@@ -1074,6 +1085,100 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
       "Cotação manual cadastrada para a sua organização em determinada data e par de moedas.",
     impact:
       "Quando cadastrada, tem prioridade sobre a cotação oficial automática (PTAX/BCB e Frankfurter) garantindo exatidão com taxas negociadas; nunca aplicamos conversão 1:1 falsa.",
+  },
+
+  // =========================================================================
+  // B8. Formas de Pagamento por Conta, Simplificação & Autonomia Segura (TASK-011)
+  // =========================================================================
+  "account.paymentMethods": {
+    id: "account.paymentMethods",
+    section: "governance",
+    screen: "Contas & Bancos",
+    title: "Formas de pagamento aceitas nesta conta",
+    whatIs:
+      "Define quais meios de pagamento ou recebimento estão habilitados especificamente para esta conta bancária (ex.: PIX, Cartão de Débito, Boleto, TED/DOC ou Dinheiro).",
+    impact:
+      "Somente formas cadastradas e ativas nessa conta ficam disponíveis ao lançar ou quitar pagamentos; formas já usadas em lançamentos podem ser inativadas sem afetar o histórico.",
+  },
+  "entry.paymentMethod": {
+    id: "entry.paymentMethod",
+    section: "entries",
+    screen: "Lançamento Rápido & Quitações",
+    title: "Forma de pagamento ou recebimento",
+    whatIs:
+      "Informa o canal exato utilizado na conta bancária escolhida para pagar ou receber o valor (ex.: PIX, Cartão de Débito, Boleto).",
+    impact:
+      "Atualiza automaticamente ao trocar de conta, facilita filtros no extrato detalhado e registra o histórico completo no relatório exportado.",
+  },
+  "entry.categoryAsTitle": {
+    id: "entry.categoryAsTitle",
+    section: "entries",
+    screen: "Lançamento Rápido & Extrato",
+    title: "Identificação automática pela Categoria e Subcategoria",
+    whatIs:
+      "Nos lançamentos simples de Receita e Despesa, a Categoria (ou Subcategoria escolhida) identifica o lançamento sem precisar digitar um título separado.",
+    impact:
+      "Torna o registro diário mais rápido e mantém o extrato limpo, exibindo detalhes opcionais apenas se você preencher Observações em Mais opções.",
+  },
+  "transfer.paymentMethods": {
+    id: "transfer.paymentMethods",
+    section: "entries",
+    screen: "Transferências & Reservas",
+    title: "Forma de saída e entrada na transferência",
+    whatIs:
+      "Permite registrar opcionalmente qual canal foi usado para tirar o dinheiro da conta de origem e como ele entrou na conta de destino (ex.: PIX ou TED).",
+    impact:
+      "Mantém a rastreabilidade do meio usado no extrato bancário sem alterar a neutralidade contábil da transferência no Resultado (DRE).",
+  },
+  "governance.safeDeleteVsArchive": {
+    id: "governance.safeDeleteVsArchive",
+    section: "governance",
+    screen: "Cadastros & Governança",
+    title: "Excluir definitivamente vs. Inativar / Arquivar",
+    whatIs:
+      "Excluir apaga o cadastro de forma permanente quando não existem vínculos; Inativar ou Arquivar apenas oculta dos novos formulários preservando saldos e relatórios passados.",
+    impact:
+      "Cadastros que já possuem lançamentos, faturas ou movimentações reais não podem ser apagados sem desfazer os vínculos antes, mas podem ser editados ou inativados com segurança.",
+  },
+  "card.editOrDeletePurchase": {
+    id: "card.editOrDeletePurchase",
+    section: "cards",
+    screen: "Detalhe da Fatura do Cartão",
+    title: "Editar, cancelar ou excluir compra no cartão",
+    whatIs:
+      "Compras lançadas em uma fatura ainda Aberta e sem pagamentos podem ser editadas ou excluídas definitivamente, recompondo o limite na hora.",
+    impact:
+      "Quando a fatura já foi fechada, paga ou rolada, as parcelas anteriores permanecem protegidas e a correção deve ser feita por estorno na fatura.",
+  },
+  "planning.editOrDeleteRule": {
+    id: "planning.editOrDeleteRule",
+    section: "planning",
+    screen: "Recorrências & Financiamentos",
+    title: "Editar ou excluir recorrências e financiamentos",
+    whatIs:
+      "Enquanto não houver ocorrências ou parcelas já pagas/recebidas, você pode ajustar livremente valor, moeda, periodicidade e data inicial — ou excluir a série inteira.",
+    impact:
+      "Se já existir histórico liquidado, valores passados ficam protegidos e você pode alterar parcelas futuras, pausar, renegociar ou encerrar a vigência.",
+  },
+  "owner.fullAutonomyScope": {
+    id: "owner.fullAutonomyScope",
+    section: "governance",
+    screen: "Cadastros & Segurança",
+    title: "Autonomia de correção para Usuário Principal (Proprietário)",
+    whatIs:
+      "Concede ao responsável principal liberdade para editar parâmetros iniciais (como moeda ou saldo inicial) e excluir cadastros sem movimentações vinculadas.",
+    impact:
+      "Elimina travas artificiais em cadastros novos ou errados sem comprometer a integridade contábil quando já houver histórico real registrado.",
+  },
+  "entry.matchPendingOrExtra": {
+    id: "entry.matchPendingOrExtra",
+    section: "entries",
+    screen: "Lançamento Rápido",
+    title: "Dar baixa em previsão existente vs. Lançamento extra",
+    whatIs:
+      "Quando já existe uma conta ou recorrência prevista na mesma categoria e mês, dar baixa quita ou abate essa previsão. Já o Lançamento extra registra um gasto ou ganho inesperado sem somar no valor Previsto do mês.",
+    impact:
+      "Evita duplicar o valor Previsto em Planejamento vs. Realizado: a baixa mantém o Previsto original intacto, enquanto o lançamento extra entra apenas em Pago / Realizado.",
   },
 };
 

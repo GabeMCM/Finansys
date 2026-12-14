@@ -313,43 +313,44 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* Topbar Contextual Fixa (56px) com filete identificador do contexto */}
+      {/* Topbar Contextual Fixa (56px no desktop, adaptável sem sobreposição no mobile) */}
       <header
         data-no-print="true"
-        className="sticky top-0 z-30 h-14 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] flex items-center justify-between px-3 lg:px-5 gap-3"
+        className="sticky top-0 z-30 min-h-[var(--topbar-height)] sm:h-14 py-1.5 sm:py-0 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] flex flex-wrap sm:flex-nowrap items-center justify-between px-2.5 sm:px-3 lg:px-5 gap-x-2 sm:gap-x-3 gap-y-1.5"
         style={{
           boxShadow: `inset 0 -2px 0 0 ${contextHairlineColor}`,
         }}
       >
-        {/* Esquerda: Menu Mobile + Organization Switcher + Context Switcher */}
-        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+        {/* 1. Esquerda (Linha 1 no mobile): Menu Mobile + Organization Switcher */}
+        <div className="order-1 flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 sm:flex-initial">
           <button
             type="button"
             onClick={() => setMobileMenuOpen(true)}
             aria-label="Abrir menu de navegação"
-            className="lg:hidden p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+            className="lg:hidden shrink-0 p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
           >
             <Menu className="w-5 h-5" aria-hidden="true" />
           </button>
 
           {/* Organization Switcher */}
-          <div className="relative">
+          <div className="relative min-w-0 flex-1 sm:flex-initial">
             <button
               type="button"
               onClick={() => {
                 setOrgPopoverOpen((o) => !o);
                 setCtxPopoverOpen(false);
+                setAlertsPopoverOpen(false);
                 setUserMenuOpen(false);
               }}
               aria-expanded={orgPopoverOpen}
               aria-label="Selecionar organização"
-              className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)]/70 hover:bg-[var(--bg-surface-subtle)] text-left cursor-pointer max-w-[180px] sm:max-w-[230px]"
+              className="inline-flex w-full sm:w-auto max-w-full sm:max-w-[140px] md:max-w-[180px] lg:max-w-[230px] items-center gap-1.5 sm:gap-2 px-2 sm:px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)]/70 hover:bg-[var(--bg-surface-subtle)] text-left cursor-pointer min-w-0"
             >
               <Building2
                 className="w-4 h-4 text-[var(--accent-link)] shrink-0"
                 aria-hidden="true"
               />
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <div className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
                   {activeOrganization?.name ?? "Organização"}
                 </div>
@@ -369,7 +370,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <div
                 role="menu"
                 aria-label="Organizações disponíveis"
-                className="absolute left-0 mt-1.5 w-64 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] py-1.5 z-40"
+                className="fixed inset-x-3 top-13 sm:inset-x-auto sm:top-auto sm:absolute sm:left-0 mt-1 sm:w-64 max-w-[calc(100vw-1.5rem)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] py-1.5 z-40"
               >
                 <div className="px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
                   Suas organizações
@@ -406,35 +407,40 @@ export function AppShell({ children }: { children: ReactNode }) {
               </div>
             )}
           </div>
+        </div>
 
+        {/* 2. Context Switcher (Anti-Mistura Patrimonial) — linha dedicada no mobile (<sm) para nunca colidir */}
+        <div className="order-3 sm:order-2 flex items-center min-w-0 w-full sm:w-auto sm:flex-initial">
           <span
-            className="hidden sm:inline-block h-5 w-px bg-[var(--border-hairline)]"
+            className="hidden sm:inline-block h-5 w-px bg-[var(--border-hairline)] mr-2 lg:mr-3 shrink-0"
             aria-hidden="true"
           />
 
-          {/* Context Switcher (Anti-Mistura Patrimonial) */}
-          <div className="relative">
+          <div className="relative min-w-0 w-full sm:w-auto">
             <button
               type="button"
               onClick={() => {
                 setCtxPopoverOpen((o) => !o);
                 setOrgPopoverOpen(false);
+                setAlertsPopoverOpen(false);
                 setUserMenuOpen(false);
               }}
               aria-expanded={ctxPopoverOpen}
               aria-label="Alternar perfil financeiro"
-              className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-input)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-subtle)] text-[13px] font-medium cursor-pointer max-w-[240px]"
+              className="inline-flex w-full sm:w-auto sm:max-w-[165px] md:max-w-[210px] lg:max-w-[240px] items-center justify-between sm:justify-start gap-2 px-2.5 py-1 sm:py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-input)] bg-[var(--bg-surface)] hover:bg-[var(--bg-surface-subtle)] text-[12px] sm:text-[13px] font-medium cursor-pointer min-w-0"
             >
-              <ContextDot
-                contextType={activeContext?.contextType}
-                isConsolidated={isConsolidated || isConsolidatedRoute}
-              />
-              <span className="truncate">
-                {isConsolidated || isConsolidatedRoute
-                  ? "Visão Consolidada (Todos os Perfis)"
-                  : activeContext
-                  ? `${activeContext.name} (${activeContext.defaultCurrencyCode})`
-                  : "Perfis"}
+              <span className="inline-flex items-center gap-2 min-w-0">
+                <ContextDot
+                  contextType={activeContext?.contextType}
+                  isConsolidated={isConsolidated || isConsolidatedRoute}
+                />
+                <span className="truncate">
+                  {isConsolidated || isConsolidatedRoute
+                    ? "Visão Consolidada (Todos os Perfis)"
+                    : activeContext
+                    ? `${activeContext.name} (${activeContext.defaultCurrencyCode})`
+                    : "Perfis"}
+                </span>
               </span>
               <ChevronDown
                 className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0"
@@ -446,7 +452,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <div
                 role="menu"
                 aria-label="Perfis financeiros da organização"
-                className="absolute left-0 mt-1.5 w-76 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] py-1.5 z-40"
+                className="absolute left-0 mt-1.5 w-full sm:w-76 max-w-[calc(100vw-1.5rem)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] py-1.5 z-40"
               >
                 <div className="px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
                   Perfis individuais
@@ -489,13 +495,13 @@ export function AppShell({ children }: { children: ReactNode }) {
                       : ""
                   }`}
                 >
-                  <span className="flex items-center gap-2">
+                  <span className="flex items-center gap-2 min-w-0">
                     <ContextDot isConsolidated />
-                    <span className="font-medium text-[var(--text-primary)]">
+                    <span className="font-medium text-[var(--text-primary)] truncate">
                       Visão Consolidada (Todos os Perfis)
                     </span>
                   </span>
-                  <span className="text-[11px] text-[var(--text-muted)]">
+                  <span className="text-[11px] text-[var(--text-muted)] shrink-0">
                     Comparar
                   </span>
                 </button>
@@ -504,24 +510,29 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
         </div>
 
-        {/* Direita: Conversor FX, Alertas, Tema, Lançamento Rápido, Usuário */}
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        {/* 3. Direita: Conversor FX, Alertas, Tema, Lançamento Rápido, Usuário */}
+        <div className="order-2 sm:order-3 sm:ml-auto flex items-center gap-1 sm:gap-1.5 lg:gap-2 shrink-0">
           <Button
             variant="subtle"
             size="sm"
             onClick={() => openFxConverter()}
             aria-label="Abrir conversor interno de moedas (Alt + C)"
             title="Conversor interno de moedas (Alt + C)"
-            className="font-mono-ledger"
+            className="font-mono-ledger shrink-0 px-2"
           >
             FX
           </Button>
 
           {/* Indicador de Alertas Ativos */}
-          <div className="relative">
+          <div className="relative shrink-0">
             <button
               type="button"
-              onClick={() => setAlertsPopoverOpen((o) => !o)}
+              onClick={() => {
+                setAlertsPopoverOpen((o) => !o);
+                setOrgPopoverOpen(false);
+                setCtxPopoverOpen(false);
+                setUserMenuOpen(false);
+              }}
               aria-label={`Alertas financeiros (${warnings.length})`}
               className={`relative p-2 rounded-[var(--radius-sm)] border border-transparent hover:bg-[var(--bg-surface-subtle)] cursor-pointer ${
                 reserveWarningsCount > 0
@@ -531,14 +542,14 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               <AlertTriangle className="w-4 h-4" aria-hidden="true" />
               {warnings.length > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 rounded-[var(--radius-xs)] bg-[var(--semantic-warning-accent)] text-white text-[10px] font-semibold tabular-nums flex items-center justify-center">
+                <span className="absolute top-0.5 right-0.5 min-w-[15px] h-[15px] px-1 rounded-[var(--radius-xs)] bg-[var(--semantic-warning-accent)] text-white text-[9px] font-semibold tabular-nums flex items-center justify-center pointer-events-none">
                   {warnings.length}
                 </span>
               )}
             </button>
 
             {alertsPopoverOpen && (
-              <div className="absolute right-0 mt-1.5 w-80 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] p-3 z-40">
+              <div className="fixed inset-x-3 top-13 sm:inset-x-auto sm:top-auto sm:absolute sm:right-0 mt-1 sm:w-80 max-w-[calc(100vw-1.5rem)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] p-3 z-40">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-[12px] font-semibold text-[var(--text-primary)]">
                     Alertas Financeiros
@@ -598,7 +609,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 : "Ativar modo claro"
             }
             title={theme === "light" ? "Modo escuro" : "Modo claro"}
-            className="p-2 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="shrink-0 p-2 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-subtle)] hover:text-[var(--text-primary)] cursor-pointer"
           >
             {theme === "light"
               ? <Moon className="w-4 h-4" aria-hidden="true" />
@@ -610,29 +621,32 @@ export function AppShell({ children }: { children: ReactNode }) {
             size="sm"
             onClick={() => openQuickEntry()}
             iconLeft={<Plus className="w-4 h-4" aria-hidden="true" />}
-            className="hidden sm:inline-flex"
+            className="hidden sm:inline-flex shrink-0"
+            aria-label="Novo lançamento rápido (atalho N)"
             title="Novo lançamento rápido (atalho N)"
           >
-            <span>
+            <span className="md:hidden">Lançar</span>
+            <span className="hidden md:inline">
               Novo Lançamento
-              {activeContext && !isConsolidated
-                ? ` · ${activeContext.name}`
-                : ""}
+              {activeContext && !isConsolidated && (
+                <span className="hidden xl:inline">{` · ${activeContext.name}`}</span>
+              )}
             </span>
           </Button>
 
           {/* Menu Usuário */}
-          <div className="relative">
+          <div className="relative shrink-0">
             <button
               type="button"
               onClick={() => {
                 setUserMenuOpen((o) => !o);
                 setOrgPopoverOpen(false);
                 setCtxPopoverOpen(false);
+                setAlertsPopoverOpen(false);
               }}
               aria-expanded={userMenuOpen}
               aria-label="Menu do usuário"
-              className="h-8 px-2 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-active)] flex items-center gap-1.5 text-[12px] font-medium cursor-pointer"
+              className="h-8 px-2 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-active)] flex items-center gap-1.5 text-[12px] font-medium cursor-pointer shrink-0"
             >
               <span className="w-5 h-5 rounded-[3px] bg-[var(--accent-primary)] text-white flex items-center justify-center text-[11px] font-semibold">
                 {(user?.fullName?.[0] ?? "U").toUpperCase()}
@@ -645,7 +659,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             {userMenuOpen && (
               <div
                 role="menu"
-                className="absolute right-0 mt-1.5 w-56 bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] py-1.5 z-40"
+                className="absolute right-0 mt-1.5 w-56 max-w-[calc(100vw-1.5rem)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] py-1.5 z-40"
               >
                 <div className="px-3 py-1.5 border-b border-[var(--border-hairline)]">
                   <div className="text-[13px] font-semibold text-[var(--text-primary)] truncate">

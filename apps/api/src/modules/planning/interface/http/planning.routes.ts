@@ -27,6 +27,7 @@ import {
   PromoteWindowRequestSchema,
   RenegotiateCommitmentRequestSchema,
   UpdateBudgetItemRequestSchema,
+  UpdateCommitmentRequestSchema,
   UpdateRecurrenceRequestSchema,
   YearMonthSchema,
 } from "@finance/contracts";
@@ -166,6 +167,17 @@ export function createPlanningRoutes(
       body,
     );
     return jsonSuccess(c, updated);
+  });
+
+  router.delete("/recurrences/:ruleId", async (c) => {
+    const auth = requireAuth(c);
+    const ruleId = parseUuidParam(c, "ruleId");
+    const res = await planning.recurrences.deleteRecurrence(
+      auth.organizationId,
+      auth.userId,
+      ruleId,
+    );
+    return jsonSuccess(c, res);
   });
 
   router.post("/recurrences/:ruleId/pause", async (c) => {
@@ -478,6 +490,30 @@ export function createPlanningRoutes(
       commitmentId,
     );
     return jsonSuccess(c, detail);
+  });
+
+  router.patch("/commitments/:commitmentId", async (c) => {
+    const auth = requireAuth(c);
+    const commitmentId = parseUuidParam(c, "commitmentId");
+    const body = await parseJsonBody(c, UpdateCommitmentRequestSchema);
+    const detail = await planning.commitments.updateCommitment(
+      auth.organizationId,
+      auth.userId,
+      commitmentId,
+      body,
+    );
+    return jsonSuccess(c, detail);
+  });
+
+  router.delete("/commitments/:commitmentId", async (c) => {
+    const auth = requireAuth(c);
+    const commitmentId = parseUuidParam(c, "commitmentId");
+    const res = await planning.commitments.deleteCommitment(
+      auth.organizationId,
+      auth.userId,
+      commitmentId,
+    );
+    return jsonSuccess(c, res);
   });
 
   router.post(

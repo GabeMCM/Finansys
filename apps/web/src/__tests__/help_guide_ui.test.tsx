@@ -291,12 +291,12 @@ function QuickEntryLauncherHarness() {
 }
 
 describe("TASK-009 — Guia Contextual (?) & Guia de Uso da Plataforma", () => {
-  it("Catálogo único contém todas as 87 entradas válidas e 100% em linguagem humana", () => {
-    expect(HELP_ENTRIES_LIST).toHaveLength(87);
+  it("Catálogo único contém todas as 96 entradas válidas e 100% em linguagem humana", () => {
+    expect(HELP_ENTRIES_LIST).toHaveLength(96);
 
     const uniqueIds = new Set(HELP_ENTRIES_LIST.map((e) => e.id));
-    expect(uniqueIds.size).toBe(87);
-    expect(Object.keys(HELP_CATALOG)).toHaveLength(87);
+    expect(uniqueIds.size).toBe(96);
+    expect(Object.keys(HELP_CATALOG)).toHaveLength(96);
     expect(HELP_CATALOG["profile.singleKeyShortcuts"].whatIs).not.toMatch(
       /\bdrawer\b/i,
     );
@@ -634,7 +634,7 @@ describe("TASK-009 — Guia Contextual (?) & Guia de Uso da Plataforma", () => {
       within(guideDialog).getByText(/5 Pilares da Plataforma/i),
     ).toBeTruthy();
     expect(
-      within(guideDialog).getByText(/Glossário de Campos \(87\)/i),
+      within(guideDialog).getByText(/Glossário de Campos \(96\)/i),
     ).toBeTruthy();
 
     const searchInput = within(guideDialog).getByRole("searchbox", {

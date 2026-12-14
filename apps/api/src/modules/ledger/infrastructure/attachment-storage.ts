@@ -81,4 +81,15 @@ export class LocalAttachmentStorage {
     const fullPath = join(this.baseDir, storageKey);
     return await Deno.readFile(fullPath);
   }
+
+  async delete(storageKey: string): Promise<void> {
+    const fullPath = join(this.baseDir, storageKey);
+    try {
+      await Deno.remove(fullPath);
+    } catch (error) {
+      if (!(error instanceof Deno.errors.NotFound)) {
+        throw error;
+      }
+    }
+  }
 }

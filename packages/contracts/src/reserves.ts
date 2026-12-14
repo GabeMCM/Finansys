@@ -113,6 +113,7 @@ export const ReserveScheduleDtoSchema = z.object({
   startDate: CivilDateSchema,
   endDate: CivilDateSchema.nullable(),
   suggestedSourceAccountId: UuidSchema.nullable(),
+  suggestedSourcePaymentMethodId: UuidSchema.nullable().optional(),
   defaultContributionMode: ReserveContributionModeSchema,
   status: ReserveScheduleStatusSchema,
   skippedOccurrenceKeys: z.array(z.string()),
@@ -171,6 +172,8 @@ export const ReserveMovementDtoSchema = z.object({
   appliedExchangeRate: ExchangeRateStringSchema,
   reversesMovementId: UuidSchema.nullable(),
   reversedByMovementId: UuidSchema.nullable(),
+  paymentMethodId: UuidSchema.nullable().optional(),
+  paymentMethodName: z.string().nullable().optional(),
   createdByUserId: UuidSchema,
   createdAt: IsoTimestampSchema,
 });
@@ -304,6 +307,7 @@ export const InitialReserveContributionSchema = z
     movementDate: CivilDateSchema,
     sourceAccountId: UuidSchema.optional(),
     targetAccountId: UuidSchema.optional(),
+    paymentMethodId: UuidSchema.nullable().optional(),
     exchangeRate: ExchangeRateStringSchema.optional(),
     isCustomRate: z.boolean().optional().default(false),
     notes: z.string().trim().max(500).nullable().optional(),
@@ -337,6 +341,7 @@ export const UpdateReserveRequestSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   description: z.string().trim().max(500).nullable().optional(),
   linkedAccountId: UuidSchema.nullable().optional(),
+  currencyCode: CurrencyCodeSchema.optional(),
   targetAmountMinor: PositiveAmountMinorSchema.nullable().optional(),
   targetDate: CivilDateSchema.nullable().optional(),
   plannedMonthlyContributionMinor: NonNegativeAmountMinorSchema
@@ -344,6 +349,19 @@ export const UpdateReserveRequestSchema = z.object({
     .optional(),
 });
 export type UpdateReserveRequest = z.infer<typeof UpdateReserveRequestSchema>;
+
+export const DeleteReserveResponseSchema = z.object({
+  deletedReserveId: UuidSchema,
+});
+export type DeleteReserveResponse = z.infer<typeof DeleteReserveResponseSchema>;
+
+export const DeleteReserveScheduleResponseSchema = z.object({
+  deletedScheduleId: UuidSchema,
+  reserveId: UuidSchema,
+});
+export type DeleteReserveScheduleResponse = z.infer<
+  typeof DeleteReserveScheduleResponseSchema
+>;
 
 export const CompleteReserveRequestSchema = z.object({
   remainingBalanceAction: RemainingBalanceActionSchema
@@ -395,6 +413,7 @@ export const ContributeToReserveRequestSchema = z
     movementDate: CivilDateSchema,
     sourceAccountId: UuidSchema.optional(),
     targetAccountId: UuidSchema.optional(),
+    paymentMethodId: UuidSchema.nullable().optional(),
     exchangeRate: ExchangeRateStringSchema.optional(),
     isCustomRate: z.boolean().optional().default(false),
     notes: z.string().trim().max(500).nullable().optional(),
@@ -425,6 +444,8 @@ export const OptionalRedeemTransferSchema = z
   .object({
     sourceAccountId: UuidSchema,
     targetAccountId: UuidSchema,
+    sourcePaymentMethodId: UuidSchema.nullable().optional(),
+    destinationPaymentMethodId: UuidSchema.nullable().optional(),
     exchangeRate: ExchangeRateStringSchema.optional(),
     isCustomRate: z.boolean().optional().default(false),
   })
@@ -453,12 +474,13 @@ export const RedeemToFreeResponseSchema = z.object({
 export type RedeemToFreeResponse = z.infer<typeof RedeemToFreeResponseSchema>;
 
 export const NewExpenseFromReserveInputSchema = z.object({
-  description: z.string().trim().min(1).max(200),
+  description: z.string().trim().max(200).nullable().optional(),
   categoryId: UuidSchema,
   subcategoryId: UuidSchema.nullable().optional(),
   competenceDate: CivilDateSchema,
   dueDate: CivilDateSchema,
   notes: z.string().trim().max(1000).nullable().optional(),
+  isUnplannedExtra: z.boolean().optional(),
   closedCycleOverrideReason: z.string().trim().min(5).max(500).optional(),
 });
 export type NewExpenseFromReserveInput = z.infer<
@@ -470,6 +492,7 @@ export const UtilizeReserveForExpenseRequestSchema = z
     reserveAmountMinor: PositiveAmountMinorSchema,
     totalSettlementAmountMinor: PositiveAmountMinorSchema.optional(),
     paymentAccountId: UuidSchema,
+    paymentMethodId: UuidSchema.nullable().optional(),
     settlementDate: CivilDateSchema,
     mode: SettlementModeSchema.optional().default("FINAL"),
     exchangeRateOverride: ExchangeRateStringSchema.optional(),
@@ -548,6 +571,7 @@ export const UpsertReserveScheduleRequestSchema = z
     startDate: CivilDateSchema,
     endDate: CivilDateSchema.nullable().optional(),
     suggestedSourceAccountId: UuidSchema.nullable().optional(),
+    suggestedSourcePaymentMethodId: UuidSchema.nullable().optional(),
     defaultContributionMode: ReserveContributionModeSchema
       .optional()
       .default("VIRTUAL"),
@@ -603,6 +627,7 @@ export const ScheduledContributionItemDtoSchema = z.object({
   reserveName: z.string(),
   linkedAccountId: UuidSchema.nullable(),
   suggestedSourceAccountId: UuidSchema.nullable(),
+  suggestedSourcePaymentMethodId: UuidSchema.nullable().optional(),
   defaultContributionMode: ReserveContributionModeSchema,
   occurrenceKey: z.string(),
   dueDate: CivilDateSchema,
@@ -623,6 +648,7 @@ export const ConfirmScheduledContributionRequestSchema = z.object({
   amountMinor: PositiveAmountMinorSchema.optional(),
   sourceAccountId: UuidSchema.optional(),
   targetAccountId: UuidSchema.optional(),
+  paymentMethodId: UuidSchema.nullable().optional(),
   notes: z.string().trim().max(500).nullable().optional(),
 });
 export type ConfirmScheduledContributionRequest = z.infer<

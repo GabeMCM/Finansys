@@ -2,6 +2,7 @@ import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeftRight,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   CreditCard,
@@ -21,6 +22,7 @@ import type {
   IndexTargetType,
   PreviewIndexedExpenseResponse,
   ReserveDto,
+  SettlementMode,
 } from "@finance/contracts";
 import { useAuth } from "@/app/providers/AuthProvider.tsx";
 import { useFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
@@ -29,6 +31,7 @@ import { useRouter } from "@/app/router.tsx";
 import {
   costCentersApi,
   currencyApi,
+  type FinancialEntryViewDto,
   ledgerApi,
   planningApi,
   reservesApi,
@@ -54,14 +57,53 @@ import {
 } from "@/shared/ui/CategorySubcategorySelector.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
+import { formatEntryDisplayHeader } from "@/shared/ui/entryDisplayLabel.ts";
 import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import {
   InlineAccountCreateModal,
   useMergedInlineAccounts,
 } from "@/shared/ui/InlineAccountCreateModal.tsx";
+import { PaymentMethodSelector } from "@/shared/ui/PaymentMethodSelector.tsx";
 import { IndexedExpenseConfigFields } from "@/features/planning/IndexedExpenseConfigFields.tsx";
 
 type DrawerTab = "EXPENSE" | "INCOME" | "TRANSFER";
+
+function monthRangeFromCivilDate(
+  civilDate: string,
+): { monthKey: string; from: string; to: string } | null {
+  const m = /^(\d{4})-(\d{2})-\d{2}$/.exec(civilDate.trim());
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  if (month < 1 || month > 12) return null;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const mm = String(month).padStart(2, "0");
+  const dd = String(lastDay).padStart(2, "0");
+  return {
+    monthKey: `${m[1]}-${mm}`,
+    from: `${m[1]}-${mm}-01`,
+    to: `${m[1]}-${mm}-${dd}`,
+  };
+}
+
+function getEntryRemainingMinor(entry: FinancialEntryViewDto): number {
+  return Math.max(
+    0,
+    entry.remainingAmountMinor ??
+      entry.plannedAmountMinor - (entry.settledAmountMinor ?? 0),
+  );
+}
+
+function humanizeEntryOriginBadge(entry: FinancialEntryViewDto): string {
+  if (entry.originType === "RECURRENCE") return "Recorrência";
+  if (entry.originType === "COMMITMENT") {
+    return entry.commitmentInstallmentNo
+      ? `Parcela ${entry.commitmentInstallmentNo}`
+      : "Financiamento";
+  }
+  if (entry.originType === "RECONCILIATION") return "Conferência de saldo";
+  return "Previsão";
+}
 
 export function QuickEntryDrawer() {
   const { hasPermission } = useAuth();
@@ -93,6 +135,8 @@ export function QuickEntryDrawer() {
   const [categoryId, setCategoryId] = useState("");
   const [subcategoryId, setSubcategoryId] = useState("");
   const [accountId, setAccountId] = useState("");
+  const [paymentMethodId, setPaymentMethodId] = useState("");
+  const [hasActivePaymentMethods, setHasActivePaymentMethods] = useState(false);
   const [settledNow, setSettledNow] = useState(true);
   const [actionDate, setActionDate] = useState(todayCivilDate());
   const [showMoreOptions, setShowMoreOptions] = useState(false);
@@ -131,9 +175,23 @@ export function QuickEntryDrawer() {
   const [selectedReserveId, setSelectedReserveId] = useState("");
   const [reserveUseMinor, setReserveUseMinor] = useState<number | null>(null);
 
+  // Integração TASK-012: Baixa automática em previsão em aberto vs Lançamento extra
+  const [rawPendingMatches, setRawPendingMatches] = useState<
+    FinancialEntryViewDto[]
+  >([]);
+  const [matchAction, setMatchAction] = useState<"MATCH" | "EXTRA">("MATCH");
+  const [selectedMatchId, setSelectedMatchId] = useState("");
+  const [partialSettlementChoice, setPartialSettlementChoice] =
+    useState<SettlementMode>("PARTIAL");
+  const [unplannedExtraWithoutMatch, setUnplannedExtraWithoutMatch] =
+    useState(false);
+  const manualMatchPickRef = useRef(false);
+
   // Campos de Transferência
   const [sourceAccountId, setSourceAccountId] = useState("");
   const [targetAccountId, setTargetAccountId] = useState("");
+  const [sourcePaymentMethodId, setSourcePaymentMethodId] = useState("");
+  const [destinationPaymentMethodId, setDestinationPaymentMethodId] = useState("");
   const [transferDate, setTransferDate] = useState(todayCivilDate());
   const [transferRateStr, setTransferRateStr] = useState("1.00000000");
   const [transferCustomRate, setTransferCustomRate] = useState(false);
@@ -217,6 +275,7 @@ export function QuickEntryDrawer() {
     );
     setDescription(quickEntryPrefill?.description ?? "");
     setAccountId(initialAccount?.id ?? "");
+    setPaymentMethodId(quickEntryPrefill?.paymentMethodId ?? "");
     setSettledNow(true);
     setCreateAccountOpen(false);
     setActionDate(today);
@@ -232,6 +291,12 @@ export function QuickEntryDrawer() {
     setUseReserve(false);
     setSelectedReserveId("");
     setReserveUseMinor(null);
+    setRawPendingMatches([]);
+    setMatchAction("MATCH");
+    setSelectedMatchId("");
+    setPartialSettlementChoice("PARTIAL");
+    setUnplannedExtraWithoutMatch(false);
+    manualMatchPickRef.current = false;
 
     setAmountMode("FIXED");
     setPercentageText("");
@@ -253,6 +318,8 @@ export function QuickEntryDrawer() {
       "";
     setSourceAccountId(srcAcc);
     setTargetAccountId(dstAcc);
+    setSourcePaymentMethodId("");
+    setDestinationPaymentMethodId("");
     setTransferDate(today);
     setTransferRateStr(quickEntryPrefill?.exchangeRate ?? "1.00000000");
     setTransferCustomRate(Boolean(quickEntryPrefill?.isCustomRate));
@@ -562,6 +629,197 @@ export function QuickEntryDrawer() {
   ]);
 
   const isIndexedExpense = tab === "EXPENSE" && amountMode === "PERCENTAGE_OF_REVENUE";
+  const effectiveCompetenceRefDate = competenceDate || actionDate;
+  const matchMonthRange = useMemo(
+    () => monthRangeFromCivilDate(effectiveCompetenceRefDate),
+    [effectiveCompetenceRefDate],
+  );
+
+  // Consulta previsões em aberto compatíveis na categoria e mês de referência (TASK-012)
+  useEffect(() => {
+    if (
+      !quickEntryOpen ||
+      tab === "TRANSFER" ||
+      !settledNow ||
+      isIndexedExpense ||
+      !targetContextId ||
+      !categoryId ||
+      !matchMonthRange
+    ) {
+      setRawPendingMatches([]);
+      return;
+    }
+
+    let active = true;
+    manualMatchPickRef.current = false;
+    setMatchAction("MATCH");
+    setPartialSettlementChoice("PARTIAL");
+    setUnplannedExtraWithoutMatch(false);
+
+    ledgerApi
+      .listEntries(targetContextId, {
+        entryKind: tab,
+        categoryId,
+        dateField: "competence",
+        from: matchMonthRange.from,
+        to: matchMonthRange.to,
+        status: "PLANNED,PENDING,PARTIALLY_SETTLED,OVERDUE",
+        pageSize: 20,
+      })
+      .then((res) => {
+        if (!active) return;
+        setRawPendingMatches(Array.isArray(res?.data) ? res.data : []);
+      })
+      .catch(() => {
+        if (active) setRawPendingMatches([]);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    quickEntryOpen,
+    tab,
+    settledNow,
+    isIndexedExpense,
+    targetContextId,
+    categoryId,
+    matchMonthRange,
+  ]);
+
+  useEffect(() => {
+    manualMatchPickRef.current = false;
+  }, [subcategoryId]);
+
+  const sortedPendingMatches = useMemo(() => {
+    if (
+      !quickEntryOpen ||
+      tab === "TRANSFER" ||
+      !settledNow ||
+      isIndexedExpense ||
+      !categoryId
+    ) {
+      return [];
+    }
+
+    const filtered = rawPendingMatches.filter((entry) => {
+      if (entry.entryKind !== tab) return false;
+      if (entry.categoryId !== categoryId) return false;
+      if (
+        entry.status === "SETTLED" ||
+        entry.status === "CANCELLED" ||
+        entry.effectiveStatus === "SETTLED" ||
+        entry.effectiveStatus === "CANCELLED"
+      ) {
+        return false;
+      }
+      if (getEntryRemainingMinor(entry) <= 0) return false;
+      if (
+        matchMonthRange &&
+        entry.competenceDate &&
+        entry.competenceDate.slice(0, 7) !== matchMonthRange.monthKey
+      ) {
+        return false;
+      }
+      if (
+        subcategoryId &&
+        entry.subcategoryId &&
+        entry.subcategoryId !== subcategoryId
+      ) {
+        return false;
+      }
+      if (
+        useReserve &&
+        selectedReserve &&
+        entry.currencyCode !== selectedReserve.currencyCode
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    const subRank = (entry: FinancialEntryViewDto): number => {
+      if (subcategoryId) {
+        return entry.subcategoryId === subcategoryId ? 0 : 1;
+      }
+      return entry.subcategoryId === null ? 0 : 1;
+    };
+
+    return [...filtered].sort((a, b) => {
+      const rankDiff = subRank(a) - subRank(b);
+      if (rankDiff !== 0) return rankDiff;
+
+      const curA = a.currencyCode === currencyCode ? 0 : 1;
+      const curB = b.currencyCode === currencyCode ? 0 : 1;
+      if (curA !== curB) return curA - curB;
+
+      if (amountMinor !== null && amountMinor > 0) {
+        const distA = Math.abs(getEntryRemainingMinor(a) - amountMinor);
+        const distB = Math.abs(getEntryRemainingMinor(b) - amountMinor);
+        if (distA !== distB) return distA - distB;
+      }
+
+      return a.dueDate.localeCompare(b.dueDate);
+    });
+  }, [
+    quickEntryOpen,
+    tab,
+    settledNow,
+    isIndexedExpense,
+    categoryId,
+    subcategoryId,
+    rawPendingMatches,
+    matchMonthRange,
+    currencyCode,
+    amountMinor,
+    useReserve,
+    selectedReserve,
+  ]);
+
+  useEffect(() => {
+    if (sortedPendingMatches.length === 0) {
+      if (selectedMatchId !== "") setSelectedMatchId("");
+      return;
+    }
+    const stillValid = sortedPendingMatches.some((e) => e.id === selectedMatchId);
+    if (!stillValid || !manualMatchPickRef.current) {
+      const topId = sortedPendingMatches[0].id;
+      if (selectedMatchId !== topId) {
+        setSelectedMatchId(topId);
+        setPartialSettlementChoice("PARTIAL");
+      }
+    }
+  }, [sortedPendingMatches, selectedMatchId]);
+
+  const selectedMatch = useMemo(
+    () => sortedPendingMatches.find((e) => e.id === selectedMatchId) ?? null,
+    [sortedPendingMatches, selectedMatchId],
+  );
+
+  const isMatchSelected =
+    tab !== "TRANSFER" &&
+    !isIndexedExpense &&
+    settledNow &&
+    sortedPendingMatches.length > 0 &&
+    matchAction === "MATCH" &&
+    Boolean(selectedMatch);
+
+  const effectiveIsUnplannedExtra =
+    tab !== "TRANSFER" &&
+    !isIndexedExpense &&
+    settledNow &&
+    ((sortedPendingMatches.length > 0 && matchAction === "EXTRA") ||
+      (sortedPendingMatches.length === 0 && unplannedExtraWithoutMatch));
+
+  const selectedMatchRemainingMinor = selectedMatch
+    ? getEntryRemainingMinor(selectedMatch)
+    : 0;
+  const effectiveSettlementMode: SettlementMode =
+    isMatchSelected &&
+    amountMinor !== null &&
+    amountMinor < selectedMatchRemainingMinor
+      ? partialSettlementChoice
+      : "FINAL";
 
   async function handleSubmit(e?: FormEvent) {
     e?.preventDefault();
@@ -615,6 +873,8 @@ export function QuickEntryDrawer() {
         await ledgerApi.createTransfer({
           sourceAccountId,
           targetAccountId,
+          sourcePaymentMethodId: sourcePaymentMethodId || null,
+          destinationPaymentMethodId: destinationPaymentMethodId || null,
           sourceAmountMinor: amountMinor,
           targetAmountMinor: estimatedTargetMinor ?? amountMinor,
           exchangeRate: normalizedRate,
@@ -653,10 +913,6 @@ export function QuickEntryDrawer() {
       setFormError("Selecione o perfil financeiro deste lançamento.");
       return;
     }
-    if (!description.trim()) {
-      setFieldErrors({ description: "Informe uma descrição para o lançamento." });
-      return;
-    }
     if (!categoryId) {
       setFieldErrors({ categoryId: "Selecione uma categoria." });
       return;
@@ -666,6 +922,18 @@ export function QuickEntryDrawer() {
         accountId: tab === "INCOME"
           ? "Selecione em qual conta ou banco o valor entrou."
           : "Selecione de qual conta ou banco o valor saiu.",
+      });
+      return;
+    }
+    if (
+      settledNow &&
+      accountId &&
+      hasActivePaymentMethods &&
+      !paymentMethodId
+    ) {
+      setFieldErrors({
+        paymentMethodId:
+          "Selecione a forma de pagamento utilizada nesta conta (ou clique em + Nova forma).",
       });
       return;
     }
@@ -776,18 +1044,23 @@ export function QuickEntryDrawer() {
           reserveAmountMinor: reserveUseMinor,
           totalSettlementAmountMinor: amountMinor,
           paymentAccountId: accountId,
+          paymentMethodId: paymentMethodId || null,
           settlementDate: actionDate,
-          mode: "FINAL",
+          mode: isMatchSelected ? effectiveSettlementMode : "FINAL",
           notes: notes.trim() || null,
-          newExpense: {
-            description: description.trim(),
-            categoryId,
-            subcategoryId: subcategoryId || null,
-            competenceDate: competenceDate || actionDate,
-            dueDate: actionDate,
-            notes: notes.trim() || null,
-            closedCycleOverrideReason: closedOverrideReason.trim() || undefined,
-          },
+          ...(isMatchSelected && selectedMatch
+            ? { existingEntryId: selectedMatch.id }
+            : {
+              newExpense: {
+                categoryId,
+                subcategoryId: subcategoryId || null,
+                competenceDate: competenceDate || actionDate,
+                dueDate: actionDate,
+                notes: notes.trim() || null,
+                ...(effectiveIsUnplannedExtra ? { isUnplannedExtra: true } : {}),
+                closedCycleOverrideReason: closedOverrideReason.trim() || undefined,
+              },
+            }),
         });
         createdEntryId = res.data.entry.id;
       } else {
@@ -795,8 +1068,13 @@ export function QuickEntryDrawer() {
           targetContextId,
           {
             entryKind: tab,
-            description: description.trim(),
-            plannedAmountMinor: isIndexedExpense ? undefined : plannedToSend,
+            plannedAmountMinor: isIndexedExpense
+              ? undefined
+              : isMatchSelected
+              ? undefined
+              : effectiveIsUnplannedExtra
+              ? 0
+              : plannedToSend,
             amountMode: isIndexedExpense ? "PERCENTAGE_OF_REVENUE" : "FIXED",
             indexation: resolvedIndexation,
             currencyCode,
@@ -804,15 +1082,24 @@ export function QuickEntryDrawer() {
             subcategoryId: subcategoryId || null,
             costCenterId: costCenterId || null,
             expectedAccountId: accountId || null,
+            expectedPaymentMethodId: paymentMethodId || null,
             competenceDate: competenceDate || actionDate,
             dueDate: actionDate,
             notes: notes.trim() || null,
             initialStatus: settledNow ? "PENDING" : initialStatus,
+            ...(isMatchSelected && selectedMatch
+              ? {
+                matchPendingEntryId: selectedMatch.id,
+                settlementMode: effectiveSettlementMode,
+              }
+              : {}),
+            ...(effectiveIsUnplannedExtra ? { isUnplannedExtra: true } : {}),
             closedCycleOverrideReason: closedOverrideReason.trim() || undefined,
             immediateSettlement:
               settledNow && accountId && amountMinor && amountMinor > 0
                 ? {
                   accountId,
+                  paymentMethodId: paymentMethodId || null,
                   settledAmountMinor: amountMinor,
                   settlementDate: actionDate,
                 }
@@ -852,12 +1139,26 @@ export function QuickEntryDrawer() {
       }
       pushToast({
         tone: "success",
-        title: tab === "INCOME"
+        title: isMatchSelected
+          ? tab === "INCOME"
+            ? "Previsão recebida"
+            : "Previsão baixada"
+          : effectiveIsUnplannedExtra
+          ? tab === "INCOME"
+            ? "Receita extra registrada"
+            : "Lançamento extra registrado"
+          : tab === "INCOME"
           ? "Receita registrada"
           : useReserve && settledNow
           ? "Despesa paga com reserva"
           : "Despesa registrada",
-        message: useReserve && settledNow
+        message: isMatchSelected
+          ? effectiveSettlementMode === "PARTIAL"
+            ? "Pagamento parcial abatido da previsão existente. O saldo restante segue em aberto."
+            : "Previsão existente quitada sem duplicar o Previsto do mês."
+          : effectiveIsUnplannedExtra
+          ? "Registrado apenas em Pago / Realizado sem aumentar o Previsto do mês."
+          : useReserve && settledNow
           ? "Reserva abatida e pagamento registrado sem dupla redução do Saldo Livre."
           : settledNow
           ? tab === "INCOME"
@@ -1164,6 +1465,43 @@ export function QuickEntryDrawer() {
               </div>
             </div>
 
+            {targetContextId && (
+              <PaymentMethodSelector
+                contextId={targetContextId}
+                accountId={accountId}
+                accountName={contextAccounts.find((a) => a.id === accountId)?.name}
+                value={paymentMethodId}
+                onChange={(nextPm) => {
+                  setPaymentMethodId(nextPm);
+                  if (fieldErrors.paymentMethodId) {
+                    setFieldErrors((prev) => {
+                      const next = { ...prev };
+                      delete next.paymentMethodId;
+                      return next;
+                    });
+                  }
+                }}
+                label={
+                  settledNow
+                    ? "Forma de pagamento"
+                    : "Forma de pagamento prevista"
+                }
+                required={settledNow}
+                autoSelectDefault={settledNow}
+                allowEmptyOption={!settledNow}
+                emptyOptionLabel={
+                  tab === "INCOME"
+                    ? "Definir depois (no recebimento)"
+                    : "Definir depois (no pagamento)"
+                }
+                helpId="entry.paymentMethod"
+                selectId="qe-payment-method"
+                error={fieldErrors.paymentMethodId}
+                onMethodsLoaded={(list) =>
+                  setHasActivePaymentMethods(list.length > 0)}
+              />
+            )}
+
             {contextAccounts.length === 0 && targetContextId && (
               <div className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-secondary)] space-y-2">
                 <p>
@@ -1285,60 +1623,55 @@ export function QuickEntryDrawer() {
 
         {tab !== "TRANSFER" ? (
           <>
-            {/* 2. Descrição */}
-            <div>
-              <label
-                htmlFor="qe-description"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Descrição{" "}
-                <span className="text-[var(--semantic-expense)]">*</span>
-              </label>
-              <input
-                id="qe-description"
-                type="text"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder={
-                  tab === "INCOME"
-                    ? "Ex.: Salário mensal, Prestação de serviço"
-                    : "Ex.: Energia elétrica, Supermercado"
+            {/* Categoria & Subcategoria (identificação principal sem campo Descrição - PD-04) */}
+            <div className="space-y-1.5">
+              <CategorySubcategorySelector
+                contextId={targetContextId}
+                contextName={effectiveContext?.name}
+                nature={tab === "INCOME" ? "INCOME" : "EXPENSE"}
+                categories={mergedTargetCategories}
+                categoryId={categoryId}
+                subcategoryId={subcategoryId}
+                onChangeCategoryId={(nextId) => {
+                  setCategoryId(nextId);
+                  setSubcategoryId("");
+                }}
+                onChangeSubcategoryId={setSubcategoryId}
+                onCategoryCreated={registerCreatedQuickCategory}
+                categorySelectId="qe-category"
+                subcategorySelectId="qe-subcategory"
+                categoryLabel="Categoria"
+                subcategoryLabel="Subcategoria"
+                categoryHelpId="entry.categoryAsTitle"
+                emptySubcategoryOptionLabel="Geral"
+                emptyCategoryOptionLabel={
+                  rootCategories.length === 0
+                    ? "Nenhuma categoria disponível"
+                    : undefined
                 }
-                className="ledger-input"
+                categoryError={fieldErrors.categoryId}
               />
-              {fieldErrors.description && (
-                <p className="mt-1 text-[12px] text-[var(--semantic-expense)]">
-                  {fieldErrors.description}
+              {categoryId && (
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Identificação no extrato:{" "}
+                  <strong className="text-[var(--text-secondary)]">
+                    {(() => {
+                      const cat = mergedTargetCategories.find(
+                        (c) => c.id === categoryId,
+                      );
+                      const sub = subcategoryId
+                        ? mergedTargetCategories.find(
+                            (c) => c.id === subcategoryId,
+                          )
+                        : undefined;
+                      return sub
+                        ? `${cat?.name ?? "Categoria"} · ${sub.name}`
+                        : (cat?.name ?? "Categoria");
+                    })()}
+                  </strong>
                 </p>
               )}
             </div>
-
-            {/* 3. Categoria & Subcategoria (com criação rápida inline - PD-04) */}
-            <CategorySubcategorySelector
-              contextId={targetContextId}
-              contextName={effectiveContext?.name}
-              nature={tab === "INCOME" ? "INCOME" : "EXPENSE"}
-              categories={mergedTargetCategories}
-              categoryId={categoryId}
-              subcategoryId={subcategoryId}
-              onChangeCategoryId={(nextId) => {
-                setCategoryId(nextId);
-                setSubcategoryId("");
-              }}
-              onChangeSubcategoryId={setSubcategoryId}
-              onCategoryCreated={registerCreatedQuickCategory}
-              categorySelectId="qe-category"
-              subcategorySelectId="qe-subcategory"
-              categoryLabel="Categoria"
-              subcategoryLabel="Subcategoria"
-              emptySubcategoryOptionLabel="Geral"
-              emptyCategoryOptionLabel={
-                rootCategories.length === 0
-                  ? "Nenhuma categoria disponível"
-                  : undefined
-              }
-              categoryError={fieldErrors.categoryId}
-            />
 
             {/* 4. Reserva Financeira (quando despesa paga) */}
             {tab === "EXPENSE" &&
@@ -1549,17 +1882,40 @@ export function QuickEntryDrawer() {
                     )}
                   </div>
 
-                  {settledNow && !isIndexedExpense && (
-                    <CurrencyInput
-                      id="qe-planned-distinct"
-                      label="Valor previsto original (opcional se diferente do pago)"
-                      helpId="entry.distinctPlannedAmount"
-                      currencyCode={currencyCode}
-                      valueMinor={distinctPlannedMinor}
-                      onChangeMinor={setDistinctPlannedMinor}
-                      allowZero
-                      hint="Preserva o orçamento inicial para comparar Previsto vs. Realizado."
-                    />
+                  {settledNow && !isIndexedExpense && sortedPendingMatches.length === 0 && (
+                    <div className="space-y-2.5">
+                      <div className="flex items-start gap-1.5">
+                        <label className="flex items-start gap-2 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={unplannedExtraWithoutMatch}
+                            onChange={(e) =>
+                              setUnplannedExtraWithoutMatch(e.target.checked)}
+                            className="mt-0.5 accent-[var(--accent-primary)]"
+                          />
+                          <span>
+                            Lançamento extra não previsto (não aumentar o Previsto do mês)
+                            <span className="block text-[11px] font-normal text-[var(--text-muted)]">
+                              Soma apenas em Pago / Realizado com Previsto igual a zero.
+                            </span>
+                          </span>
+                        </label>
+                        <HelpTip topicId="entry.matchPendingOrExtra" />
+                      </div>
+
+                      {!unplannedExtraWithoutMatch && (
+                        <CurrencyInput
+                          id="qe-planned-distinct"
+                          label="Valor previsto original (opcional se diferente do pago)"
+                          helpId="entry.distinctPlannedAmount"
+                          currencyCode={currencyCode}
+                          valueMinor={distinctPlannedMinor}
+                          onChangeMinor={setDistinctPlannedMinor}
+                          allowZero
+                          hint="Preserva o orçamento inicial para comparar Previsto vs. Realizado."
+                        />
+                      )}
+                    </div>
                   )}
 
                   <div>
@@ -1632,6 +1988,230 @@ export function QuickEntryDrawer() {
                 </div>
               )}
             </div>
+
+            {/* Card de Baixa Automática em Previsão Existente vs Lançamento Extra (TASK-012) */}
+            {settledNow && !isIndexedExpense && sortedPendingMatches.length > 0 && (
+              <div
+                data-testid="pending-match-card"
+                className="p-3.5 rounded-[var(--radius-md)] border border-[var(--accent-primary)]/40 bg-[var(--bg-surface-subtle)] space-y-3"
+              >
+                <div className="space-y-0.5">
+                  <div className="flex items-start gap-1.5">
+                    <CheckCircle2
+                      className="w-4 h-4 text-[var(--accent-primary)] shrink-0 mt-0.5"
+                      aria-hidden="true"
+                    />
+                    <span className="text-[12px] font-semibold text-[var(--text-primary)] leading-snug flex-1">
+                      {sortedPendingMatches.length === 1
+                        ? `Encontramos uma previsão em aberto de ${formatMinor(
+                            getEntryRemainingMinor(sortedPendingMatches[0]),
+                            sortedPendingMatches[0].currencyCode,
+                          )} nesta categoria para este mês.`
+                        : `Encontramos ${sortedPendingMatches.length} previsões em aberto nesta categoria para este mês.`}
+                    </span>
+                    <HelpTip topicId="entry.matchPendingOrExtra" />
+                  </div>
+                  <p className="text-[11px] text-[var(--text-secondary)] pl-5">
+                    Para não duplicar o Previsto do mês, dê baixa na previsão abaixo ou marque como lançamento extra.
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  {/* Opção 1 (padrão): Dar baixa nesta previsão existente */}
+                  <div
+                    className={`p-2.5 rounded-[var(--radius-sm)] border ${
+                      matchAction === "MATCH"
+                        ? "border-[var(--accent-primary)] bg-[var(--bg-surface)]"
+                        : "border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+                    }`}
+                  >
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="qe-pending-match-action"
+                        checked={matchAction === "MATCH"}
+                        onChange={() => setMatchAction("MATCH")}
+                        className="mt-0.5 accent-[var(--accent-primary)]"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-[12px] font-semibold text-[var(--text-primary)]">
+                          Dar baixa nesta previsão existente
+                        </span>
+                        <span className="block text-[11px] text-[var(--text-muted)]">
+                          Mantém o Previsto do mês intacto e liquida a previsão encontrada.
+                        </span>
+                      </span>
+                    </label>
+
+                    {matchAction === "MATCH" && (
+                      <div className="mt-2.5 pl-6 space-y-2">
+                        {sortedPendingMatches.length === 1 && selectedMatch ? (
+                          <div className="p-2 rounded-[var(--radius-xs)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] text-[12px] flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="font-medium text-[var(--text-primary)]">
+                                {formatEntryDisplayHeader(
+                                  selectedMatch,
+                                  mergedTargetCategories,
+                                ).title}
+                              </span>
+                              <span className="text-[11px] text-[var(--text-muted)] ml-1.5">
+                                · {humanizeEntryOriginBadge(selectedMatch)} · Vence em{" "}
+                                {formatCivilDateBR(selectedMatch.dueDate)}
+                              </span>
+                              {selectedMatch.effectiveStatus === "OVERDUE" && (
+                                <span className="ml-1.5 inline-block px-1.5 py-0.5 text-[10px] font-medium rounded bg-[var(--semantic-expense-bg)] text-[var(--semantic-expense)]">
+                                  Vencida
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-mono-ledger font-semibold text-[var(--text-primary)] shrink-0">
+                              {selectedMatch.settledAmountMinor > 0
+                                ? `Restante: ${formatMinor(
+                                    getEntryRemainingMinor(selectedMatch),
+                                    selectedMatch.currencyCode,
+                                  )} (de ${formatMinor(
+                                    selectedMatch.plannedAmountMinor,
+                                    selectedMatch.currencyCode,
+                                  )})`
+                                : `Previsto: ${formatMinor(
+                                    selectedMatch.plannedAmountMinor,
+                                    selectedMatch.currencyCode,
+                                  )}`}
+                            </span>
+                          </div>
+                        ) : (
+                          <div
+                            className="space-y-1.5"
+                            role="radiogroup"
+                            aria-label="Escolha qual previsão baixar"
+                          >
+                            {sortedPendingMatches.map((candidate) => {
+                              const candidateRemaining = getEntryRemainingMinor(candidate);
+                              const candidateHeader = formatEntryDisplayHeader(
+                                candidate,
+                                mergedTargetCategories,
+                              );
+                              const isPicked = candidate.id === selectedMatchId;
+                              return (
+                                <label
+                                  key={candidate.id}
+                                  className={`flex items-center justify-between gap-2 p-2 rounded-[var(--radius-xs)] border text-[12px] cursor-pointer ${
+                                    isPicked
+                                      ? "border-[var(--accent-primary)] bg-[var(--bg-surface-subtle)]"
+                                      : "border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+                                  }`}
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <input
+                                      type="radio"
+                                      name="qe-pending-match-entry"
+                                      checked={isPicked}
+                                      onChange={() => {
+                                        manualMatchPickRef.current = true;
+                                        setSelectedMatchId(candidate.id);
+                                        setPartialSettlementChoice("PARTIAL");
+                                      }}
+                                      className="accent-[var(--accent-primary)]"
+                                    />
+                                    <span className="truncate">
+                                      <strong className="font-medium text-[var(--text-primary)]">
+                                        {candidateHeader.title}
+                                      </strong>
+                                      <span className="text-[11px] text-[var(--text-muted)] ml-1.5">
+                                        · {humanizeEntryOriginBadge(candidate)} · Vence{" "}
+                                        {formatCivilDateBR(candidate.dueDate)}
+                                      </span>
+                                    </span>
+                                  </span>
+                                  <span className="font-mono-ledger font-semibold text-[var(--text-primary)] shrink-0">
+                                    {formatMinor(candidateRemaining, candidate.currencyCode)}
+                                  </span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {selectedMatch &&
+                          amountMinor !== null &&
+                          amountMinor > 0 &&
+                          amountMinor < getEntryRemainingMinor(selectedMatch) && (
+                            <div className="p-2.5 rounded-[var(--radius-xs)] bg-[var(--semantic-warning-bg)] border border-[var(--semantic-warning-border)] space-y-1.5">
+                              <p className="text-[11px] font-semibold text-[var(--semantic-warning)]">
+                                Valor informado ({formatMinor(amountMinor, currencyCode)}) é menor que o saldo restante da previsão (
+                                {formatMinor(
+                                  getEntryRemainingMinor(selectedMatch),
+                                  selectedMatch.currencyCode,
+                                )}
+                                ):
+                              </p>
+                              <label className="flex items-start gap-2 text-[12px] text-[var(--text-primary)] cursor-pointer">
+                                <input
+                                  type="radio"
+                                  name="qe-match-settlement-mode"
+                                  checked={partialSettlementChoice === "PARTIAL"}
+                                  onChange={() => setPartialSettlementChoice("PARTIAL")}
+                                  className="mt-0.5 accent-[var(--accent-primary)]"
+                                />
+                                <span>
+                                  Abater como pagamento parcial (fica saldo restante de{" "}
+                                  <strong className="font-mono-ledger">
+                                    {formatMinor(
+                                      Math.max(
+                                        0,
+                                        getEntryRemainingMinor(selectedMatch) - amountMinor,
+                                      ),
+                                      selectedMatch.currencyCode,
+                                    )}
+                                  </strong>
+                                  )
+                                </span>
+                              </label>
+                              <label className="flex items-start gap-2 text-[12px] text-[var(--text-primary)] cursor-pointer">
+                                <input
+                                  type="radio"
+                                  name="qe-match-settlement-mode"
+                                  checked={partialSettlementChoice === "FINAL"}
+                                  onChange={() => setPartialSettlementChoice("FINAL")}
+                                  className="mt-0.5 accent-[var(--accent-primary)]"
+                                />
+                                <span>
+                                  Quitar totalmente pelo valor pago (encerrar previsão com economia/desconto)
+                                </span>
+                              </label>
+                            </div>
+                          )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Opção 2: Lançamento extra sem aumentar o Previsto */}
+                  <label
+                    className={`flex items-start gap-2 p-2.5 rounded-[var(--radius-sm)] border cursor-pointer ${
+                      matchAction === "EXTRA"
+                        ? "border-[var(--accent-primary)] bg-[var(--bg-surface)]"
+                        : "border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+                    }`}
+                  >
+                    <input
+                      type="radio"
+                      name="qe-pending-match-action"
+                      checked={matchAction === "EXTRA"}
+                      onChange={() => setMatchAction("EXTRA")}
+                      className="mt-0.5 accent-[var(--accent-primary)]"
+                    />
+                    <span className="min-w-0">
+                      <span className="block text-[12px] font-semibold text-[var(--text-primary)]">
+                        É um lançamento extra (não dar baixa na previsão)
+                      </span>
+                      <span className="block text-[11px] text-[var(--text-muted)]">
+                        Registra este valor apenas em Pago / Realizado, sem aumentar o Previsto e mantendo a previsão em aberto.
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              </div>
+            )}
           </>
         ) : (
           /* ABA TRANSFERÊNCIA (Intra / Intercontexto + Multimoeda) */
@@ -1727,6 +2307,31 @@ export function QuickEntryDrawer() {
                     {fieldErrors.targetAccountId}
                   </p>
                 )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <PaymentMethodSelector
+                  accountId={sourceAccountId}
+                  value={sourcePaymentMethodId}
+                  onChange={setSourcePaymentMethodId}
+                  label="Forma na saída (opcional)"
+                  allowEmptyOption
+                  emptyOptionLabel="Não informar"
+                  helpId="transfer.paymentMethods"
+                  selectId="qe-src-pm"
+                  compact
+                />
+                <PaymentMethodSelector
+                  accountId={targetAccountId}
+                  value={destinationPaymentMethodId}
+                  onChange={setDestinationPaymentMethodId}
+                  label="Forma na entrada (opcional)"
+                  allowEmptyOption
+                  emptyOptionLabel="Não informar"
+                  helpId="transfer.paymentMethods"
+                  selectId="qe-dst-pm"
+                  compact
+                />
               </div>
             </div>
 

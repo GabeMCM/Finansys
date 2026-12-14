@@ -255,6 +255,13 @@ export type ArchiveFinancialContextRequest = z.infer<
   typeof ArchiveFinancialContextRequestSchema
 >;
 
+export const DeleteFinancialContextResponseSchema = z.object({
+  deletedContextId: UuidSchema,
+});
+export type DeleteFinancialContextResponse = z.infer<
+  typeof DeleteFinancialContextResponseSchema
+>;
+
 export const ConsolidatedContextsSummaryQuerySchema = z.object({
   contextIds: z.string().optional(),
   targetCurrency: CurrencyCodeSchema.optional(),
@@ -412,6 +419,7 @@ export type CreateCategoryRequest = z.infer<typeof CreateCategoryRequestSchema>;
 
 export const UpdateCategoryRequestSchema = z.object({
   name: z.string().trim().min(1).max(100).optional(),
+  nature: CategoryNatureSchema.optional(),
   dreClassification: DreClassificationSchema.nullable().optional(),
   colorToken: CategoryColorTokenSchema.nullable().optional(),
   iconName: CategoryIconNameSchema.nullable().optional(),
@@ -529,6 +537,7 @@ export const CostCenterDtoSchema = z.object({
   monthlyBudgetLimitMinor: NonNegativeAmountMinorSchema.nullable(),
   currencyCode: CurrencyCodeSchema,
   isActive: z.boolean(),
+  usageCount: z.number().int().nonnegative().optional(),
   createdByUserId: UuidSchema,
   createdAt: IsoTimestampSchema,
   updatedAt: IsoTimestampSchema,
@@ -556,8 +565,16 @@ export const UpdateCostCenterRequestSchema = z.object({
   code: z.string().trim().max(40).nullable().optional(),
   description: z.string().trim().max(500).nullable().optional(),
   monthlyBudgetLimitMinor: NonNegativeAmountMinorSchema.nullable().optional(),
+  currencyCode: CurrencyCodeSchema.optional(),
   isActive: z.boolean().optional(),
 });
 export type UpdateCostCenterRequest = z.infer<
   typeof UpdateCostCenterRequestSchema
+>;
+
+export const DeleteCostCenterResponseSchema = z.object({
+  deletedCostCenterId: UuidSchema,
+});
+export type DeleteCostCenterResponse = z.infer<
+  typeof DeleteCostCenterResponseSchema
 >;

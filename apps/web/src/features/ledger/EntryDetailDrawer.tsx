@@ -7,6 +7,7 @@ import {
   Percent,
   PiggyBank,
   RotateCcw,
+  Trash2,
   Upload,
 } from "lucide-react";
 import type {
@@ -16,6 +17,7 @@ import type {
   FinancialEntryDto,
   IndexedExpenseDivergenceDto,
 } from "@finance/contracts";
+import { useOptionalFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
 import { indexedExpensesApi, ledgerApi } from "@/shared/api/services.ts";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
@@ -33,6 +35,7 @@ import {
   RecurrenceTagBadge,
   ToneBadge,
 } from "@/shared/ui/Badge.tsx";
+import { formatEntryDisplayHeader } from "@/shared/ui/entryDisplayLabel.ts";
 import { IndexedDivergenceBanner } from "@/features/planning/IndexedDivergenceBanner.tsx";
 import { resolveEntryDisplayAccount } from "./entryAccountDisplay.ts";
 
@@ -49,6 +52,7 @@ export function EntryDetailDrawer({
   onRequestSettleWithReserve,
   onRequestReverse,
   onRequestCancel,
+  onRequestDelete,
   onRequestEdit,
   onRequestEditScope,
   onRequestConfirmPending,
@@ -68,6 +72,7 @@ export function EntryDetailDrawer({
   onRequestSettleWithReserve?: (entry: FinancialEntryDto) => void;
   onRequestReverse: (entry: FinancialEntryDto) => void;
   onRequestCancel: (entry: FinancialEntryDto) => void;
+  onRequestDelete?: (entry: FinancialEntryDto) => void;
   onRequestEdit?: (entry: FinancialEntryDto) => void;
   onRequestEditScope?: (entry: FinancialEntryDto) => void;
   onRequestConfirmPending?: (entry: FinancialEntryDto) => void;
@@ -75,6 +80,8 @@ export function EntryDetailDrawer({
   canUpdateEntry?: boolean;
   onDivergenceResolved?: () => void;
 }) {
+  const workspace = useOptionalFinanceWorkspace();
+  const paymentMethodsByAccount = workspace?.paymentMethodsByAccount;
   const { pushToast } = useToast();
   const [attachmentsByEntry, setAttachmentsByEntry] = useState<
     Record<string, EntryAttachmentDto[]>
@@ -146,12 +153,12 @@ export function EntryDetailDrawer({
   if (!entry) return null;
   const attachments = attachmentsByEntry[entry.id] ?? [];
 
-  const categoryName = categories.find((c) => c.id === entry.categoryId)?.name ??
-    "Categoria";
-  const subcategoryName = entry.subcategoryId
-    ? categories.find((c) => c.id === entry.subcategoryId)?.name
-    : null;
-  const displayAccount = resolveEntryDisplayAccount(entry, accounts);
+  const displayHeader = formatEntryDisplayHeader(entry, categories);
+  const displayAccount = resolveEntryDisplayAccount(
+    entry,
+    accounts,
+    paymentMethodsByAccount,
+  );
 
   const variance = formatVariancePair(
     entry.plannedAmountMinor,
@@ -224,7 +231,7 @@ export function EntryDetailDrawer({
     <Drawer
       open={Boolean(entry)}
       onClose={onClose}
-      title={entry.description}
+      title={displayHeader.title}
       subtitle={
         <div className="flex flex-wrap items-center gap-2 mt-1">
           <EntryStatusBadge
@@ -239,9 +246,10 @@ export function EntryDetailDrawer({
             <InstallmentTagBadge current={entry.commitmentInstallmentNo} />
           )}
           <span>
-            {entry.entryKind === "INCOME" ? "Receita" : "Despesa"} ·{" "}
-            {categoryName}
-            {subcategoryName ? ` / ${subcategoryName}` : ""}
+            {entry.entryKind === "INCOME" ? "Receita" : "Despesa"}
+            {displayHeader.secondaryCategoryLabel
+              ? ` · ${displayHeader.secondaryCategoryLabel}`
+              : ""}
           </span>
         </div>
       }
@@ -294,6 +302,20 @@ export function EntryDetailDrawer({
                 className="text-[var(--semantic-expense)]"
               >
                 Cancelar lançamento
+              </Button>
+            )}
+            {canCancel &&
+              onRequestDelete &&
+              entry.settledAmountMinor === 0 &&
+              entry.status !== "CANCELLED" && (
+              <Button
+                variant="ghost"
+                size="sm"
+                iconLeft={<Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={() => onRequestDelete(entry)}
+                className="text-[var(--semantic-expense)]"
+              >
+                Excluir definitivamente
               </Button>
             )}
           </div>
@@ -447,9 +469,13 @@ export function EntryDetailDrawer({
                 ? "Conta prevista de entrada"
                 : "Conta prevista de saída"}
             </dt>
-            <dd className="mt-0.5 text-[var(--text-primary)]">
+            <dd className="mt-0.5 text-[var(--text-primary)] space-y-0.5">
               <div className="truncate font-medium">
                 {displayAccount.accountName}
+              </div>
+              <div className="text-[11px] text-[var(--text-secondary)] truncate">
+                Forma:{" "}
+                {displayAccount.paymentMethodName ?? "Não informada"}
               </div>
               {displayAccount.kind === "SETTLED" &&
                 displayAccount.expectedAccountName &&

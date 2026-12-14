@@ -1,7 +1,7 @@
 import { type FormEvent, useEffect, useState } from "react";
-import type { CostCenterDto } from "@finance/contracts";
+import { Trash2 } from "lucide-react";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
-import { costCentersApi } from "@/shared/api/services.ts";
+import { costCentersApi, type CostCenterViewDto } from "@/shared/api/services.ts";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
@@ -13,9 +13,10 @@ export interface CostCenterDrawerProps {
   contextId: string;
   contextName: string;
   currencyCode: string;
-  editingCostCenter: CostCenterDto | null;
+  editingCostCenter: CostCenterViewDto | null;
   onClose: () => void;
   onSaved: () => Promise<void> | void;
+  onRequestDelete?: (cc: CostCenterViewDto) => void;
 }
 
 export function CostCenterDrawer({
@@ -26,6 +27,7 @@ export function CostCenterDrawer({
   editingCostCenter,
   onClose,
   onSaved,
+  onRequestDelete,
 }: CostCenterDrawerProps) {
   const { pushToast } = useToast();
 
@@ -112,18 +114,36 @@ export function CostCenterDrawer({
       }
       subtitle={`Perfil: ${contextName} (${currencyCode})`}
       footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button
-            variant="primary"
-            loading={saving}
-            onClick={(e) => void handleSubmit(e)}
-          >
-            {editingCostCenter ? "Salvar alterações" : "Criar centro de custo"}
-          </Button>
-        </>
+        <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+          <div>
+            {editingCostCenter && onRequestDelete && (
+              <Button
+                variant="ghost"
+                size="sm"
+                iconLeft={<Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={() => {
+                  const target = editingCostCenter;
+                  onClose();
+                  onRequestDelete(target);
+                }}
+              >
+                Excluir definitivamente
+              </Button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={onClose}>
+              Cancelar
+            </Button>
+            <Button
+              variant="primary"
+              loading={saving}
+              onClick={(e) => void handleSubmit(e)}
+            >
+              {editingCostCenter ? "Salvar alterações" : "Criar centro de custo"}
+            </Button>
+          </div>
+        </div>
       }
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">

@@ -27,6 +27,7 @@ import {
   InlineAccountCreateModal,
   useMergedInlineAccounts,
 } from "@/shared/ui/InlineAccountCreateModal.tsx";
+import { PaymentMethodSelector } from "@/shared/ui/PaymentMethodSelector.tsx";
 import { formatInvoiceMonthLabel } from "./cardLabels.tsx";
 
 export interface PayInvoiceDrawerProps {
@@ -68,6 +69,7 @@ export function PayInvoiceDrawer({
 
   const [paidAmountMinor, setPaidAmountMinor] = useState<number | null>(null);
   const [accountId, setAccountId] = useState("");
+  const [paymentMethodId, setPaymentMethodId] = useState("");
   const [paymentDate, setPaymentDate] = useState(today);
   const [createAccountOpen, setCreateAccountOpen] = useState(false);
 
@@ -135,6 +137,7 @@ export function PayInvoiceDrawer({
         ? card.defaultPaymentAccountId
         : matchingAccounts[0]?.id) ?? "";
     setAccountId(preferredAccount);
+    setPaymentMethodId("");
     setPaymentDate(today);
     setCreateAccountOpen(false);
     setUseReserve(false);
@@ -313,6 +316,8 @@ export function PayInvoiceDrawer({
       if (isRolloverActive) {
         await cardsApi.confirmRollover(invoice.id, {
           accountId: effectivePaidMinor > 0 ? accountId : undefined,
+          paymentMethodId:
+            effectivePaidMinor > 0 ? paymentMethodId || null : null,
           paidAmountMinor: effectivePaidMinor,
           paymentDate,
           reserveId:
@@ -336,6 +341,7 @@ export function PayInvoiceDrawer({
       } else {
         await cardsApi.payInvoice(invoice.id, {
           accountId,
+          paymentMethodId: paymentMethodId || null,
           amountMinor: effectivePaidMinor,
           paymentDate,
           reserveId: useReserve && selectedReserve
@@ -531,6 +537,22 @@ export function PayInvoiceDrawer({
             />
           </div>
         </div>
+
+        {effectivePaidMinor > 0 && accountId && (
+          <PaymentMethodSelector
+            contextId={invoice.contextId}
+            accountId={accountId}
+            accountName={matchingAccounts.find((a) => a.id === accountId)?.name}
+            value={paymentMethodId}
+            onChange={setPaymentMethodId}
+            label="Forma de pagamento"
+            allowEmptyOption
+            emptyOptionLabel="Não informar"
+            autoSelectDefault
+            helpId="entry.paymentMethod"
+            selectId="pi-payment-method"
+          />
+        )}
 
         {/* Uso Direto de Reserva Financeira (PD-06) */}
         {canManageReserves &&

@@ -2,9 +2,11 @@ import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react
 import {
   CalendarClock,
   CheckCircle2,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
+  Trash2,
 } from "lucide-react";
 import { InstallmentSplitter } from "@finance/money";
 import type {
@@ -17,7 +19,10 @@ import { useAuth } from "@/app/providers/AuthProvider.tsx";
 import { useFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
 import { ReasonActionModal } from "@/features/ledger/EntryActionModals.tsx";
-import { planningApi } from "@/shared/api/services.ts";
+import {
+  type FinancialCommitmentViewDto,
+  planningApi,
+} from "@/shared/api/services.ts";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import {
   formatBpsPercent,
@@ -37,6 +42,8 @@ import { DataLedgerTable, type LedgerColumn } from "@/shared/ui/DataLedgerTable.
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
+import { PaymentMethodSelector } from "@/shared/ui/PaymentMethodSelector.tsx";
+import { SafeDeleteConfirmModal } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
 import { CommitmentDrawer } from "./CommitmentDrawer.tsx";
 import { ContextRequiredNotice } from "./ContextRequiredNotice.tsx";
 import { humanizeCommitmentType } from "./planningLabels.ts";
@@ -79,6 +86,7 @@ function EarlyPayoffModal({
   );
 
   const [accountId, setAccountId] = useState("");
+  const [paymentMethodId, setPaymentMethodId] = useState("");
   const [payoffAmountMinor, setPayoffAmountMinor] = useState<number | null>(
     null,
   );
@@ -99,6 +107,10 @@ function EarlyPayoffModal({
       ) ??
       activeAccounts[0];
     setAccountId(defAcc?.id ?? "");
+    setPaymentMethodId(
+      (detail.commitment as FinancialCommitmentViewDto)
+        .expectedPaymentMethodId ?? "",
+    );
     setPayoffAmountMinor(nominalRemainingMinor > 0 ? nominalRemainingMinor : null);
     setSettlementDate(todayCivilDate(timezone));
     setReason("");
@@ -134,6 +146,7 @@ function EarlyPayoffModal({
     try {
       await planningApi.earlyPayoffCommitment(commitment.id, {
         accountId,
+        paymentMethodId: paymentMethodId || null,
         payoffAmountMinor,
         settlementDate,
         reason: reason.trim(),
@@ -252,6 +265,22 @@ function EarlyPayoffModal({
             />
           </div>
         </div>
+
+        {accountId && (
+          <PaymentMethodSelector
+            contextId={commitment.contextId}
+            accountId={accountId}
+            accountName={activeAccounts.find((a) => a.id === accountId)?.name}
+            value={paymentMethodId}
+            onChange={setPaymentMethodId}
+            label="Forma de pagamento"
+            allowEmptyOption
+            emptyOptionLabel="Não informar"
+            autoSelectDefault
+            helpId="entry.paymentMethod"
+            selectId="payoff-payment-method"
+          />
+        )}
 
         <div>
           <label
@@ -548,6 +577,10 @@ export function CommitmentsPage() {
   const [searchText, setSearchText] = useState("");
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingCommitment, setEditingCommitment] =
+    useState<FinancialCommitmentViewDto | null>(null);
+  const [deleteTarget, setDeleteTarget] =
+    useState<FinancialCommitmentDto | null>(null);
   const [selectedCommitmentId, setSelectedCommitmentId] = useState<
     string | null
   >(null);
@@ -756,16 +789,46 @@ export function CommitmentsPage() {
       header: "Ações",
       align: "right",
       renderCell: (row) => (
-        <Button
-          variant="subtle"
-          size="sm"
-          onClick={(e) => {
-            e.stopPropagation();
-            setSelectedCommitmentId(row.id);
-          }}
-        >
-          Cronograma
-        </Button>
+        <div className="inline-flex items-center gap-1.5">
+          {canManage && row.status === "ACTIVE" && (
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label={`Editar ${row.name}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                setEditingCommitment(row);
+                setCreateOpen(true);
+              }}
+            >
+              Editar
+            </Button>
+          )}
+          <Button
+            variant="subtle"
+            size="sm"
+            onClick={(e) => {
+              e.stopPropagation();
+              setSelectedCommitmentId(row.id);
+            }}
+          >
+            Cronograma
+          </Button>
+          {canManage && (
+            <button
+              type="button"
+              aria-label={`Excluir ${row.name}`}
+              title="Excluir financiamento definitivamente"
+              onClick={(e) => {
+                e.stopPropagation();
+                setDeleteTarget(row);
+              }}
+              className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--semantic-expense)] hover:bg-[var(--semantic-expense-bg)] cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
       ),
     },
   ];
@@ -796,7 +859,10 @@ export function CommitmentsPage() {
           <Button
             variant="primary"
             iconLeft={<Plus className="w-4 h-4" aria-hidden="true" />}
-            onClick={() => setCreateOpen(true)}
+            onClick={() => {
+              setEditingCommitment(null);
+              setCreateOpen(true);
+            }}
           >
             Novo financiamento
           </Button>
@@ -896,7 +962,10 @@ export function CommitmentsPage() {
                 <Button
                   variant="primary"
                   iconLeft={<Plus className="w-4 h-4" aria-hidden="true" />}
-                  onClick={() => setCreateOpen(true)}
+                  onClick={() => {
+                    setEditingCommitment(null);
+                    setCreateOpen(true);
+                  }}
                 >
                   Novo financiamento
                 </Button>
@@ -906,17 +975,22 @@ export function CommitmentsPage() {
         }
       />
 
-      {/* Drawer de Cadastro */}
+      {/* Drawer de Cadastro / Edição */}
       <CommitmentDrawer
         open={createOpen}
         context={activeContext}
         categories={activeContextCategories}
         accounts={activeContextAccounts}
-        onClose={() => setCreateOpen(false)}
+        editingCommitment={editingCommitment}
+        onClose={() => {
+          setCreateOpen(false);
+          setEditingCommitment(null);
+        }}
         onSuccess={() => {
           notifyDataChanged();
           void refreshWorkspace();
         }}
+        onRequestDelete={(c) => setDeleteTarget(c)}
       />
 
       {/* Drawer de Detalhe & Cronograma */}
@@ -1009,6 +1083,19 @@ export function CommitmentsPage() {
                       variant="secondary"
                       size="sm"
                       iconLeft={
+                        <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                      }
+                      onClick={() => {
+                        setEditingCommitment(detail.commitment);
+                        setCreateOpen(true);
+                      }}
+                    >
+                      Editar
+                    </Button>
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      iconLeft={
                         <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                       }
                       onClick={() => setRenegotiateOpen(true)}
@@ -1022,8 +1109,34 @@ export function CommitmentsPage() {
                     >
                       Cancelar
                     </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      iconLeft={
+                        <Trash2
+                          className="w-3.5 h-3.5 text-[var(--semantic-expense)]"
+                          aria-hidden="true"
+                        />
+                      }
+                      onClick={() => setDeleteTarget(detail.commitment)}
+                    >
+                      Excluir
+                    </Button>
                   </>
                 )}
+              </div>
+            )}
+
+            {detail.commitment.status !== "ACTIVE" && canManage && (
+              <div className="flex justify-end">
+                <Button
+                  variant="danger"
+                  size="sm"
+                  iconLeft={<Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                  onClick={() => setDeleteTarget(detail.commitment)}
+                >
+                  Excluir definitivamente
+                </Button>
               </div>
             )}
 
@@ -1262,6 +1375,55 @@ export function CommitmentsPage() {
               "Parcelas futuras canceladas e financiamento marcado como Cancelado.",
           });
           notifyDataChanged();
+        }}
+      />
+
+      <SafeDeleteConfirmModal
+        open={Boolean(deleteTarget)}
+        entityLabel="financiamento / parcelamento"
+        itemName={deleteTarget?.name ?? ""}
+        itemSummary={
+          deleteTarget
+            ? `${humanizeCommitmentType(deleteTarget.commitmentType)} · ${deleteTarget.installmentsCount}x · Total ${formatMinor(deleteTarget.totalAmountMinor, deleteTarget.currencyCode)}`
+            : undefined
+        }
+        blockedReason={
+          deleteTarget && (deleteTarget.paidInstallmentsCount ?? 0) > 0
+            ? `Este contrato já possui ${deleteTarget.paidInstallmentsCount} parcela(s) liquidada(s).`
+            : null
+        }
+        cascadeNotice="Todas as parcelas em aberto serão removidas definitivamente das projeções e relatórios."
+        alternatives={
+          deleteTarget && deleteTarget.status === "ACTIVE"
+            ? [
+                {
+                  label: "Cancelar parcelas futuras (mantém histórico)",
+                  variant: "secondary",
+                  onClick: () => {
+                    setSelectedCommitmentId(deleteTarget.id);
+                    setDeleteTarget(null);
+                    setCancelOpen(true);
+                  },
+                },
+              ]
+            : []
+        }
+        onClose={() => setDeleteTarget(null)}
+        onConfirmDelete={async () => {
+          if (!deleteTarget) return;
+          const deletedName = deleteTarget.name;
+          await planningApi.deleteCommitment(deleteTarget.id);
+          pushToast({
+            tone: "success",
+            title: "Financiamento excluído",
+            message: `"${deletedName}" e suas parcelas em aberto foram excluídos definitivamente.`,
+          });
+          if (selectedCommitmentId === deleteTarget.id) {
+            setSelectedCommitmentId(null);
+          }
+          setDeleteTarget(null);
+          notifyDataChanged();
+          void refreshWorkspace();
         }}
       />
     </div>

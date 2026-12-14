@@ -1,6 +1,7 @@
 import type {
   ApplyDeviationSuggestionRequest,
   CreateRecurrenceRequest,
+  DeleteRecurrenceResponse,
   DismissDeviationRequest,
   EditOccurrenceInScopeRequest,
   EditOccurrenceInScopeResponse,
@@ -39,9 +40,14 @@ import type { AuditService } from "../../audit/application/audit-service.ts";
 import { organizations } from "../../identity/infrastructure/schema.ts";
 import { computeEffectiveEntryStatus } from "../../ledger/domain/balance-calculator.ts";
 import {
+  applySettledAccountsToEntryDtosInTx,
   type EntrySettledAccountsInfo,
   loadSettledAccountsByEntryIdsInTx,
 } from "../../ledger/infrastructure/entry-settlement-queries.ts";
+import {
+  loadPaymentMethodNamesByIdsInTx,
+  resolveOptionalExpectedPaymentMethodInTx,
+} from "../../ledger/application/payment-method-helper.ts";
 import {
   financialAccounts,
   financialEntries,
@@ -66,6 +72,7 @@ export function toRecurrenceRuleDto(
   row: typeof recurrenceRules.$inferSelect,
   pendingDeviation?: PendingDeviationDto | null,
   indexation?: RecurrenceIndexationDto | null,
+  expectedPaymentMethodName?: string | null,
 ): RecurrenceRuleDto {
   return {
     id: row.id,
@@ -92,6 +99,8 @@ export function toRecurrenceRuleDto(
     pausedAt: row.pausedAt ? row.pausedAt.toISOString() : null,
     endedAt: row.endedAt,
     expectedAccountId: row.expectedAccountId,
+    expectedPaymentMethodId: row.expectedPaymentMethodId ?? null,
+    expectedPaymentMethodName: expectedPaymentMethodName ?? null,
     categoryId: row.categoryId,
     subcategoryId: row.subcategoryId,
     costCenterId: row.costCenterId ?? null,
@@ -123,6 +132,7 @@ function toEntryDto(
     entryKind: row.entryKind as FinancialEntryDto["entryKind"],
     originType: row.originType as FinancialEntryDto["originType"],
     description: row.description,
+    isDescriptionAutoDerived: row.isDescriptionAutoDerived,
     notes: row.notes,
     currencyCode: row.currencyCode.trim(),
     plannedAmountMinor: Number(row.plannedAmountMinor),
@@ -132,6 +142,7 @@ function toEntryDto(
     subcategoryId: row.subcategoryId,
     costCenterId: row.costCenterId ?? null,
     expectedAccountId: row.expectedAccountId,
+    expectedPaymentMethodId: row.expectedPaymentMethodId ?? null,
     lastSettledAccountId: settledInfo?.lastSettledAccountId ?? null,
     settledAccountIds: settledInfo?.settledAccountIds ?? [],
     competenceDate: row.competenceDate,
@@ -197,19 +208,28 @@ export class RecurrenceService {
     rows: readonly (typeof recurrenceRules.$inferSelect)[],
     deviations?: ReadonlyMap<string, PendingDeviationDto | null>,
   ): Promise<RecurrenceRuleDto[]> {
-    const labelMap = this.revenueIndexationPort &&
+    const [labelMap, pmNames] = await Promise.all([
+      this.revenueIndexationPort &&
         rows.some((r) => r.amountMode === "PERCENTAGE_OF_REVENUE")
-      ? await this.revenueIndexationPort.resolveRecurrenceTargetLabelsMapInTx(
+        ? this.revenueIndexationPort.resolveRecurrenceTargetLabelsMapInTx(
+          tx,
+          rows,
+        )
+        : Promise.resolve(new Map<string, string>()),
+      loadPaymentMethodNamesByIdsInTx(
         tx,
-        rows,
-      )
-      : new Map<string, string>();
+        rows.map((r) => r.expectedPaymentMethodId),
+      ),
+    ]);
     return rows.map((row) => {
       const idx = this.revenueIndexationPort
         ? this.revenueIndexationPort.buildRecurrenceIndexationDto(row, labelMap)
         : null;
       const dev = deviations ? deviations.get(row.id) : undefined;
-      return toRecurrenceRuleDto(row, dev, idx);
+      const pmName = row.expectedPaymentMethodId
+        ? (pmNames.get(row.expectedPaymentMethodId) ?? null)
+        : null;
+      return toRecurrenceRuleDto(row, dev, idx, pmName);
     });
   }
 
@@ -245,7 +265,10 @@ export class RecurrenceService {
       );
     }
     const settledMap = await loadSettledAccountsByEntryIdsInTx(tx, rows);
-    return rows.map((r) => toEntryDto(r, today, settledMap.get(r.id)));
+    const baseDtos = rows.map((r) =>
+      toEntryDto(r, today, settledMap.get(r.id))
+    );
+    return await applySettledAccountsToEntryDtosInTx(tx, baseDtos, settledMap);
   }
 
   async listRecurrences(
@@ -322,6 +345,15 @@ export class RecurrenceService {
         subcategoryId: input.subcategoryId ?? null,
         expectedAccountId: input.expectedAccountId ?? null,
       });
+      const validatedExpectedPm =
+        await resolveOptionalExpectedPaymentMethodInTx(
+          tx,
+          {
+            contextId,
+            expectedAccountId: input.expectedAccountId ?? null,
+            expectedPaymentMethodId: input.expectedPaymentMethodId ?? null,
+          },
+        );
       await validateCostCenterInContextInTx(
         tx,
         contextId,
@@ -374,6 +406,7 @@ export class RecurrenceService {
           startDate: input.startDate,
           endDate: input.endDate ?? null,
           expectedAccountId: input.expectedAccountId ?? null,
+          expectedPaymentMethodId: validatedExpectedPm?.id ?? null,
           categoryId: input.categoryId ?? null,
           subcategoryId: input.subcategoryId ?? null,
           costCenterId: input.costCenterId ?? null,
@@ -496,8 +529,39 @@ export class RecurrenceService {
         "recurrence:manage",
       );
 
+      const nextEntryKind = (input.entryKind ?? rule.entryKind) as
+        | "INCOME"
+        | "EXPENSE"
+        | "PLANNED_RESERVE";
+      const nextCurrencyCode = input.currencyCode
+        ? CurrencyRegistry.get(input.currencyCode).code
+        : rule.currencyCode.trim();
+
       if (
-        rule.entryKind !== "EXPENSE" &&
+        (input.entryKind !== undefined && input.entryKind !== rule.entryKind) ||
+        (input.currencyCode !== undefined &&
+          nextCurrencyCode !== rule.currencyCode.trim())
+      ) {
+        const settledRes = await tx.db.execute(sql`
+          SELECT COUNT(*)::int AS cnt
+          FROM financial_entries
+          WHERE organization_id = ${tx.organizationId}
+            AND recurrence_rule_id = ${ruleId}::uuid
+            AND settled_amount_minor > 0
+        `);
+        const settledCnt = Number(
+          (settledRes as unknown as Array<{ cnt: number }>)[0]?.cnt ?? 0,
+        );
+        if (settledCnt > 0) {
+          throw new DomainInvariantError(
+            `Não é possível alterar o tipo ou moeda da recorrência "${rule.description}" porque ela já possui ${settledCnt} ocorrência(s) liquidada(s).`,
+            "RESOURCE_HAS_MOVEMENTS",
+          );
+        }
+      }
+
+      if (
+        nextEntryKind !== "EXPENSE" &&
         (input.amountMode === "PERCENTAGE_OF_REVENUE" || input.indexation)
       ) {
         throw new DomainInvariantError(
@@ -516,11 +580,27 @@ export class RecurrenceService {
 
       await this.validateRuleReferencesInTx(tx, {
         contextId: rule.contextId,
-        entryKind: rule.entryKind as "INCOME" | "EXPENSE" | "PLANNED_RESERVE",
+        entryKind: nextEntryKind,
         categoryId: nextCategoryId,
         subcategoryId: nextSubcategoryId,
         expectedAccountId: nextAccountId,
       });
+
+      let nextExpectedPaymentMethodId = rule.expectedPaymentMethodId;
+      if (input.expectedPaymentMethodId !== undefined) {
+        const pm = await resolveOptionalExpectedPaymentMethodInTx(tx, {
+          contextId: rule.contextId,
+          expectedAccountId: nextAccountId,
+          expectedPaymentMethodId: input.expectedPaymentMethodId,
+        });
+        nextExpectedPaymentMethodId = pm?.id ?? null;
+      } else if (
+        input.expectedAccountId !== undefined &&
+        input.expectedAccountId !== rule.expectedAccountId
+      ) {
+        nextExpectedPaymentMethodId = null;
+      }
+
       const nextCostCenterId = input.costCenterId !== undefined
         ? input.costCenterId
         : rule.costCenterId;
@@ -582,7 +662,7 @@ export class RecurrenceService {
           nextDefaultAmountMinor = await this.revenueIndexationPort
             .computeRecurrenceDefaultAmountInTx(tx, {
               contextId: rule.contextId,
-              currencyCode: rule.currencyCode.trim(),
+              currencyCode: nextCurrencyCode,
               referenceDate: today,
               indexation: spec,
             });
@@ -599,15 +679,33 @@ export class RecurrenceService {
         .update(recurrenceRules)
         .set({
           description: input.description ?? rule.description,
+          entryKind: nextEntryKind,
           accountNature: input.accountNature ?? rule.accountNature,
           defaultAmountMinor: nextDefaultAmountMinor,
           amountMode: nextAmountMode,
+          currencyCode: nextCurrencyCode,
+          frequency: input.frequency ?? rule.frequency,
+          customIntervalUnit: input.customIntervalUnit !== undefined
+            ? input.customIntervalUnit
+            : rule.customIntervalUnit,
+          customIntervalValue: input.customIntervalValue !== undefined
+            ? input.customIntervalValue
+            : rule.customIntervalValue,
+          nominalDay: input.nominalDay !== undefined
+            ? input.nominalDay
+            : rule.nominalDay,
+          semiMonthlySecondDay: input.semiMonthlySecondDay !== undefined
+            ? input.semiMonthlySecondDay
+            : rule.semiMonthlySecondDay,
+          weekday: input.weekday !== undefined ? input.weekday : rule.weekday,
+          startDate: input.startDate ?? rule.startDate,
           indexPercentageBps: nextIndexPercentageBps,
           indexTargetType: nextIndexTargetType,
           indexBaseRecurrenceRuleId: nextIndexBaseRecurrenceRuleId,
           indexBaseCategoryId: nextIndexBaseCategoryId,
           indexBaseSubcategoryId: nextIndexBaseSubcategoryId,
           expectedAccountId: nextAccountId,
+          expectedPaymentMethodId: nextExpectedPaymentMethodId,
           categoryId: nextCategoryId,
           subcategoryId: nextSubcategoryId,
           costCenterId: nextCostCenterId,
@@ -630,7 +728,10 @@ export class RecurrenceService {
         overwriteManualOverrides: input.overwriteFutureManualOverrides,
       });
 
-      if (updated.entryKind === "INCOME" && this.revenueIndexationPort) {
+      if (
+        (rule.entryKind === "INCOME" || updated.entryKind === "INCOME") &&
+        this.revenueIndexationPort
+      ) {
         const scopes: RevenueAffectedScope[] = [];
         for (const e of updatedEntries) {
           const ym = e.competenceDate.slice(0, 7);
@@ -681,6 +782,167 @@ export class RecurrenceService {
         rule: await this.enrichSingleRuleDtoInTx(tx, updated, deviation),
         updatedCount,
         skippedManualOverridesCount,
+      };
+    });
+  }
+
+  async deleteRecurrence(
+    organizationId: string,
+    userId: string,
+    ruleId: string,
+  ): Promise<DeleteRecurrenceResponse> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const rule = await this.findRuleOrAuditAnomaly(tx, ruleId, true);
+      await this.authz.requireContextPermission(
+        tx,
+        rule.contextId,
+        "recurrence:manage",
+      );
+
+      const refsRes = await tx.db.execute(sql`
+        SELECT
+          (SELECT COUNT(*)::int FROM financial_entries fe
+            WHERE fe.organization_id = ${tx.organizationId}
+              AND fe.recurrence_rule_id = ${ruleId}::uuid
+              AND (fe.settled_amount_minor > 0 OR fe.status IN ('SETTLED', 'PARTIALLY_SETTLED'))) AS settled_entries,
+          (SELECT COUNT(*)::int FROM ledger_movements lm
+            JOIN financial_entries fe ON fe.id = lm.financial_entry_id
+            WHERE fe.organization_id = ${tx.organizationId}
+              AND fe.recurrence_rule_id = ${ruleId}::uuid) AS ledger_movs,
+          (SELECT COUNT(*)::int FROM recurrence_rules rr
+            WHERE rr.organization_id = ${tx.organizationId}
+              AND rr.index_base_recurrence_rule_id = ${ruleId}::uuid) AS indexed_rules,
+          (SELECT COUNT(*)::int FROM financial_entries fe
+            WHERE fe.organization_id = ${tx.organizationId}
+              AND fe.index_base_recurrence_rule_id = ${ruleId}::uuid) AS indexed_entries,
+          (SELECT COUNT(*)::int FROM annual_budget_items abi
+            WHERE abi.organization_id = ${tx.organizationId}
+              AND abi.index_base_recurrence_rule_id = ${ruleId}::uuid) AS indexed_budget
+      `);
+      const r = (refsRes as unknown as Array<Record<string, number>>)[0] ?? {};
+      const movs = Number(r.settled_entries ?? 0) + Number(r.ledger_movs ?? 0);
+      if (movs > 0) {
+        throw new DomainInvariantError(
+          `Não é possível excluir a recorrência "${rule.description}" porque ela possui ${movs} ocorrência(s) com liquidação ou movimentação bancária. Pause ou encerre a regra em vez de excluir.`,
+          "RESOURCE_HAS_MOVEMENTS",
+        );
+      }
+
+      const idxDeps = Number(r.indexed_rules ?? 0) +
+        Number(r.indexed_entries ?? 0) + Number(r.indexed_budget ?? 0);
+      if (idxDeps > 0) {
+        throw new DomainInvariantError(
+          `Não é possível excluir a recorrência "${rule.description}" porque ${idxDeps} despesa(s) ou regra(s) percentual(is) depende(m) dela.`,
+          "RESOURCE_HAS_LINKS",
+        );
+      }
+
+      const closedYears = await this.getClosedYearsSetInTx(tx, rule.contextId);
+      const allEntries = await tx.db
+        .select({
+          id: financialEntries.id,
+          competenceDate: financialEntries.competenceDate,
+        })
+        .from(financialEntries)
+        .where(
+          and(
+            eq(financialEntries.organizationId, tx.organizationId),
+            eq(financialEntries.recurrenceRuleId, ruleId),
+          ),
+        );
+
+      if (
+        allEntries.some((e) =>
+          closedYears.has(Number(e.competenceDate.slice(0, 4)))
+        )
+      ) {
+        throw new DomainInvariantError(
+          "Esta recorrência possui ocorrências em ciclo anual fechado e não pode ser excluída.",
+          "CLOSED_CYCLE_MODIFICATION_DENIED",
+        );
+      }
+
+      if (allEntries.length > 0) {
+        const entryIdsExpr = sql.join(
+          allEntries.map((e) => sql`${e.id}::uuid`),
+          sql`, `,
+        );
+        await tx.db.execute(sql`
+          UPDATE indexed_expense_divergences
+          SET trigger_entry_id = NULL, updated_at = now()
+          WHERE organization_id = ${tx.organizationId}
+            AND trigger_entry_id IN (${entryIdsExpr})
+        `);
+        await tx.db.execute(sql`
+          UPDATE indexed_expense_divergences
+          SET complementary_entry_id = NULL, status = 'OPEN', updated_at = now()
+          WHERE organization_id = ${tx.organizationId}
+            AND complementary_entry_id IN (${entryIdsExpr})
+        `);
+        await tx.db
+          .delete(financialEntries)
+          .where(
+            and(
+              eq(financialEntries.organizationId, tx.organizationId),
+              eq(financialEntries.recurrenceRuleId, ruleId),
+            ),
+          );
+      }
+
+      await tx.db.execute(sql`
+        UPDATE annual_budget_items
+        SET recurrence_rule_id = NULL, updated_at = now()
+        WHERE organization_id = ${tx.organizationId}
+          AND recurrence_rule_id = ${ruleId}::uuid
+      `);
+      await tx.db.execute(sql`
+        UPDATE what_if_adjustments
+        SET target_recurrence_rule_id = NULL
+        WHERE organization_id = ${tx.organizationId}
+          AND target_recurrence_rule_id = ${ruleId}::uuid
+      `);
+
+      await tx.db
+        .delete(recurrenceRules)
+        .where(
+          and(
+            eq(recurrenceRules.id, ruleId),
+            eq(recurrenceRules.organizationId, tx.organizationId),
+          ),
+        );
+
+      if (rule.entryKind === "INCOME" && this.revenueIndexationPort) {
+        const scopes: RevenueAffectedScope[] = allEntries.map((e) => ({
+          contextId: rule.contextId,
+          yearMonth: e.competenceDate.slice(0, 7),
+          recurrenceRuleId: ruleId,
+          categoryId: rule.categoryId,
+          subcategoryId: rule.subcategoryId,
+        }));
+        if (scopes.length > 0) {
+          await this.revenueIndexationPort.recalculateForRevenueMutationInTx(
+            tx,
+            scopes,
+          );
+        }
+      }
+
+      await this.audit.log(tx, {
+        contextId: rule.contextId,
+        action: "RECURRENCE_RULE_DELETED",
+        entityType: "recurrence_rule",
+        entityId: ruleId,
+        beforeState: {
+          description: rule.description,
+          entryKind: rule.entryKind,
+          defaultAmountMinor: Number(rule.defaultAmountMinor),
+        },
+        afterState: { deletedOpenEntriesCount: allEntries.length },
+      });
+
+      return {
+        deletedRecurrenceId: ruleId,
+        deletedOpenEntriesCount: allEntries.length,
       };
     });
   }
@@ -1759,6 +2021,7 @@ export class RecurrenceService {
         subcategoryId: rule.subcategoryId,
         costCenterId: rule.costCenterId ?? null,
         expectedAccountId: rule.expectedAccountId,
+        expectedPaymentMethodId: rule.expectedPaymentMethodId ?? null,
         competenceDate: slot.competenceDate,
         dueDate: slot.dueDate,
         status: slot.initialStatus,
@@ -1903,6 +2166,8 @@ export class RecurrenceService {
             .update(financialEntries)
             .set({
               description: rule.description,
+              entryKind: rule.entryKind as "INCOME" | "EXPENSE",
+              currencyCode: rule.currencyCode.trim(),
               plannedAmountMinor: calc.computedAmountMinor,
               amountMode: "PERCENTAGE_OF_REVENUE",
               indexPercentageBps: rule.indexPercentageBps,
@@ -1917,6 +2182,7 @@ export class RecurrenceService {
               subcategoryId: rule.subcategoryId,
               costCenterId: rule.costCenterId ?? null,
               expectedAccountId: rule.expectedAccountId,
+              expectedPaymentMethodId: rule.expectedPaymentMethodId ?? null,
               notes: rule.notes,
               isRecurrenceOverride: false,
               updatedAt: now,
@@ -1931,6 +2197,8 @@ export class RecurrenceService {
           .update(financialEntries)
           .set({
             description: rule.description,
+            entryKind: rule.entryKind as "INCOME" | "EXPENSE",
+            currencyCode: rule.currencyCode.trim(),
             plannedAmountMinor: rule.defaultAmountMinor,
             amountMode: "FIXED",
             indexPercentageBps: null,
@@ -1945,6 +2213,7 @@ export class RecurrenceService {
             subcategoryId: rule.subcategoryId,
             costCenterId: rule.costCenterId ?? null,
             expectedAccountId: rule.expectedAccountId,
+            expectedPaymentMethodId: rule.expectedPaymentMethodId ?? null,
             notes: rule.notes,
             isRecurrenceOverride: false,
             updatedAt: new Date(),

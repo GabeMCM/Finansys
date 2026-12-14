@@ -198,6 +198,8 @@ export const CreditCardPaymentDtoSchema = z.object({
   currencyCode: CurrencyCodeSchema,
   paymentDate: CivilDateSchema,
   paymentKind: CardPaymentKindSchema,
+  paymentMethodId: UuidSchema.nullable().optional(),
+  paymentMethodName: z.string().nullable().optional(),
   notes: z.string().nullable(),
   status: CardPaymentStatusSchema,
   reversedAt: IsoTimestampSchema.nullable(),
@@ -301,6 +303,7 @@ export const UpdateCreditCardRequestSchema = z.object({
     .regex(/^\d{4}$/, "Informe exatamente os 4 últimos dígitos do cartão.")
     .nullable()
     .optional(),
+  currencyCode: CurrencyCodeSchema.optional(),
   creditLimitMinor: NonNegativeAmountMinorSchema.optional(),
   closingDay: z.number().int().min(1).max(31).optional(),
   dueDay: z.number().int().min(1).max(31).optional(),
@@ -312,6 +315,13 @@ export const UpdateCreditCardRequestSchema = z.object({
 });
 export type UpdateCreditCardRequest = z.infer<
   typeof UpdateCreditCardRequestSchema
+>;
+
+export const DeleteCreditCardResponseSchema = z.object({
+  deletedCardId: UuidSchema,
+});
+export type DeleteCreditCardResponse = z.infer<
+  typeof DeleteCreditCardResponseSchema
 >;
 
 export const UpdateCreditCardStatusRequestSchema = z.object({
@@ -418,6 +428,31 @@ export const CreateCardPurchaseResponseSchema = z.object({
 });
 export type CreateCardPurchaseResponse = z.infer<
   typeof CreateCardPurchaseResponseSchema
+>;
+
+export const UpdateCardPurchaseRequestSchema = z
+  .object({
+    description: z.string().trim().min(1).max(200).optional(),
+    originalAmountMinor: PositiveAmountMinorSchema.optional(),
+    originalCurrencyCode: CurrencyCodeSchema.optional(),
+    customExchangeRate: ExchangeRateStringSchema.optional(),
+    convertedTotalAmountMinor: PositiveAmountMinorSchema.optional(),
+    purchaseDate: CivilDateSchema.optional(),
+    categoryId: UuidSchema.optional(),
+    subcategoryId: UuidSchema.nullable().optional(),
+    costCenterId: UuidSchema.nullable().optional(),
+    notes: z.string().trim().max(500).nullable().optional(),
+  });
+export type UpdateCardPurchaseRequest = z.infer<
+  typeof UpdateCardPurchaseRequestSchema
+>;
+
+export const DeleteCardPurchaseResponseSchema = z.object({
+  deletedPurchaseId: UuidSchema,
+  card: CreditCardDtoSchema,
+});
+export type DeleteCardPurchaseResponse = z.infer<
+  typeof DeleteCardPurchaseResponseSchema
 >;
 
 export const CancelCardPurchaseRequestSchema = z.object({
@@ -550,6 +585,7 @@ export type CreateInvoiceCreditRequest = z.infer<
 
 export const PayInvoiceRequestSchema = z.object({
   accountId: UuidSchema,
+  paymentMethodId: UuidSchema.nullable().optional(),
   amountMinor: PositiveAmountMinorSchema,
   paymentDate: CivilDateSchema,
   reserveId: UuidSchema.optional(),
@@ -594,6 +630,7 @@ export type RolloverPreviewDto = z.infer<typeof RolloverPreviewDtoSchema>;
 export const ConfirmRolloverRequestSchema = z
   .object({
     accountId: UuidSchema.optional(),
+    paymentMethodId: UuidSchema.nullable().optional(),
     paidAmountMinor: NonNegativeAmountMinorSchema.default(0),
     paymentDate: CivilDateSchema,
     reserveId: UuidSchema.optional(),

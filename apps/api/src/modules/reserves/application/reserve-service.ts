@@ -5,6 +5,8 @@ import type {
   ContributeToReserveRequest,
   ContributeToReserveResponse,
   CreateReserveRequest,
+  DeleteReserveResponse,
+  DeleteReserveScheduleResponse,
   FinancialWarning,
   ListReserveMovementsQuery,
   ListReservesQuery,
@@ -53,6 +55,11 @@ import {
 import type { AuditService } from "../../audit/application/audit-service.ts";
 import type { CurrencyService } from "../../currency/application/currency-service.ts";
 import { organizations } from "../../identity/infrastructure/schema.ts";
+import {
+  loadPaymentMethodNamesByIdsInTx,
+  resolveOptionalExpectedPaymentMethodInTx,
+  resolveValidPaymentMethodForAccountInTx,
+} from "../../ledger/application/payment-method-helper.ts";
 import type { LedgerService } from "../../ledger/application/ledger-service.ts";
 import {
   financialAccounts,
@@ -103,6 +110,7 @@ function toReserveScheduleDto(
     startDate: row.startDate,
     endDate: row.endDate ?? null,
     suggestedSourceAccountId: row.suggestedSourceAccountId ?? null,
+    suggestedSourcePaymentMethodId: row.suggestedSourcePaymentMethodId ?? null,
     defaultContributionMode: row
       .defaultContributionMode as ReserveContributionMode,
     status: row.status as "ACTIVE" | "PAUSED" | "ENDED",
@@ -120,6 +128,7 @@ function toReserveMovementDto(
   extras?: {
     linkedEntryDescription?: string | null;
     linkedTransferDescription?: string | null;
+    paymentMethodName?: string | null;
   },
 ): ReserveMovementDto {
   return {
@@ -143,6 +152,8 @@ function toReserveMovementDto(
     appliedExchangeRate: row.appliedExchangeRate,
     reversesMovementId: row.reversesMovementId ?? null,
     reversedByMovementId: row.reversedByMovementId ?? null,
+    paymentMethodId: row.paymentMethodId ?? null,
+    paymentMethodName: extras?.paymentMethodName ?? null,
     createdByUserId: row.createdByUserId,
     createdAt: row.createdAt.toISOString(),
   };
@@ -354,6 +365,7 @@ export class ReserveService {
       movementDate: string;
       sourceAccountId?: string;
       targetAccountId?: string;
+      paymentMethodId?: string | null;
       exchangeRate?: string;
       isCustomRate?: boolean;
       notes?: string | null;
@@ -371,12 +383,20 @@ export class ReserveService {
       );
     }
 
+    if (input.mode === "VIRTUAL" && input.paymentMethodId) {
+      throw new DomainInvariantError(
+        "Aportes virtuais não utilizam forma de pagamento bancária.",
+        "PAYMENT_METHOD_ACCOUNT_MISMATCH",
+      );
+    }
+
     const reserveCurrency = reserve.currencyCode.trim();
     Money.fromMinor(input.amountMinor, reserveCurrency);
 
     let linkedTransferId: string | null = null;
     let appliedExchangeRate = "1.00000000";
     let transferDto: TransferDto | null = null;
+    let resolvedPaymentMethodId: string | null = null;
 
     if (input.mode === "TRANSFER") {
       const targetAccountId = input.targetAccountId ?? reserve.linkedAccountId;
@@ -474,9 +494,17 @@ export class ReserveService {
         }
       }
 
+      const pm = await resolveValidPaymentMethodForAccountInTx(tx, {
+        contextId: sourceAcc.contextId,
+        accountId: sourceAcc.id,
+        paymentMethodId: input.paymentMethodId ?? null,
+      });
+      resolvedPaymentMethodId = pm?.id ?? null;
+
       const trRes = await this.ledgerService.createTransferInTx(tx, {
         sourceAccountId: input.sourceAccountId,
         targetAccountId,
+        sourcePaymentMethodId: resolvedPaymentMethodId,
         sourceAmountMinor,
         targetAmountMinor,
         exchangeRate: resolvedRate,
@@ -532,6 +560,7 @@ export class ReserveService {
         reserveScheduleId: input.scheduleId ?? null,
         scheduleOccurrenceKey: input.scheduleOccurrenceKey ?? null,
         appliedExchangeRate,
+        paymentMethodId: resolvedPaymentMethodId,
         createdByUserId: tx.userId,
       })
       .returning();
@@ -549,6 +578,8 @@ export class ReserveService {
       optionalTransfer?: {
         sourceAccountId: string;
         targetAccountId: string;
+        sourcePaymentMethodId?: string | null;
+        destinationPaymentMethodId?: string | null;
         exchangeRate?: string;
         isCustomRate?: boolean;
       };
@@ -578,6 +609,7 @@ export class ReserveService {
     let linkedTransferId: string | null = null;
     let appliedExchangeRate = "1.00000000";
     let transferDto: TransferDto | null = null;
+    let resolvedPaymentMethodId: string | null = null;
 
     if (input.optionalTransfer) {
       const sourceAccRows = await tx.db
@@ -615,6 +647,10 @@ export class ReserveService {
       const trRes = await this.ledgerService.createTransferInTx(tx, {
         sourceAccountId: input.optionalTransfer.sourceAccountId,
         targetAccountId: input.optionalTransfer.targetAccountId,
+        sourcePaymentMethodId: input.optionalTransfer.sourcePaymentMethodId ??
+          null,
+        destinationPaymentMethodId:
+          input.optionalTransfer.destinationPaymentMethodId ?? null,
         sourceAmountMinor: Number(input.amountMinor),
         exchangeRate: input.optionalTransfer.exchangeRate,
         isCustomRate: input.optionalTransfer.isCustomRate ?? false,
@@ -625,6 +661,9 @@ export class ReserveService {
       linkedTransferId = trRes.transfer.id;
       appliedExchangeRate = trRes.transfer.appliedExchangeRate;
       transferDto = trRes.transfer;
+      resolvedPaymentMethodId = trRes.transfer.destinationPaymentMethodId ??
+        trRes.transfer.sourcePaymentMethodId ??
+        null;
     }
 
     const [createdMovement] = await tx.db
@@ -642,6 +681,7 @@ export class ReserveService {
         notes: input.notes ?? null,
         linkedTransferId,
         appliedExchangeRate,
+        paymentMethodId: resolvedPaymentMethodId,
         createdByUserId: tx.userId,
       })
       .returning();
@@ -914,15 +954,29 @@ export class ReserveService {
         );
       }
 
-      if (
-        input.linkedAccountId !== undefined &&
-        input.linkedAccountId !== null
-      ) {
+      const nextCurrencyCode = input.currencyCode
+        ? CurrencyRegistry.get(input.currencyCode).code
+        : reserve.currencyCode.trim();
+      const currencyChanged = nextCurrencyCode !== reserve.currencyCode.trim();
+      if (currencyChanged) {
+        const refs = await this.countReserveReferencesInTx(tx, reserveId);
+        if (refs.total > 0) {
+          throw new DomainInvariantError(
+            `Não é possível alterar a moeda da reserva "${reserve.name}" porque ela já possui ${refs.total} movimentação(ões) ou vínculo(s) (${refs.summary}).`,
+            "RESOURCE_HAS_MOVEMENTS",
+          );
+        }
+      }
+
+      const nextLinkedAccountId = input.linkedAccountId !== undefined
+        ? input.linkedAccountId
+        : reserve.linkedAccountId;
+      if (nextLinkedAccountId) {
         await this.validateLinkedAccountInTx(
           tx,
           reserve.contextId,
-          input.linkedAccountId,
-          reserve.currencyCode.trim(),
+          nextLinkedAccountId,
+          nextCurrencyCode,
         );
       }
 
@@ -933,6 +987,7 @@ export class ReserveService {
           ...(input.description !== undefined
             ? { description: input.description }
             : {}),
+          ...(currencyChanged ? { currencyCode: nextCurrencyCode } : {}),
           ...(input.linkedAccountId !== undefined
             ? { linkedAccountId: input.linkedAccountId }
             : {}),
@@ -987,6 +1042,77 @@ export class ReserveService {
       );
       return { reserve: dto, warnings };
     });
+  }
+
+  async deleteReserve(
+    organizationId: string,
+    userId: string,
+    reserveId: string,
+  ): Promise<DeleteReserveResponse> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const reserve = await this.findReserveOrAuditAnomaly(tx, reserveId, true);
+      await this.authz.requireContextPermission(
+        tx,
+        reserve.contextId,
+        "reserve:manage",
+      );
+
+      const refs = await this.countReserveReferencesInTx(tx, reserveId);
+      if (refs.total > 0) {
+        throw new DomainInvariantError(
+          `Não é possível excluir a reserva "${reserve.name}" porque ela possui ${refs.total} vínculo(s) ou movimentação(ões) (${refs.summary}). Cancele-a ou conclua-a em vez de excluir.`,
+          "RESOURCE_HAS_MOVEMENTS",
+        );
+      }
+
+      await tx.db
+        .delete(financialReserves)
+        .where(
+          and(
+            eq(financialReserves.id, reserveId),
+            eq(financialReserves.organizationId, tx.organizationId),
+          ),
+        );
+
+      await this.audit.log(tx, {
+        contextId: reserve.contextId,
+        action: "RESERVE_DELETED",
+        entityType: "financial_reserve",
+        entityId: reserveId,
+        beforeState: {
+          name: reserve.name,
+          currencyCode: reserve.currencyCode.trim(),
+          status: reserve.status,
+        },
+      });
+
+      return { deletedReserveId: reserveId };
+    });
+  }
+
+  private async countReserveReferencesInTx(
+    tx: TenantTransaction,
+    reserveId: string,
+  ): Promise<{ total: number; summary: string }> {
+    const res = await tx.db.execute(sql`
+      SELECT
+        (SELECT COUNT(*)::int FROM reserve_movements WHERE organization_id = ${tx.organizationId} AND reserve_id = ${reserveId}::uuid) AS movements,
+        (SELECT COUNT(*)::int FROM reserve_schedules WHERE organization_id = ${tx.organizationId} AND reserve_id = ${reserveId}::uuid) AS schedules,
+        (SELECT COUNT(*)::int FROM credit_card_payments WHERE organization_id = ${tx.organizationId} AND reserve_id = ${reserveId}::uuid) AS card_payments,
+        (SELECT COUNT(*)::int FROM annual_budget_items WHERE organization_id = ${tx.organizationId} AND reserve_id = ${reserveId}::uuid) AS budget_items
+    `);
+    const r = (res as unknown as Array<Record<string, number>>)[0] ?? {};
+    const movements = Number(r.movements ?? 0);
+    const schedules = Number(r.schedules ?? 0);
+    const cardPayments = Number(r.card_payments ?? 0);
+    const budgetItems = Number(r.budget_items ?? 0);
+    const total = movements + schedules + cardPayments + budgetItems;
+    const parts: string[] = [];
+    if (movements > 0) parts.push(`${movements} movimentação(ões)`);
+    if (schedules > 0) parts.push(`${schedules} cronograma(s)`);
+    if (cardPayments > 0) parts.push(`${cardPayments} pagamento(s) de fatura`);
+    if (budgetItems > 0) parts.push(`${budgetItems} item(ns) de orçamento`);
+    return { total, summary: parts.join(", ") };
   }
 
   async completeReserve(
@@ -1278,6 +1404,11 @@ export class ReserveService {
         }
       }
 
+      const pmNames = await loadPaymentMethodNamesByIdsInTx(
+        tx,
+        rows.map((r) => r.paymentMethodId),
+      );
+
       return {
         items: rows.map((r) =>
           toReserveMovementDto(r, {
@@ -1286,6 +1417,9 @@ export class ReserveService {
               : null,
             linkedTransferDescription: r.linkedTransferId
               ? (transferDescMap.get(r.linkedTransferId) ?? null)
+              : null,
+            paymentMethodName: r.paymentMethodId
+              ? (pmNames.get(r.paymentMethodId) ?? null)
               : null,
           })
         ),
@@ -1578,7 +1712,9 @@ export class ReserveService {
                   amountMode: "FIXED",
                   description: newExp.description,
                   currencyCode: reserve.currencyCode.trim(),
-                  plannedAmountMinor: totalSettlement,
+                  plannedAmountMinor: newExp.isUnplannedExtra
+                    ? 0
+                    : totalSettlement,
                   categoryId: newExp.categoryId,
                   subcategoryId: newExp.subcategoryId ?? null,
                   expectedAccountId: input.paymentAccountId,
@@ -1597,6 +1733,7 @@ export class ReserveService {
               targetEntryId,
               {
                 accountId: input.paymentAccountId,
+                paymentMethodId: input.paymentMethodId ?? null,
                 amountMinor: totalSettlement,
                 settlementDate: input.settlementDate,
                 mode: input.mode,
@@ -1619,6 +1756,7 @@ export class ReserveService {
                 notes: input.notes ?? null,
                 linkedEntryId: settled.entry.id,
                 linkedLedgerMovementId: settled.movement.id,
+                paymentMethodId: settled.movement.paymentMethodId ?? null,
                 appliedExchangeRate: settled.movement.appliedExchangeRate,
                 createdByUserId: tx.userId,
               })
@@ -1885,6 +2023,17 @@ export class ReserveService {
         }
       }
 
+      const validatedSuggestedPm =
+        await resolveOptionalExpectedPaymentMethodInTx(
+          tx,
+          {
+            contextId: reserve.contextId,
+            expectedAccountId: input.suggestedSourceAccountId ?? null,
+            expectedPaymentMethodId: input.suggestedSourcePaymentMethodId ??
+              null,
+          },
+        );
+
       const existing = await this.reserveRepo.findScheduleByReserveIdInTx(
         tx,
         reserve.id,
@@ -1903,6 +2052,7 @@ export class ReserveService {
         startDate: input.startDate,
         endDate: input.endDate ?? null,
         suggestedSourceAccountId: input.suggestedSourceAccountId ?? null,
+        suggestedSourcePaymentMethodId: validatedSuggestedPm?.id ?? null,
         defaultContributionMode: input.defaultContributionMode,
         status: "ACTIVE" as const,
         updatedAt: new Date(),
@@ -1948,6 +2098,128 @@ export class ReserveService {
 
       return toReserveScheduleDto(saved);
     });
+  }
+
+  async deleteSchedule(
+    organizationId: string,
+    userId: string,
+    scheduleId: string,
+  ): Promise<DeleteReserveScheduleResponse> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const rows = await tx.db
+        .select()
+        .from(reserveSchedules)
+        .where(
+          and(
+            eq(reserveSchedules.id, scheduleId),
+            eq(reserveSchedules.organizationId, tx.organizationId),
+          ),
+        )
+        .for("update");
+      const schedule = rows[0];
+      if (!schedule) {
+        await this.audit.recordSecurityEvent({
+          organizationId: tx.organizationId,
+          actorUserId: tx.userId,
+          action: "ANOMALOUS_RESOURCE_ACCESS",
+          entityType: "reserve_schedule",
+          entityId: scheduleId,
+        });
+        throw new ResourceNotFoundError(
+          "Cronograma de reserva não encontrado.",
+        );
+      }
+
+      await this.authz.requireContextPermission(
+        tx,
+        schedule.contextId,
+        "reserve:manage",
+      );
+
+      return await this.deleteLockedScheduleInTx(tx, schedule);
+    });
+  }
+
+  async deleteScheduleByReserve(
+    organizationId: string,
+    userId: string,
+    reserveId: string,
+  ): Promise<DeleteReserveScheduleResponse> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const reserve = await this.findReserveOrAuditAnomaly(tx, reserveId, true);
+      await this.authz.requireContextPermission(
+        tx,
+        reserve.contextId,
+        "reserve:manage",
+      );
+
+      const rows = await tx.db
+        .select()
+        .from(reserveSchedules)
+        .where(
+          and(
+            eq(reserveSchedules.organizationId, tx.organizationId),
+            eq(reserveSchedules.reserveId, reserve.id),
+          ),
+        )
+        .for("update");
+      const schedule = rows[0];
+      if (!schedule) {
+        throw new ResourceNotFoundError(
+          "Esta reserva não possui cronograma configurado.",
+        );
+      }
+
+      return await this.deleteLockedScheduleInTx(tx, schedule);
+    });
+  }
+
+  private async deleteLockedScheduleInTx(
+    tx: TenantTransaction,
+    schedule: typeof reserveSchedules.$inferSelect,
+  ): Promise<DeleteReserveScheduleResponse> {
+    const movCountRows = await tx.db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(reserveMovements)
+      .where(
+        and(
+          eq(reserveMovements.organizationId, tx.organizationId),
+          eq(reserveMovements.reserveScheduleId, schedule.id),
+        ),
+      );
+    const movCount = movCountRows[0]?.count ?? 0;
+    if (movCount > 0) {
+      throw new DomainInvariantError(
+        `Não é possível excluir este cronograma porque já existem ${movCount} aporte(s) confirmado(s) vinculado(s) a ele. Pause ou encerre o cronograma.`,
+        "RESOURCE_HAS_MOVEMENTS",
+      );
+    }
+
+    await tx.db
+      .delete(reserveSchedules)
+      .where(
+        and(
+          eq(reserveSchedules.id, schedule.id),
+          eq(reserveSchedules.organizationId, tx.organizationId),
+        ),
+      );
+
+    await this.audit.log(tx, {
+      contextId: schedule.contextId,
+      action: "RESERVE_SCHEDULE_DELETED",
+      entityType: "reserve_schedule",
+      entityId: schedule.id,
+      beforeState: {
+        reserveId: schedule.reserveId,
+        frequency: schedule.frequency,
+        plannedAmountMinor: Number(schedule.plannedAmountMinor),
+      },
+    });
+
+    return {
+      deletedScheduleId: schedule.id,
+      reserveId: schedule.reserveId,
+    };
   }
 
   async updateScheduleStatus(
@@ -2125,6 +2397,8 @@ export class ReserveService {
             reserveName: reserve.name,
             linkedAccountId: reserve.linkedAccountId ?? null,
             suggestedSourceAccountId: sched.suggestedSourceAccountId ?? null,
+            suggestedSourcePaymentMethodId:
+              sched.suggestedSourcePaymentMethodId ?? null,
             defaultContributionMode: sched
               .defaultContributionMode as ReserveContributionMode,
             occurrenceKey: slot.occurrenceKey,
@@ -2240,16 +2514,27 @@ export class ReserveService {
                 .where(eq(reserveSchedules.id, schedule.id));
             }
 
+            const resolvedMode = input.mode ??
+              (schedule.defaultContributionMode as ReserveContributionMode);
+            const resolvedSourceAccId = input.sourceAccountId ??
+              schedule.suggestedSourceAccountId ?? undefined;
+            const resolvedPmId = resolvedMode === "TRANSFER"
+              ? (input.paymentMethodId !== undefined
+                ? input.paymentMethodId
+                : (resolvedSourceAccId === schedule.suggestedSourceAccountId
+                  ? schedule.suggestedSourcePaymentMethodId ?? undefined
+                  : undefined))
+              : undefined;
+
             const executed = await this.executeContributionInTx(tx, reserve, {
-              mode: input.mode ??
-                (schedule.defaultContributionMode as ReserveContributionMode),
+              mode: resolvedMode,
               amountMinor: input.amountMinor ??
                 Number(schedule.plannedAmountMinor),
               movementDate: input.movementDate,
-              sourceAccountId: input.sourceAccountId ??
-                schedule.suggestedSourceAccountId ?? undefined,
+              sourceAccountId: resolvedSourceAccId,
               targetAccountId: input.targetAccountId ??
                 reserve.linkedAccountId ?? undefined,
+              paymentMethodId: resolvedPmId,
               notes: input.notes ??
                 `Aporte programado (${input.occurrenceKey})`,
               scheduleId: schedule.id,

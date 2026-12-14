@@ -14,12 +14,16 @@ import type {
   FinancialContextDto,
   FinancialWarning,
 } from "@finance/contracts";
-import type { CategoryViewDto } from "@/shared/api/services.ts";
+import type {
+  AccountPaymentMethodDto,
+  CategoryViewDto,
+} from "@/shared/api/services.ts";
 import { sessionState } from "@/shared/api/httpClient.ts";
 import {
   contextsApi,
   currencyApi,
   ledgerApi,
+  paymentMethodsApi,
 } from "@/shared/api/services.ts";
 import { useAuth } from "./AuthProvider.tsx";
 
@@ -29,6 +33,7 @@ export interface QuickEntryPrefill {
   tab?: "EXPENSE" | "INCOME" | "TRANSFER";
   contextId?: string;
   accountId?: string;
+  paymentMethodId?: string;
   amountMinor?: number;
   currencyCode?: string;
   targetAmountMinor?: number;
@@ -60,6 +65,23 @@ interface FinanceWorkspaceContextValue {
   upsertAccountInContext: (
     contextId: string,
     account: FinancialAccountDto,
+  ) => void;
+  paymentMethodsByAccount: Record<string, AccountPaymentMethodDto[]>;
+  loadAccountPaymentMethods: (
+    accountId: string,
+    force?: boolean,
+  ) => Promise<AccountPaymentMethodDto[]>;
+  upsertPaymentMethodInAccount: (
+    accountId: string,
+    method: AccountPaymentMethodDto,
+  ) => void;
+  removePaymentMethodInAccount: (
+    accountId: string,
+    paymentMethodId: string,
+  ) => void;
+  setPaymentMethodsForAccount: (
+    accountId: string,
+    methods: AccountPaymentMethodDto[],
   ) => void;
   categoriesByContext: Record<string, CategoryViewDto[]>;
   activeContextCategories: CategoryViewDto[];
@@ -101,6 +123,11 @@ export function FinanceWorkspaceProvider(
     Record<string, FinancialAccountDto[]>
   >({});
   const [accountsLoadError, setAccountsLoadError] = useState(false);
+  const [paymentMethodsByAccount, setPaymentMethodsByAccount] = useState<
+    Record<string, AccountPaymentMethodDto[]>
+  >({});
+  const paymentMethodsRef = useRef(paymentMethodsByAccount);
+  paymentMethodsRef.current = paymentMethodsByAccount;
   const [categoriesByContext, setCategoriesByContext] = useState<
     Record<string, CategoryViewDto[]>
   >({});
@@ -187,6 +214,83 @@ export function FinanceWorkspaceProvider(
       });
     },
     [],
+  );
+
+  const setPaymentMethodsForAccount = useCallback(
+    (accountId: string, methods: AccountPaymentMethodDto[]) => {
+      const sorted = [...methods].sort((a, b) => {
+        const orderDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+        if (orderDiff !== 0) return orderDiff;
+        return a.name.localeCompare(b.name, "pt-BR");
+      });
+      setPaymentMethodsByAccount((prev) => ({
+        ...prev,
+        [accountId]: sorted,
+      }));
+    },
+    [],
+  );
+
+  const upsertPaymentMethodInAccount = useCallback(
+    (accountId: string, method: AccountPaymentMethodDto) => {
+      setPaymentMethodsByAccount((prev) => {
+        const current = prev[accountId] ?? [];
+        const normalized = current.map((item) =>
+          method.isDefault && item.id !== method.id
+            ? { ...item, isDefault: false }
+            : item
+        );
+        const existingIdx = normalized.findIndex((m) => m.id === method.id);
+        const nextList = existingIdx >= 0
+          ? normalized.map((m, i) => (i === existingIdx ? method : m))
+          : [...normalized, method];
+        nextList.sort((a, b) => {
+          const orderDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+          if (orderDiff !== 0) return orderDiff;
+          return a.name.localeCompare(b.name, "pt-BR");
+        });
+        return {
+          ...prev,
+          [accountId]: nextList,
+        };
+      });
+    },
+    [],
+  );
+
+  const removePaymentMethodInAccount = useCallback(
+    (accountId: string, paymentMethodId: string) => {
+      setPaymentMethodsByAccount((prev) => {
+        const current = prev[accountId];
+        if (!current) return prev;
+        return {
+          ...prev,
+          [accountId]: current.filter((m) => m.id !== paymentMethodId),
+        };
+      });
+    },
+    [],
+  );
+
+  const loadAccountPaymentMethods = useCallback(
+    async (accountId: string, force = false): Promise<AccountPaymentMethodDto[]> => {
+      if (!accountId) return [];
+      const cached = paymentMethodsRef.current[accountId];
+      if (!force && cached !== undefined) {
+        return cached;
+      }
+      try {
+        const res = await paymentMethodsApi.list(accountId, {
+          includeInactive: true,
+        });
+        const list = Array.isArray(res?.data) ? res.data : [];
+        setPaymentMethodsForAccount(accountId, list);
+        return list;
+      } catch {
+        return cached ?? [];
+      }
+    },
+    [setPaymentMethodsForAccount],
   );
 
   const upsertCategoryInContext = useCallback(
@@ -300,6 +404,38 @@ export function FinanceWorkspaceProvider(
         return next;
       });
       setCategoriesByContext(Object.fromEntries(catEntries));
+
+      const flatAccounts = accEntries.flatMap(([, data]) => data ?? []);
+      if (flatAccounts.length > 0) {
+        const pmResults = await Promise.all(
+          flatAccounts.map(async (acc) => {
+            try {
+              const res = await paymentMethodsApi.list(acc.id, {
+                includeInactive: true,
+              });
+              return [
+                acc.id,
+                Array.isArray(res?.data) ? res.data : null,
+              ] as const;
+            } catch {
+              return [acc.id, null] as const;
+            }
+          }),
+        );
+        setPaymentMethodsByAccount((prev) => {
+          const next: Record<string, AccountPaymentMethodDto[]> = { ...prev };
+          for (const [accId, list] of pmResults) {
+            if (list !== null) {
+              next[accId] = [...list].sort((a, b) => {
+                const orderDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+                if (orderDiff !== 0) return orderDiff;
+                return a.name.localeCompare(b.name, "pt-BR");
+              });
+            }
+          }
+          return next;
+        });
+      }
     } catch {
       setAccountsLoadError(true);
     } finally {
@@ -411,6 +547,11 @@ export function FinanceWorkspaceProvider(
       activeContextAccounts,
       allOrgAccounts,
       upsertAccountInContext,
+      paymentMethodsByAccount,
+      loadAccountPaymentMethods,
+      upsertPaymentMethodInAccount,
+      removePaymentMethodInAccount,
+      setPaymentMethodsForAccount,
       categoriesByContext,
       activeContextCategories,
       upsertCategoryInContext,
@@ -441,6 +582,11 @@ export function FinanceWorkspaceProvider(
       activeContextAccounts,
       allOrgAccounts,
       upsertAccountInContext,
+      paymentMethodsByAccount,
+      loadAccountPaymentMethods,
+      upsertPaymentMethodInAccount,
+      removePaymentMethodInAccount,
+      setPaymentMethodsForAccount,
       categoriesByContext,
       activeContextCategories,
       upsertCategoryInContext,
@@ -468,6 +614,10 @@ export function FinanceWorkspaceProvider(
       {children}
     </FinanceWorkspaceContext.Provider>
   );
+}
+
+export function useOptionalFinanceWorkspace(): FinanceWorkspaceContextValue | null {
+  return useContext(FinanceWorkspaceContext);
 }
 
 export function useFinanceWorkspace(): FinanceWorkspaceContextValue {

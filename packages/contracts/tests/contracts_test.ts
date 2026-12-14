@@ -1,6 +1,7 @@
 import { assertEquals, assertThrows } from "@std/assert";
 import { z } from "zod";
 import {
+  AccountPaymentMethodDtoSchema,
   ApiErrorResponseSchema,
   CategoryColorTokenSchema,
   CategoryDtoSchema,
@@ -15,9 +16,13 @@ import {
   CreateRecurrenceRequestSchema,
   createSuccessEnvelopeSchema,
   CreateTransferRequestSchema,
+  DEFAULT_PAYMENT_METHODS_BY_ACCOUNT_TYPE,
   FinancialEntryDtoSchema,
   ListCategoriesQuerySchema,
+  ListEntriesQuerySchema,
   MergeCategoryRequestSchema,
+  NewExpenseFromReserveInputSchema,
+  parseEntryStatusFilter,
   PERMISSION_CODES,
   PreviewIndexedExpenseRequestSchema,
   RegisterRequestSchema,
@@ -25,7 +30,10 @@ import {
   ReparentCategoryRequestSchema,
   ROLE_PERMISSION_TEMPLATES,
   SettleEntryRequestSchema,
+  UpdateCardPurchaseRequestSchema,
   UpdateCategoryRequestSchema,
+  UpdateCommitmentRequestSchema,
+  UpdateEntryRequestSchema,
 } from "../src/index.ts";
 
 const VALID_UUID_1 = "01937b50-1111-7000-8000-000000000001";
@@ -383,4 +391,184 @@ Deno.test("TASK-010 FinancialEntryDtoSchema supports optional lastSettledAccount
     VALID_UUID_2,
     VALID_UUID_1,
   ]);
+});
+
+Deno.test("TASK-011 payment method presets, optional entry description, and autonomy schemas", () => {
+  assertEquals(DEFAULT_PAYMENT_METHODS_BY_ACCOUNT_TYPE.CHECKING.length, 5);
+  assertEquals(DEFAULT_PAYMENT_METHODS_BY_ACCOUNT_TYPE.CASH.length, 1);
+  assertEquals(
+    DEFAULT_PAYMENT_METHODS_BY_ACCOUNT_TYPE.CASH[0].methodKind,
+    "CASH",
+  );
+
+  // CreateEntryRequest allows omitted/null/empty description and expectedPaymentMethodId
+  const noDescEntry = CreateEntryRequestSchema.parse({
+    entryKind: "EXPENSE",
+    plannedAmountMinor: 5000,
+    currencyCode: "BRL",
+    categoryId: VALID_UUID_1,
+    expectedAccountId: VALID_UUID_1,
+    expectedPaymentMethodId: VALID_UUID_2,
+    competenceDate: "2026-12-10",
+    dueDate: "2026-12-15",
+  });
+  assertEquals(noDescEntry.description, undefined);
+  assertEquals(noDescEntry.expectedPaymentMethodId, VALID_UUID_2);
+
+  const nullDescUpdate = UpdateEntryRequestSchema.parse({
+    entryKind: "INCOME",
+    currencyCode: "USD",
+    description: null,
+    autoDeriveDescription: true,
+  });
+  assertEquals(nullDescUpdate.entryKind, "INCOME");
+  assertEquals(nullDescUpdate.autoDeriveDescription, true);
+
+  const reserveExp = NewExpenseFromReserveInputSchema.parse({
+    categoryId: VALID_UUID_1,
+    competenceDate: "2026-12-10",
+    dueDate: "2026-12-10",
+  });
+  assertEquals(reserveExp.description, undefined);
+
+  const pmDto = AccountPaymentMethodDtoSchema.parse({
+    id: VALID_UUID_1,
+    organizationId: VALID_UUID_1,
+    contextId: VALID_UUID_1,
+    accountId: VALID_UUID_2,
+    code: "PIX",
+    name: "PIX",
+    methodKind: "PIX",
+    isDefault: true,
+    isActive: true,
+    sortOrder: 10,
+    usageCount: 3,
+    createdAt: "2026-12-14T10:00:00.000Z",
+    updatedAt: "2026-12-14T10:00:00.000Z",
+  });
+  assertEquals(pmDto.usageCount, 3);
+
+  const updPurchase = UpdateCardPurchaseRequestSchema.parse({
+    originalAmountMinor: 15000,
+    notes: "Ajuste",
+  });
+  assertEquals(updPurchase.originalAmountMinor, 15000);
+
+  const updCommit = UpdateCommitmentRequestSchema.parse({
+    name: "Financiamento Atualizado",
+    installmentsCount: 12,
+  });
+  assertEquals(updCommit.installmentsCount, 12);
+
+  const errParsed = ApiErrorResponseSchema.parse({
+    error: {
+      code: "PAYMENT_METHOD_ACCOUNT_MISMATCH",
+      message: "Forma de pagamento não pertence à conta.",
+      status: 422,
+      requestId: "req_11",
+    },
+  });
+  assertEquals(errParsed.error.code, "PAYMENT_METHOD_ACCOUNT_MISMATCH");
+});
+
+Deno.test("TASK-012 matchPendingEntryId, isUnplannedExtra and multi-status ListEntriesQuery schemas", () => {
+  // Valid matchPendingEntryId
+  const matchReq = CreateEntryRequestSchema.parse({
+    entryKind: "EXPENSE",
+    currencyCode: "BRL",
+    categoryId: VALID_UUID_1,
+    competenceDate: "2026-12-10",
+    dueDate: "2026-12-10",
+    matchPendingEntryId: VALID_UUID_2,
+    settlementMode: "PARTIAL",
+    immediateSettlement: {
+      accountId: VALID_UUID_1,
+      settledAmountMinor: 15000,
+      settlementDate: "2026-12-10",
+    },
+  });
+  assertEquals(matchReq.matchPendingEntryId, VALID_UUID_2);
+  assertEquals(matchReq.settlementMode, "PARTIAL");
+
+  // Valid isUnplannedExtra
+  const extraReq = CreateEntryRequestSchema.parse({
+    entryKind: "EXPENSE",
+    currencyCode: "BRL",
+    categoryId: VALID_UUID_1,
+    competenceDate: "2026-12-10",
+    dueDate: "2026-12-10",
+    isUnplannedExtra: true,
+    immediateSettlement: {
+      accountId: VALID_UUID_1,
+      settledAmountMinor: 10000,
+      settlementDate: "2026-12-10",
+    },
+  });
+  assertEquals(extraReq.isUnplannedExtra, true);
+
+  // Mutual exclusion
+  assertThrows(() =>
+    CreateEntryRequestSchema.parse({
+      entryKind: "EXPENSE",
+      currencyCode: "BRL",
+      categoryId: VALID_UUID_1,
+      competenceDate: "2026-12-10",
+      dueDate: "2026-12-10",
+      isUnplannedExtra: true,
+      matchPendingEntryId: VALID_UUID_2,
+      immediateSettlement: {
+        accountId: VALID_UUID_1,
+        settledAmountMinor: 10000,
+        settlementDate: "2026-12-10",
+      },
+    })
+  );
+
+  // isUnplannedExtra without immediateSettlement fails
+  assertThrows(() =>
+    CreateEntryRequestSchema.parse({
+      entryKind: "EXPENSE",
+      currencyCode: "BRL",
+      categoryId: VALID_UUID_1,
+      competenceDate: "2026-12-10",
+      dueDate: "2026-12-10",
+      isUnplannedExtra: true,
+    })
+  );
+
+  // matchPendingEntryId without immediateSettlement fails
+  assertThrows(() =>
+    CreateEntryRequestSchema.parse({
+      entryKind: "EXPENSE",
+      currencyCode: "BRL",
+      categoryId: VALID_UUID_1,
+      competenceDate: "2026-12-10",
+      dueDate: "2026-12-10",
+      matchPendingEntryId: VALID_UUID_2,
+    })
+  );
+
+  // ListEntriesQuerySchema supports CSV statuses + subcategoryId
+  const listQ = ListEntriesQuerySchema.parse({
+    subcategoryId: VALID_UUID_2,
+    status: "PLANNED,PENDING,PARTIALLY_SETTLED,OVERDUE",
+  });
+  assertEquals(listQ.subcategoryId, VALID_UUID_2);
+  assertEquals(parseEntryStatusFilter(listQ.status), [
+    "PLANNED",
+    "PENDING",
+    "PARTIALLY_SETTLED",
+    "OVERDUE",
+  ]);
+  assertThrows(() =>
+    ListEntriesQuerySchema.parse({ status: "PLANNED,INVALID_STATUS" })
+  );
+
+  const reserveExtra = NewExpenseFromReserveInputSchema.parse({
+    categoryId: VALID_UUID_1,
+    competenceDate: "2026-12-10",
+    dueDate: "2026-12-10",
+    isUnplannedExtra: true,
+  });
+  assertEquals(reserveExtra.isUnplannedExtra, true);
 });

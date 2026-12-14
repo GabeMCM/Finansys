@@ -73,7 +73,7 @@ DO $$
 DECLARE
   v_bypass BOOLEAN;
   v_super BOOLEAN;
-  v_expected_count INT := 34;
+  v_expected_count INT := 35;
   v_enforced_count INT;
   v_missing_rls INT;
   v_tbl TEXT;
@@ -105,7 +105,7 @@ BEGIN
       'credit_cards', 'credit_card_invoices', 'credit_card_purchases',
       'credit_card_invoice_items', 'credit_card_payments',
       'cost_centers', 'password_reset_tokens', 'user_recovery_codes',
-      'indexed_expense_divergences'
+      'indexed_expense_divergences', 'account_payment_methods'
     );
 
   IF v_missing_rls > 0 OR v_enforced_count <> v_expected_count THEN
@@ -115,7 +115,8 @@ BEGIN
   FOREACH v_tbl IN ARRAY ARRAY[
     'organizations', 'users', 'financial_contexts', 'financial_entries',
     'ledger_movements', 'financial_reserves', 'credit_cards', 'cost_centers',
-    'user_recovery_codes', 'audit_logs', 'indexed_expense_divergences'
+    'user_recovery_codes', 'audit_logs', 'indexed_expense_divergences',
+    'account_payment_methods'
   ] LOOP
     IF NOT has_table_privilege('finance_app', v_tbl, 'SELECT') THEN
       RAISE EXCEPTION 'FALHA DE PERMISSÃO: finance_app sem privilégio SELECT em % após restore!', v_tbl;

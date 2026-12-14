@@ -7,6 +7,7 @@ import {
   Pencil,
   Plus,
   Receipt,
+  Trash2,
   Unlock,
 } from "lucide-react";
 import type {
@@ -31,6 +32,7 @@ import {
 import { Button } from "@/shared/ui/Button.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
+import { SafeDeleteConfirmModal } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
 import { ContextRequiredNotice } from "@/features/planning/ContextRequiredNotice.tsx";
 import { CardDrawer } from "./CardDrawer.tsx";
 import {
@@ -73,6 +75,7 @@ export function CreditCardsPage() {
     invoice: CreditCardInvoiceSummaryDto;
   } | null>(null);
   const [cancelTarget, setCancelTarget] = useState<CreditCardDto | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<CreditCardDto | null>(null);
   const [statusBusyId, setStatusBusyId] = useState<string | null>(null);
 
   const loadCards = useCallback(async () => {
@@ -663,6 +666,20 @@ export function CreditCardsPage() {
                           Cancelar
                         </Button>
                       )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`Excluir cartão ${card.name}`}
+                        iconLeft={
+                          <Trash2
+                            className="w-3.5 h-3.5 text-[var(--semantic-expense)]"
+                            aria-hidden="true"
+                          />
+                        }
+                        onClick={() => setDeleteTarget(card)}
+                      >
+                        Excluir
+                      </Button>
                     </div>
                   )}
                 </div>
@@ -689,6 +706,7 @@ export function CreditCardsPage() {
           notifyDataChanged();
           void loadCards();
         }}
+        onRequestDelete={(card) => setDeleteTarget(card)}
       />
 
       {/* Drawer Rápido de Compra no Cartão */}
@@ -750,6 +768,75 @@ export function CreditCardsPage() {
           pagamento até quitação total.
         </p>
       </Modal>
+
+      {/* Exclusão definitiva de cartão sem vínculos */}
+      <SafeDeleteConfirmModal
+        open={Boolean(deleteTarget)}
+        entityLabel="cartão de crédito"
+        itemName={deleteTarget?.name ?? ""}
+        itemSummary={
+          deleteTarget
+            ? `Limite de ${formatMinor(deleteTarget.creditLimitMinor, deleteTarget.currencyCode)}`
+            : undefined
+        }
+        blockedReason={
+          deleteTarget &&
+          (deleteTarget.usedLimitMinor !== 0 ||
+            (deleteTarget.currentInvoiceSummary &&
+              (deleteTarget.currentInvoiceSummary.totalAmountMinor > 0 ||
+                deleteTarget.currentInvoiceSummary.paidAmountMinor > 0 ||
+                deleteTarget.currentInvoiceSummary.status !== "OPEN")))
+            ? "Este cartão já possui compras ou faturas movimentadas vinculadas."
+            : null
+        }
+        alternatives={
+          deleteTarget
+            ? [
+                ...(deleteTarget.status === "ACTIVE"
+                  ? [
+                      {
+                        label: "Bloquear cartão",
+                        variant: "secondary" as const,
+                        onClick: () => {
+                          const target = deleteTarget;
+                          setDeleteTarget(null);
+                          void handleToggleBlock(target);
+                        },
+                      },
+                    ]
+                  : []),
+                ...(deleteTarget.status !== "CANCELLED"
+                  ? [
+                      {
+                        label: "Cancelar cartão",
+                        variant: "secondary" as const,
+                        onClick: () => {
+                          const target = deleteTarget;
+                          setDeleteTarget(null);
+                          setCancelTarget(target);
+                        },
+                      },
+                    ]
+                  : []),
+              ]
+            : []
+        }
+        onClose={() => setDeleteTarget(null)}
+        onConfirmDelete={async () => {
+          if (!deleteTarget) return;
+          const deletedName = deleteTarget.name;
+          await cardsApi.deleteCard(deleteTarget.id);
+          pushToast({
+            tone: "success",
+            title: "Cartão excluído",
+            message: `O cartão "${deletedName}" foi excluído definitivamente.`,
+          });
+          setDeleteTarget(null);
+          void refreshWorkspace();
+          notifyDataChanged();
+          void loadCards();
+        }}
+      />
     </div>
   );
 }

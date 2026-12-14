@@ -7,10 +7,12 @@ import {
   ChevronRight,
   LayoutGrid,
   List,
+  Pencil,
   PiggyBank,
   Plus,
   Search,
   SkipForward,
+  Trash2,
 } from "lucide-react";
 import type {
   ContextFourBalancesSummaryDto,
@@ -33,6 +35,7 @@ import { ContextDot, ToneBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
 import { FourBalanceStrip } from "@/shared/ui/FourBalanceStrip.tsx";
+import { SafeDeleteConfirmModal } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
 import { ContextRequiredNotice } from "@/features/planning/ContextRequiredNotice.tsx";
 import { formatYearMonthPT } from "@/features/planning/planningLabels.ts";
 import { ReserveClosingModal } from "./ReserveClosingModal.tsx";
@@ -104,6 +107,7 @@ export function ReservesPage() {
     reserve: ReserveDto;
     mode: "complete" | "cancel";
   } | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ReserveDto | null>(null);
 
   const loadData = useCallback(async () => {
     if (!activeContext) return;
@@ -696,6 +700,31 @@ export function ReservesPage() {
                       </Button>
                     </>
                   )}
+                  {canManage && (
+                    <>
+                      <button
+                        type="button"
+                        aria-label={`Editar reserva ${res.name}`}
+                        title="Editar reserva"
+                        onClick={() => {
+                          setEditingReserve(res);
+                          setDrawerOpen(true);
+                        }}
+                        className="p-1.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                      >
+                        <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Excluir reserva ${res.name}`}
+                        title="Excluir reserva definitivamente"
+                        onClick={() => setDeleteTarget(res)}
+                        className="p-1.5 text-[var(--text-muted)] hover:text-[var(--semantic-expense)] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => setDetailTarget(res)}
@@ -856,6 +885,22 @@ export function ReservesPage() {
                         >
                           Detalhes
                         </Button>
+                        {canManage && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label={`Excluir reserva ${res.name}`}
+                            iconLeft={
+                              <Trash2
+                                className="w-3.5 h-3.5 text-[var(--semantic-expense)]"
+                                aria-hidden="true"
+                              />
+                            }
+                            onClick={() => setDeleteTarget(res)}
+                          >
+                            Excluir
+                          </Button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -880,6 +925,7 @@ export function ReservesPage() {
         currencies={currencies}
         editingReserve={editingReserve}
         onSuccess={handleAfterMutation}
+        onRequestDelete={(r) => setDeleteTarget(r)}
       />
 
       <ReserveContributionDrawer
@@ -917,6 +963,7 @@ export function ReservesPage() {
           setDrawerOpen(true);
         }}
         onOpenClosing={(r, mode) => setClosingTarget({ reserve: r, mode })}
+        onRequestDelete={(r) => setDeleteTarget(r)}
       />
 
       <ReserveClosingModal
@@ -927,6 +974,66 @@ export function ReservesPage() {
         onClose={() => setClosingTarget(null)}
         onSuccess={() => {
           setDetailTarget(null);
+          handleAfterMutation();
+        }}
+      />
+
+      <SafeDeleteConfirmModal
+        open={Boolean(deleteTarget)}
+        entityLabel="reserva financeira"
+        itemName={deleteTarget?.name ?? ""}
+        itemSummary={
+          deleteTarget
+            ? `Saldo acumulado: ${formatMinor(deleteTarget.accumulatedBalanceMinor, deleteTarget.currencyCode)}`
+            : undefined
+        }
+        blockedReason={
+          deleteTarget && deleteTarget.accumulatedBalanceMinor > 0
+            ? "Esta reserva possui saldo acumulado ou histórico de movimentações vinculadas."
+            : null
+        }
+        alternatives={
+          deleteTarget && deleteTarget.status === "ACTIVE"
+            ? [
+                ...(deleteTarget.accumulatedBalanceMinor > 0
+                  ? [
+                      {
+                        label: "Retirar / utilizar saldo",
+                        variant: "secondary" as const,
+                        onClick: () => {
+                          const target = deleteTarget;
+                          setDeleteTarget(null);
+                          setRedeemTarget({ reserve: target, tab: "FREE" });
+                        },
+                      },
+                    ]
+                  : []),
+                {
+                  label: "Cancelar / encerrar reserva",
+                  variant: "secondary" as const,
+                  onClick: () => {
+                    const target = deleteTarget;
+                    setDeleteTarget(null);
+                    setClosingTarget({ reserve: target, mode: "cancel" });
+                  },
+                },
+              ]
+            : []
+        }
+        onClose={() => setDeleteTarget(null)}
+        onConfirmDelete={async () => {
+          if (!deleteTarget) return;
+          const deletedName = deleteTarget.name;
+          await reservesApi.deleteReserve(deleteTarget.id);
+          pushToast({
+            tone: "success",
+            title: "Reserva excluída",
+            message: `A reserva "${deletedName}" foi excluída definitivamente.`,
+          });
+          if (detailTarget?.id === deleteTarget.id) {
+            setDetailTarget(null);
+          }
+          setDeleteTarget(null);
           handleAfterMutation();
         }}
       />

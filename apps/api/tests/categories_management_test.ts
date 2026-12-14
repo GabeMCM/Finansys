@@ -1598,6 +1598,8 @@ Deno.test({
             "SYSTEM_CATEGORY_IMMUTABLE",
           );
 
+          // ADR-038 (TASK-011): renaming systemCode categories is permitted, while
+          // deleting, disabling, changing nature/DRE, reparenting, or merging remains blocked.
           const renameSys = await callApi(
             app,
             `/api/v1/contexts/${pessoalCtxId}/categories/${sysCardCat.id}`,
@@ -1605,12 +1607,28 @@ Deno.test({
               method: "PATCH",
               token: carlaToken,
               orgId: alfaOrgId,
-              body: { name: "Outro Nome" },
+              body: { name: "Encargos de Cartão (Custom)" },
             },
           );
-          assertEquals(renameSys.status, 422);
+          assertEquals(renameSys.status, 200);
           assertEquals(
-            (renameSys.json.error as Record<string, string>).code,
+            (renameSys.json.data as { name: string }).name,
+            "Encargos de Cartão (Custom)",
+          );
+
+          const natureSys = await callApi(
+            app,
+            `/api/v1/contexts/${pessoalCtxId}/categories/${sysCardCat.id}`,
+            {
+              method: "PATCH",
+              token: carlaToken,
+              orgId: alfaOrgId,
+              body: { nature: "INCOME" },
+            },
+          );
+          assertEquals(natureSys.status, 422);
+          assertEquals(
+            (natureSys.json.error as Record<string, string>).code,
             "SYSTEM_CATEGORY_IMMUTABLE",
           );
 

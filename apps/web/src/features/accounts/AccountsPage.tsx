@@ -1,24 +1,44 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { Archive, Landmark, Lock, Plus, Scale } from "lucide-react";
+import {
+  Archive,
+  CreditCard,
+  Landmark,
+  Lock,
+  Plus,
+  Scale,
+  Sparkles,
+  Star,
+  Trash2,
+} from "lucide-react";
 import { CurrencyRegistry } from "@finance/money";
 import type { AccountType, FinancialAccountDto } from "@finance/contracts";
 import { useAuth } from "@/app/providers/AuthProvider.tsx";
 import { useFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
 import { useRouter } from "@/app/router.tsx";
-import { ledgerApi } from "@/shared/api/services.ts";
+import { PaymentMethodsDrawer } from "@/features/accounts/PaymentMethodsDrawer.tsx";
+import { ledgerApi, paymentMethodsApi } from "@/shared/api/services.ts";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import {
   formatCivilDateBR,
   formatMinor,
   todayCivilDate,
 } from "@/shared/money/moneyFormatters.ts";
+import {
+  getSuggestedPaymentMethodsForAccountType,
+  PAYMENT_METHOD_KIND_OPTIONS,
+  type PaymentMethodKind,
+} from "@/shared/paymentMethods/paymentMethodPresets.ts";
 import { ContextDot, ToneBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
 import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
+import {
+  ProtectedFieldNotice,
+  SafeDeleteConfirmModal,
+} from "@/shared/ui/SafeDeleteConfirmModal.tsx";
 
 const SUPPORTED_CURRENCIES = CurrencyRegistry.list(true);
 
@@ -45,6 +65,9 @@ export function AccountsPage() {
     activeContext,
     warnings,
     currencies,
+    paymentMethodsByAccount,
+    setPaymentMethodsForAccount,
+    loadAccountPaymentMethods,
     dataRevision,
     refreshWorkspace,
     notifyDataChanged,
@@ -61,6 +84,12 @@ export function AccountsPage() {
   const [editingAccount, setEditingAccount] = useState<
     FinancialAccountDto | null
   >(null);
+  const [editingHasMovements, setEditingHasMovements] = useState(false);
+
+  const [pmDrawerAccount, setPmDrawerAccount] =
+    useState<FinancialAccountDto | null>(null);
+  const [deleteTarget, setDeleteTarget] =
+    useState<FinancialAccountDto | null>(null);
 
   // Form states
   const [name, setName] = useState("");
@@ -74,6 +103,21 @@ export function AccountsPage() {
     todayCivilDate(),
   );
   const [isLiquid, setIsLiquid] = useState(true);
+
+  // Sugestões de formas de pagamento na criação
+  const [draftMethods, setDraftMethods] = useState<
+    {
+      name: string;
+      methodKind: PaymentMethodKind;
+      isDefault: boolean;
+      selected: boolean;
+    }[]
+  >([]);
+  const [methodsCustomized, setMethodsCustomized] = useState(false);
+  const [customMethodName, setCustomMethodName] = useState("");
+  const [customMethodKind, setCustomMethodKind] =
+    useState<PaymentMethodKind>("OTHER");
+
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
@@ -112,8 +156,18 @@ export function AccountsPage() {
     ? hasPermission(activeContext.id, "account:reconcile")
     : false;
 
+  function buildDraftSuggestions(type: AccountType) {
+    return getSuggestedPaymentMethodsForAccountType(type).map((item) => ({
+      name: item.name,
+      methodKind: item.methodKind,
+      isDefault: item.isDefault,
+      selected: true,
+    }));
+  }
+
   function openCreateModal() {
     setEditingAccount(null);
+    setEditingHasMovements(false);
     setName("");
     setInstitution("");
     setAccountType("CHECKING");
@@ -121,12 +175,17 @@ export function AccountsPage() {
     setInitialBalanceMinor(0);
     setInitialBalanceDate(todayCivilDate(activeContext?.timezone));
     setIsLiquid(true);
+    setDraftMethods(buildDraftSuggestions("CHECKING"));
+    setMethodsCustomized(false);
+    setCustomMethodName("");
+    setCustomMethodKind("OTHER");
     setFormError(null);
     setModalOpen(true);
   }
 
   function openEditModal(acc: FinancialAccountDto) {
     setEditingAccount(acc);
+    setEditingHasMovements(false);
     setName(acc.name);
     setInstitution(acc.institution ?? "");
     setAccountType(acc.accountType);
@@ -136,6 +195,43 @@ export function AccountsPage() {
     setIsLiquid(acc.isLiquid);
     setFormError(null);
     setModalOpen(true);
+
+    void ledgerApi
+      .getAccountStatement(acc.id, { page: 1, pageSize: 1 })
+      .then((res) => {
+        const hasMov =
+          (res.data?.movements?.length ?? 0) > 0 ||
+          (res.pagination?.totalItems ?? 0) > 0;
+        setEditingHasMovements(hasMov);
+      })
+      .catch(() => {
+        // Fallback seguro: backend valida atomicamente no PATCH
+      });
+  }
+
+  function handleAddCustomDraftMethod() {
+    const trimmed = customMethodName.trim();
+    if (!trimmed) return;
+    const duplicate = draftMethods.some(
+      (m) => m.name.trim().toLowerCase() === trimmed.toLowerCase(),
+    );
+    if (duplicate) {
+      setFormError(`A forma "${trimmed}" já está na lista.`);
+      return;
+    }
+    setFormError(null);
+    setMethodsCustomized(true);
+    setDraftMethods((prev) => [
+      ...prev,
+      {
+        name: trimmed,
+        methodKind: customMethodKind,
+        isDefault: prev.every((m) => !m.selected || !m.isDefault),
+        selected: true,
+      },
+    ]);
+    setCustomMethodName("");
+    setCustomMethodKind("OTHER");
   }
 
   async function handleSave(e: FormEvent) {
@@ -155,27 +251,89 @@ export function AccountsPage() {
           institution: institution.trim() || null,
           accountType,
           isLiquid,
+          ...(!editingHasMovements
+            ? {
+                currencyCode,
+                initialBalanceMinor: initialBalanceMinor ?? 0,
+                initialBalanceDate,
+              }
+            : {}),
         });
         pushToast({
           tone: "success",
           message: "Dados da conta atualizados.",
         });
       } else {
-        await ledgerApi.createAccount(activeContext.id, {
-          name: name.trim(),
-          institution: institution.trim() || null,
-          accountType,
-          currencyCode,
-          initialBalanceMinor: initialBalanceMinor ?? 0,
-          initialBalanceDate,
-          isLiquid,
-        });
+        const selectedMethods = draftMethods
+          .filter((m) => m.selected)
+          .map((m, idx) => ({
+            name: m.name,
+            methodKind: m.methodKind,
+            isDefault: m.isDefault,
+            sortOrder: (idx + 1) * 10,
+          }));
+        const { data: created } = await ledgerApi.createAccount(
+          activeContext.id,
+          {
+            name: name.trim(),
+            institution: institution.trim() || null,
+            accountType,
+            currencyCode,
+            initialBalanceMinor: initialBalanceMinor ?? 0,
+            initialBalanceDate,
+            isLiquid,
+            paymentMethods: selectedMethods,
+          },
+        );
+        if (methodsCustomized) {
+          try {
+            const { data: seeded } = await paymentMethodsApi.list(created.id, {
+              includeInactive: true,
+            });
+            if (Array.isArray(seeded) && seeded.length > 0) {
+              const wantedByLower = new Map(
+                selectedMethods.map((m) => [m.name.trim().toLowerCase(), m]),
+              );
+              const existingByLower = new Map(
+                seeded.map((s) => [s.name.trim().toLowerCase(), s]),
+              );
+              for (const existing of seeded) {
+                if (!wantedByLower.has(existing.name.trim().toLowerCase())) {
+                  await paymentMethodsApi.delete(existing.id).catch(() => null);
+                }
+              }
+              for (const wanted of selectedMethods) {
+                const match = existingByLower.get(
+                  wanted.name.trim().toLowerCase(),
+                );
+                if (!match) {
+                  await paymentMethodsApi
+                    .create(created.id, {
+                      name: wanted.name,
+                      methodKind: wanted.methodKind,
+                      isDefault: wanted.isDefault,
+                      sortOrder: wanted.sortOrder,
+                    })
+                    .catch(() => null);
+                } else if (wanted.isDefault && !match.isDefault) {
+                  await paymentMethodsApi
+                    .update(match.id, { isDefault: true })
+                    .catch(() => null);
+                }
+              }
+            }
+          } catch {
+            // Ignora sincronização extra caso backend já tenha aplicado tudo no createAccount
+          }
+        }
+        await loadAccountPaymentMethods(created.id, true);
         pushToast({
           tone: "success",
-          message: "Conta financeira cadastrada com saldo derivado ativo.",
+          message: "Conta financeira cadastrada com saldo derivado e formas de pagamento.",
         });
       }
       setModalOpen(false);
+      await loadAccounts();
       await refreshWorkspace();
       notifyDataChanged();
     } catch (err) {
@@ -299,6 +457,8 @@ export function AccountsPage() {
                 w.code === "UNCOVERED_RESERVE_ACCOUNT" &&
                 w.accountId === acc.id,
             );
+            const accMethods = paymentMethodsByAccount[acc.id] ?? [];
+            const activeAccMethods = accMethods.filter((m) => m.isActive);
 
             return (
               <div
@@ -346,6 +506,52 @@ export function AccountsPage() {
                       </span>
                     </span>
                   </div>
+
+                  <div className="text-[11px] text-[var(--text-muted)] flex flex-wrap items-center gap-1.5">
+                    <span>Formas aceitas:</span>
+                    {activeAccMethods.length > 0 ? (
+                      <span className="text-[var(--text-secondary)]">
+                        {activeAccMethods
+                          .map((m) => (m.isDefault ? `${m.name} (Padrão)` : m.name))
+                          .join(" · ")}
+                      </span>
+                    ) : (
+                      <>
+                        <span>Nenhuma cadastrada</span>
+                        {canWrite && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void paymentMethodsApi
+                                .applyDefaults(acc.id)
+                                .then(async ({ data }) => {
+                                  setPaymentMethodsForAccount(
+                                    acc.id,
+                                    Array.isArray(data) ? data : [],
+                                  );
+                                  pushToast({
+                                    tone: "success",
+                                    message: `Sugestões padrão aplicadas para "${acc.name}".`,
+                                  });
+                                  await refreshWorkspace();
+                                  notifyDataChanged();
+                                })
+                                .catch((err) =>
+                                  pushToast({
+                                    tone: "error",
+                                    message: humanizeUnknownError(err).message,
+                                  }),
+                                );
+                            }}
+                            className="inline-flex items-center gap-1 font-semibold text-[var(--accent-link)] hover:underline cursor-pointer"
+                          >
+                            <Sparkles className="w-3 h-3" aria-hidden="true" />
+                            Aplicar sugestões padrão
+                          </button>
+                        )}
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-4 ml-auto">
@@ -390,6 +596,14 @@ export function AccountsPage() {
                     >
                       Ver extrato
                     </Button>
+                    <Button
+                      variant="subtle"
+                      size="sm"
+                      iconLeft={<CreditCard className="w-3.5 h-3.5" aria-hidden="true" />}
+                      onClick={() => setPmDrawerAccount(acc)}
+                    >
+                      Formas ({activeAccMethods.length})
+                    </Button>
                     {canReconcile && acc.status === "ACTIVE" && (
                       <Button
                         variant="secondary"
@@ -426,6 +640,17 @@ export function AccountsPage() {
                         <Archive className="w-4 h-4" aria-hidden="true" />
                       </button>
                     )}
+                    {canWrite && (
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(acc)}
+                        aria-label={`Excluir ${acc.name}`}
+                        title="Excluir definitivamente"
+                        className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--semantic-expense)] hover:bg-[var(--semantic-expense-bg)] cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -445,22 +670,40 @@ export function AccountsPage() {
         }
         subtitle={
           editingAccount
-            ? "O saldo atual é sempre derivado do razão e nunca pode ser sobrescrito manualmente."
+            ? "Edite dados cadastrais, saldo inicial e moeda (enquanto não houver movimentações no extrato)."
             : "O saldo futuro será calculado automaticamente a partir do saldo inicial e das movimentações."
         }
         footer={
-          <>
-            <Button variant="secondary" onClick={() => setModalOpen(false)}>
-              Cancelar
-            </Button>
-            <Button
-              variant="primary"
-              loading={submitting}
-              onClick={(e) => void handleSave(e)}
-            >
-              {editingAccount ? "Salvar alterações" : "Criar conta"}
-            </Button>
-          </>
+          <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+            <div>
+              {editingAccount && canWrite && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  iconLeft={<Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                  onClick={() => {
+                    const target = editingAccount;
+                    setModalOpen(false);
+                    setDeleteTarget(target);
+                  }}
+                >
+                  Excluir definitivamente
+                </Button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" onClick={() => setModalOpen(false)}>
+                Cancelar
+              </Button>
+              <Button
+                variant="primary"
+                loading={submitting}
+                onClick={(e) => void handleSave(e)}
+              >
+                {editingAccount ? "Salvar alterações" : "Criar conta"}
+              </Button>
+            </div>
+          </div>
         }
       >
         <form onSubmit={(e) => void handleSave(e)} className="space-y-3.5">
@@ -492,7 +735,13 @@ export function AccountsPage() {
               <select
                 id="acc-type"
                 value={accountType}
-                onChange={(e) => setAccountType(e.target.value as AccountType)}
+                onChange={(e) => {
+                  const nextType = e.target.value as AccountType;
+                  setAccountType(nextType);
+                  if (!editingAccount && !methodsCustomized) {
+                    setDraftMethods(buildDraftSuggestions(nextType));
+                  }
+                }}
                 className="ledger-input text-[13px]"
               >
                 <option value="CHECKING">Conta Corrente</option>
@@ -522,44 +771,11 @@ export function AccountsPage() {
             </div>
           </div>
 
-          {!editingAccount ? (
-            <div className="grid grid-cols-1 sm:grid-cols-[120px_1fr] gap-3">
-              <div>
-                <label
-                  htmlFor="acc-cur"
-                  className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-                >
-                  Moeda
-                </label>
-                <select
-                  id="acc-cur"
-                  value={currencyCode}
-                  onChange={(e) => setCurrencyCode(e.target.value)}
-                  className="ledger-input font-mono-ledger text-[13px]"
-                >
-                  {availableCurrencies.map((c) => (
-                    <option key={c.code} value={c.code}>
-                      {c.code} ({c.symbol})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <CurrencyInput
-                id="acc-init-bal"
-                label="Saldo inicial"
-                helpId="account.initialBalanceAndDate"
-                allowZero
-                allowNegative
-                currencyCode={currencyCode}
-                valueMinor={initialBalanceMinor}
-                onChangeMinor={setInitialBalanceMinor}
-              />
-            </div>
-          ) : (
+          {editingAccount && (
             <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] flex items-center justify-between text-[13px]">
               <span className="flex items-center gap-1.5 text-[var(--text-secondary)]">
                 <Lock className="w-3.5 h-3.5" aria-hidden="true" />
-                Saldo atual derivado (somente leitura)
+                Saldo atual derivado do extrato
               </span>
               <strong className="tabular-nums text-[var(--text-primary)]">
                 {formatMinor(
@@ -570,20 +786,210 @@ export function AccountsPage() {
             </div>
           )}
 
-          {!editingAccount && (
+          <div className="grid grid-cols-1 sm:grid-cols-[120px_1fr] gap-3">
             <div>
-              <LabelWithHelp
-                htmlFor="acc-init-date"
-                label="Data do saldo inicial"
-                topicId="account.initialBalanceAndDate"
-              />
-              <input
-                id="acc-init-date"
-                type="date"
-                value={initialBalanceDate}
-                onChange={(e) => setInitialBalanceDate(e.target.value)}
+              <label
+                htmlFor="acc-cur"
+                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
+              >
+                Moeda
+              </label>
+              <select
+                id="acc-cur"
+                value={currencyCode}
+                disabled={Boolean(editingAccount && editingHasMovements)}
+                onChange={(e) => setCurrencyCode(e.target.value)}
                 className="ledger-input font-mono-ledger text-[13px]"
-              />
+              >
+                {availableCurrencies.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.code} ({c.symbol})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <CurrencyInput
+              id="acc-init-bal"
+              label="Saldo inicial"
+              helpId="account.initialBalanceAndDate"
+              allowZero
+              allowNegative
+              disabled={Boolean(editingAccount && editingHasMovements)}
+              currencyCode={currencyCode}
+              valueMinor={initialBalanceMinor}
+              onChangeMinor={setInitialBalanceMinor}
+            />
+          </div>
+
+          <div>
+            <LabelWithHelp
+              htmlFor="acc-init-date"
+              label="Data do saldo inicial"
+              topicId="account.initialBalanceAndDate"
+            />
+            <input
+              id="acc-init-date"
+              type="date"
+              disabled={Boolean(editingAccount && editingHasMovements)}
+              value={initialBalanceDate}
+              onChange={(e) => setInitialBalanceDate(e.target.value)}
+              className="ledger-input font-mono-ledger text-[13px]"
+            />
+          </div>
+
+          {editingAccount && editingHasMovements && (
+            <ProtectedFieldNotice
+              message="Esta conta já possui movimentações no extrato bancário; moeda e saldo inicial são preservados para manter a integridade."
+              actionLabel={canReconcile ? "Conferir saldo com o banco" : undefined}
+              onAction={
+                canReconcile
+                  ? () => {
+                      const targetId = editingAccount.id;
+                      setModalOpen(false);
+                      navigate(`/accounts/${targetId}/reconcile`);
+                    }
+                  : undefined
+              }
+            />
+          )}
+
+          {!editingAccount ? (
+            <div className="p-3 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <LabelWithHelp
+                  label="Formas de pagamento desta conta"
+                  topicId="account.paymentMethods"
+                  labelClassName="block text-[12px] font-semibold text-[var(--text-primary)]"
+                />
+                <span className="text-[11px] text-[var(--text-muted)]">
+                  Marque e escolha a padrão
+                </span>
+              </div>
+
+              <div className="divide-y divide-[var(--border-hairline)] border border-[var(--border-hairline)] rounded-[var(--radius-xs)]">
+                {draftMethods.map((item, idx) => (
+                  <div
+                    key={`${item.name}-${idx}`}
+                    className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-[12px]"
+                  >
+                    <label className="inline-flex items-center gap-2 cursor-pointer flex-1 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={item.selected}
+                        onChange={(e) => {
+                          const checked = e.target.checked;
+                          setMethodsCustomized(true);
+                          setDraftMethods((prev) =>
+                            prev.map((m, i) =>
+                              i === idx
+                                ? {
+                                    ...m,
+                                    selected: checked,
+                                    isDefault: checked ? m.isDefault : false,
+                                  }
+                                : m
+                            ),
+                          );
+                        }}
+                        className="accent-[var(--accent-primary)]"
+                      />
+                      <span
+                        className={`truncate ${
+                          item.selected
+                            ? "text-[var(--text-primary)] font-medium"
+                            : "text-[var(--text-muted)] line-through"
+                        }`}
+                      >
+                        {item.name}
+                      </span>
+                    </label>
+
+                    {item.selected && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMethodsCustomized(true);
+                          setDraftMethods((prev) =>
+                            prev.map((m, i) => ({
+                              ...m,
+                              isDefault: i === idx,
+                            })),
+                          );
+                        }}
+                        className={`px-2 py-0.5 text-[11px] rounded-[var(--radius-xs)] inline-flex items-center gap-1 cursor-pointer ${
+                          item.isDefault
+                            ? "bg-[var(--accent-primary-subtle)] text-[var(--accent-link)] font-semibold"
+                            : "text-[var(--text-muted)] hover:bg-[var(--bg-surface-subtle)]"
+                        }`}
+                      >
+                        <Star className="w-3 h-3" aria-hidden="true" />
+                        {item.isDefault ? "Padrão" : "Tornar padrão"}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-[1fr_140px_auto] gap-1.5">
+                <input
+                  type="text"
+                  value={customMethodName}
+                  onChange={(e) => setCustomMethodName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleAddCustomDraftMethod();
+                    }
+                  }}
+                  placeholder="+ Outra forma (ex.: Link de Pagamento)"
+                  aria-label="Adicionar forma de pagamento personalizada"
+                  className="ledger-input h-8 text-[12px]"
+                />
+                <select
+                  aria-label="Modalidade da forma personalizada"
+                  value={customMethodKind}
+                  onChange={(e) =>
+                    setCustomMethodKind(e.target.value as PaymentMethodKind)}
+                  className="ledger-input h-8 text-[12px]"
+                >
+                  {PAYMENT_METHOD_KIND_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <Button
+                  type="button"
+                  variant="subtle"
+                  size="sm"
+                  onClick={handleAddCustomDraftMethod}
+                >
+                  Adicionar
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <div className="p-3 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] flex items-center justify-between gap-2 text-[12px]">
+              <span className="text-[var(--text-secondary)]">
+                Formas de pagamento desta conta:{" "}
+                <strong className="text-[var(--text-primary)]">
+                  {(paymentMethodsByAccount[editingAccount.id] ?? []).filter(
+                    (m) => m.isActive,
+                  ).length}
+                </strong>{" "}
+                ativa(s)
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = editingAccount;
+                  setModalOpen(false);
+                  setPmDrawerAccount(target);
+                }}
+                className="font-semibold text-[var(--accent-link)] hover:underline cursor-pointer"
+              >
+                Gerenciar formas de pagamento →
+              </button>
             </div>
           )}
 
@@ -615,6 +1021,62 @@ export function AccountsPage() {
           )}
         </form>
       </Modal>
+
+      <PaymentMethodsDrawer
+        open={Boolean(pmDrawerAccount)}
+        account={pmDrawerAccount}
+        canWrite={canWrite}
+        onClose={() => setPmDrawerAccount(null)}
+      />
+
+      <SafeDeleteConfirmModal
+        open={Boolean(deleteTarget)}
+        entityLabel="conta bancária"
+        itemName={deleteTarget?.name ?? ""}
+        itemSummary={
+          deleteTarget
+            ? `${accountTypeLabel(deleteTarget.accountType)} · ${deleteTarget.currencyCode}`
+            : undefined
+        }
+        alternatives={
+          deleteTarget
+            ? [
+                ...(deleteTarget.status === "ACTIVE" && canArchive
+                  ? [
+                      {
+                        label: "Arquivar conta",
+                        icon: <Archive className="w-3.5 h-3.5" aria-hidden="true" />,
+                        onClick: () => handleToggleArchive(deleteTarget),
+                      },
+                    ]
+                  : []),
+                ...(canReconcile && deleteTarget.status === "ACTIVE"
+                  ? [
+                      {
+                        label: "Conferir saldo",
+                        variant: "subtle" as const,
+                        icon: <Scale className="w-3.5 h-3.5" aria-hidden="true" />,
+                        onClick: () =>
+                          navigate(`/accounts/${deleteTarget.id}/reconcile`),
+                      },
+                    ]
+                  : []),
+              ]
+            : []
+        }
+        onClose={() => setDeleteTarget(null)}
+        onConfirmDelete={async () => {
+          if (!deleteTarget) return;
+          await ledgerApi.deleteAccount(deleteTarget.id);
+          pushToast({
+            tone: "success",
+            message: `Conta "${deleteTarget.name}" excluída definitivamente.`,
+          });
+          await loadAccounts();
+          await refreshWorkspace();
+          notifyDataChanged();
+        }}
+      />
     </div>
   );
 }

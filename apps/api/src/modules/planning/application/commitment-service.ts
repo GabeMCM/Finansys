@@ -3,10 +3,12 @@ import type {
   CancelCommitmentRequest,
   CommitmentDetailDto,
   CreateCommitmentRequest,
+  DeleteCommitmentResponse,
   EarlyPayoffCommitmentRequest,
   FinancialCommitmentDto,
   FinancialEntryDto,
   RenegotiateCommitmentRequest,
+  UpdateCommitmentRequest,
 } from "@finance/contracts";
 import {
   CivilDate,
@@ -15,7 +17,7 @@ import {
   CurrencyRegistry,
   Money,
 } from "@finance/money";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { AuthorizationService } from "../../../shared/application/authorization.ts";
 import type {
   TenantTransaction,
@@ -32,9 +34,15 @@ import type { CurrencyService } from "../../currency/application/currency-servic
 import { organizations } from "../../identity/infrastructure/schema.ts";
 import { computeEffectiveEntryStatus } from "../../ledger/domain/balance-calculator.ts";
 import {
+  applySettledAccountsToEntryDtosInTx,
   type EntrySettledAccountsInfo,
   loadSettledAccountsByEntryIdsInTx,
 } from "../../ledger/infrastructure/entry-settlement-queries.ts";
+import {
+  loadPaymentMethodNamesByIdsInTx,
+  resolveOptionalExpectedPaymentMethodInTx,
+  resolveValidPaymentMethodForAccountInTx,
+} from "../../ledger/application/payment-method-helper.ts";
 import {
   financialAccounts,
   financialEntries,
@@ -80,6 +88,7 @@ function toCommitmentDto(
     paidInstallmentsCount: number;
     openInstallmentsCount: number;
     remainingAmountMinor: number;
+    expectedPaymentMethodName?: string | null;
   },
 ): FinancialCommitmentDto {
   return {
@@ -107,13 +116,21 @@ function toCommitmentDto(
     startDate: row.startDate,
     endDate: row.endDate,
     expectedAccountId: row.expectedAccountId,
+    expectedPaymentMethodId: row.expectedPaymentMethodId ?? null,
+    expectedPaymentMethodName: stats?.expectedPaymentMethodName ?? null,
     categoryId: row.categoryId,
     subcategoryId: row.subcategoryId,
     costCenterId: row.costCenterId ?? null,
     scheduleVersion: row.scheduleVersion,
     status: row.status as FinancialCommitmentDto["status"],
     notes: row.notes,
-    ...(stats ?? {}),
+    ...(stats
+      ? {
+        paidInstallmentsCount: stats.paidInstallmentsCount,
+        openInstallmentsCount: stats.openInstallmentsCount,
+        remainingAmountMinor: stats.remainingAmountMinor,
+      }
+      : {}),
     createdByUserId: row.createdByUserId,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -136,6 +153,7 @@ function toEntryDto(
     entryKind: row.entryKind as FinancialEntryDto["entryKind"],
     originType: row.originType as FinancialEntryDto["originType"],
     description: row.description,
+    isDescriptionAutoDerived: row.isDescriptionAutoDerived,
     notes: row.notes,
     currencyCode: row.currencyCode.trim(),
     plannedAmountMinor: Number(row.plannedAmountMinor),
@@ -145,6 +163,7 @@ function toEntryDto(
     subcategoryId: row.subcategoryId,
     costCenterId: row.costCenterId ?? null,
     expectedAccountId: row.expectedAccountId,
+    expectedPaymentMethodId: row.expectedPaymentMethodId ?? null,
     lastSettledAccountId: settledInfo?.lastSettledAccountId ?? null,
     settledAccountIds: settledInfo?.settledAccountIds ?? [],
     competenceDate: row.competenceDate,
@@ -198,7 +217,10 @@ export class CommitmentService {
       );
     }
     const settledMap = await loadSettledAccountsByEntryIdsInTx(tx, rows);
-    return rows.map((r) => toEntryDto(r, today, settledMap.get(r.id)));
+    const baseDtos = rows.map((r) =>
+      toEntryDto(r, today, settledMap.get(r.id))
+    );
+    return await applySettledAccountsToEntryDtosInTx(tx, baseDtos, settledMap);
   }
 
   async listCommitments(
@@ -230,19 +252,25 @@ export class CommitmentService {
 
       if (rows.length === 0) return [];
 
-      const entries = await tx.db
-        .select()
-        .from(financialEntries)
-        .where(
-          and(
-            eq(financialEntries.organizationId, tx.organizationId),
-            eq(financialEntries.contextId, contextId),
-            inArray(
-              financialEntries.commitmentId,
-              rows.map((r) => r.id),
+      const [entries, pmNames] = await Promise.all([
+        tx.db
+          .select()
+          .from(financialEntries)
+          .where(
+            and(
+              eq(financialEntries.organizationId, tx.organizationId),
+              eq(financialEntries.contextId, contextId),
+              inArray(
+                financialEntries.commitmentId,
+                rows.map((r) => r.id),
+              ),
             ),
           ),
-        );
+        loadPaymentMethodNamesByIdsInTx(
+          tx,
+          rows.map((r) => r.expectedPaymentMethodId),
+        ),
+      ]);
 
       return rows.map((row) => {
         const linked = entries.filter((e) =>
@@ -265,6 +293,9 @@ export class CommitmentService {
           paidInstallmentsCount: paid,
           openInstallmentsCount: open,
           remainingAmountMinor: Number(remaining),
+          expectedPaymentMethodName: row.expectedPaymentMethodId
+            ? (pmNames.get(row.expectedPaymentMethodId) ?? null)
+            : null,
         });
       });
     });
@@ -294,6 +325,15 @@ export class CommitmentService {
         subcategoryId: input.subcategoryId ?? null,
         expectedAccountId: input.expectedAccountId ?? null,
       });
+      const validatedExpectedPm =
+        await resolveOptionalExpectedPaymentMethodInTx(
+          tx,
+          {
+            contextId,
+            expectedAccountId: input.expectedAccountId ?? null,
+            expectedPaymentMethodId: input.expectedPaymentMethodId ?? null,
+          },
+        );
       await validateCostCenterInContextInTx(
         tx,
         contextId,
@@ -338,6 +378,7 @@ export class CommitmentService {
           startDate: input.startDate,
           endDate: schedule.endDate,
           expectedAccountId: input.expectedAccountId ?? null,
+          expectedPaymentMethodId: validatedExpectedPm?.id ?? null,
           categoryId: input.categoryId,
           subcategoryId: input.subcategoryId ?? null,
           costCenterId: input.costCenterId ?? null,
@@ -386,6 +427,7 @@ export class CommitmentService {
           paidInstallmentsCount: 0,
           openInstallmentsCount: insertedEntries.length,
           remainingAmountMinor: Number(created.totalAmountMinor),
+          expectedPaymentMethodName: validatedExpectedPm?.name ?? null,
         }),
         installments: await this.enrichEntryDtosInTx(
           tx,
@@ -393,6 +435,472 @@ export class CommitmentService {
           today,
         ),
       };
+    });
+  }
+
+  async updateCommitment(
+    organizationId: string,
+    userId: string,
+    commitmentId: string,
+    input: UpdateCommitmentRequest,
+  ): Promise<CommitmentDetailDto> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const commitment = await this.findCommitmentOrAuditAnomaly(
+        tx,
+        commitmentId,
+        true,
+      );
+      await this.authz.requireContextPermission(
+        tx,
+        commitment.contextId,
+        "recurrence:manage",
+      );
+
+      if (commitment.status !== "ACTIVE") {
+        throw new DomainInvariantError(
+          "Apenas financiamentos/compromissos ativos podem ser editados.",
+          "COMMITMENT_ALREADY_SETTLED",
+        );
+      }
+
+      const existingEntries = await tx.db
+        .select()
+        .from(financialEntries)
+        .where(
+          and(
+            eq(financialEntries.organizationId, tx.organizationId),
+            eq(financialEntries.commitmentId, commitmentId),
+          ),
+        );
+
+      const refsRes = await tx.db.execute(sql`
+        SELECT COUNT(*)::int AS cnt
+        FROM ledger_movements lm
+        JOIN financial_entries fe ON fe.id = lm.financial_entry_id
+        WHERE fe.organization_id = ${tx.organizationId}
+          AND fe.commitment_id = ${commitmentId}::uuid
+      `);
+      const movsCount = Number(
+        (refsRes as unknown as Array<{ cnt: number }>)[0]?.cnt ?? 0,
+      );
+      const hasPaidOrMoved = movsCount > 0 ||
+        existingEntries.some((e) => e.settledAmountMinor > 0n);
+
+      const nextCurrencyCode = input.currencyCode
+        ? CurrencyRegistry.get(input.currencyCode).code
+        : commitment.currencyCode.trim();
+
+      const hasStructuralChange = (input.commitmentType !== undefined &&
+        input.commitmentType !== commitment.commitmentType) ||
+        (input.direction !== undefined &&
+          input.direction !== commitment.direction) ||
+        (input.currencyCode !== undefined &&
+          nextCurrencyCode !== commitment.currencyCode.trim()) ||
+        (input.totalAmountMinor !== undefined &&
+          BigInt(input.totalAmountMinor) !== commitment.totalAmountMinor) ||
+        (input.installmentsCount !== undefined &&
+          input.installmentsCount !== commitment.installmentsCount) ||
+        (input.frequency !== undefined &&
+          input.frequency !== commitment.frequency) ||
+        (input.nominalDay !== undefined &&
+          input.nominalDay !== commitment.nominalDay) ||
+        (input.startDate !== undefined &&
+          input.startDate !== commitment.startDate) ||
+        input.customInstallmentsMinor !== undefined;
+
+      if (hasPaidOrMoved && hasStructuralChange) {
+        throw new DomainInvariantError(
+          "Este financiamento/compromisso já possui parcelas liquidadas. Utilize a renegociação para alterar saldo, prazo ou estrutura.",
+          "RESOURCE_HAS_MOVEMENTS",
+        );
+      }
+
+      const nextDirection = (input.direction ?? commitment.direction) as
+        | "PAYABLE"
+        | "RECEIVABLE";
+      const nextEntryKind = nextDirection === "RECEIVABLE"
+        ? "INCOME"
+        : "EXPENSE";
+      const nextCategoryId = input.categoryId ?? commitment.categoryId;
+      const nextSubcategoryId = input.subcategoryId !== undefined
+        ? input.subcategoryId
+        : commitment.subcategoryId;
+      const nextExpectedAccountId = input.expectedAccountId !== undefined
+        ? input.expectedAccountId
+        : commitment.expectedAccountId;
+      const nextCostCenterId = input.costCenterId !== undefined
+        ? input.costCenterId
+        : commitment.costCenterId;
+
+      await this.validateReferencesInTx(tx, {
+        contextId: commitment.contextId,
+        entryKind: nextEntryKind,
+        categoryId: nextCategoryId,
+        subcategoryId: nextSubcategoryId,
+        expectedAccountId: nextExpectedAccountId,
+      });
+
+      let nextExpectedPaymentMethodId = commitment.expectedPaymentMethodId;
+      if (input.expectedPaymentMethodId !== undefined) {
+        const pm = await resolveOptionalExpectedPaymentMethodInTx(tx, {
+          contextId: commitment.contextId,
+          expectedAccountId: nextExpectedAccountId,
+          expectedPaymentMethodId: input.expectedPaymentMethodId,
+        });
+        nextExpectedPaymentMethodId = pm?.id ?? null;
+      } else if (
+        input.expectedAccountId !== undefined &&
+        input.expectedAccountId !== commitment.expectedAccountId
+      ) {
+        nextExpectedPaymentMethodId = null;
+      }
+
+      await validateCostCenterInContextInTx(
+        tx,
+        commitment.contextId,
+        nextCostCenterId,
+      );
+
+      const nextName = input.name ?? commitment.name;
+      const nextNotes = input.notes !== undefined
+        ? input.notes
+        : commitment.notes;
+
+      if (!hasPaidOrMoved) {
+        // Full edit: rebuild schedule if needed and replace open unmoved installments
+        const nextTotalMinor = input.totalAmountMinor !== undefined
+          ? BigInt(input.totalAmountMinor)
+          : commitment.totalAmountMinor;
+        Money.fromMinor(nextTotalMinor, nextCurrencyCode);
+
+        const nextInstallmentsCount = input.installmentsCount ??
+          commitment.installmentsCount;
+        const nextFrequency = input.frequency ?? commitment.frequency;
+        const nextCustomUnit = input.customIntervalUnit !== undefined
+          ? input.customIntervalUnit
+          : commitment.customIntervalUnit;
+        const nextCustomVal = input.customIntervalValue !== undefined
+          ? input.customIntervalValue
+          : commitment.customIntervalValue;
+        const nextNominalDay = input.nominalDay ?? commitment.nominalDay;
+        const nextShortMonth = input.shortMonthPolicy ??
+          commitment.shortMonthPolicy;
+        const nextWeekend = input.weekendPolicy ?? commitment.weekendPolicy;
+        const nextStartDate = input.startDate ?? commitment.startDate;
+
+        const schedule = buildCommitmentSchedule({
+          totalAmountMinor: nextTotalMinor,
+          installmentsCount: nextInstallmentsCount,
+          customInstallmentsMinor: input.customInstallmentsMinor,
+          calendarSpec: {
+            frequency: nextFrequency as CreateCommitmentRequest["frequency"],
+            customIntervalUnit:
+              nextCustomUnit as CreateCommitmentRequest["customIntervalUnit"],
+            customIntervalValue: nextCustomVal,
+            nominalDay: nextNominalDay,
+            shortMonthPolicy:
+              nextShortMonth as CreateCommitmentRequest["shortMonthPolicy"],
+            weekendPolicy:
+              nextWeekend as CreateCommitmentRequest["weekendPolicy"],
+            startDate: CivilDate.parse(nextStartDate),
+          },
+        });
+
+        const [updated] = await tx.db
+          .update(financialCommitments)
+          .set({
+            name: nextName,
+            commitmentType: input.commitmentType ?? commitment.commitmentType,
+            direction: nextDirection,
+            currencyCode: nextCurrencyCode,
+            totalAmountMinor: nextTotalMinor,
+            installmentsCount: nextInstallmentsCount,
+            defaultInstallmentMinor: schedule.defaultInstallmentMinor,
+            frequency: nextFrequency,
+            customIntervalUnit: nextCustomUnit,
+            customIntervalValue: nextCustomVal,
+            nominalDay: nextNominalDay,
+            shortMonthPolicy: nextShortMonth,
+            weekendPolicy: nextWeekend,
+            startDate: nextStartDate,
+            endDate: schedule.endDate,
+            expectedAccountId: nextExpectedAccountId,
+            expectedPaymentMethodId: nextExpectedPaymentMethodId,
+            categoryId: nextCategoryId,
+            subcategoryId: nextSubcategoryId,
+            costCenterId: nextCostCenterId,
+            notes: nextNotes,
+            updatedAt: new Date(),
+          })
+          .where(eq(financialCommitments.id, commitmentId))
+          .returning();
+
+        if (existingEntries.length > 0) {
+          const oldEntryIds = existingEntries.map((e) => e.id);
+          const idExpr = sql.join(
+            oldEntryIds.map((id) => sql`${id}::uuid`),
+            sql`, `,
+          );
+          const idxDeps = await tx.db.execute(sql`
+            SELECT COUNT(*)::int AS cnt FROM financial_entries
+            WHERE organization_id = ${tx.organizationId}
+              AND index_base_entry_id IN (${idExpr})
+          `);
+          if (
+            Number(
+              (idxDeps as unknown as Array<{ cnt: number }>)[0]?.cnt ?? 0,
+            ) > 0
+          ) {
+            throw new DomainInvariantError(
+              "Não é possível regenerar as parcelas porque existem despesas indexadas apontando diretamente para uma parcela deste compromisso.",
+              "RESOURCE_HAS_LINKS",
+            );
+          }
+          await tx.db.execute(sql`
+            UPDATE indexed_expense_divergences
+            SET trigger_entry_id = NULL, updated_at = now()
+            WHERE organization_id = ${tx.organizationId}
+              AND trigger_entry_id IN (${idExpr})
+          `);
+          await tx.db
+            .delete(financialEntries)
+            .where(
+              and(
+                eq(financialEntries.organizationId, tx.organizationId),
+                eq(financialEntries.commitmentId, commitmentId),
+              ),
+            );
+        }
+
+        const insertedEntries = await this.insertInstallmentEntriesInTx(tx, {
+          commitment: updated,
+          entryKind: nextEntryKind,
+          scheduleVersion: updated.scheduleVersion,
+          installments: schedule.installments,
+        });
+
+        if (
+          (commitment.direction === "RECEIVABLE" ||
+            updated.direction === "RECEIVABLE") &&
+          this.revenueIndexationPort
+        ) {
+          const scopes = [
+            ...existingEntries.map(extractAffectedScopeFromEntry),
+            ...insertedEntries.map(extractAffectedScopeFromEntry),
+          ];
+          if (scopes.length > 0) {
+            await this.revenueIndexationPort.recalculateForRevenueMutationInTx(
+              tx,
+              scopes,
+            );
+          }
+        }
+      } else {
+        // Metadata-only update on commitment + open installments
+        await tx.db
+          .update(financialCommitments)
+          .set({
+            name: nextName,
+            expectedAccountId: nextExpectedAccountId,
+            expectedPaymentMethodId: nextExpectedPaymentMethodId,
+            categoryId: nextCategoryId,
+            subcategoryId: nextSubcategoryId,
+            costCenterId: nextCostCenterId,
+            notes: nextNotes,
+            updatedAt: new Date(),
+          })
+          .where(eq(financialCommitments.id, commitmentId));
+
+        await tx.db
+          .update(financialEntries)
+          .set({
+            categoryId: nextCategoryId,
+            subcategoryId: nextSubcategoryId,
+            costCenterId: nextCostCenterId,
+            expectedAccountId: nextExpectedAccountId,
+            expectedPaymentMethodId: nextExpectedPaymentMethodId,
+            notes: nextNotes,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(financialEntries.organizationId, tx.organizationId),
+              eq(financialEntries.commitmentId, commitmentId),
+              inArray(financialEntries.status, ["PLANNED", "PENDING"]),
+            ),
+          );
+      }
+
+      await this.audit.log(tx, {
+        contextId: commitment.contextId,
+        action: "COMMITMENT_UPDATED",
+        entityType: "financial_commitment",
+        entityId: commitmentId,
+        beforeState: {
+          name: commitment.name,
+          totalAmountMinor: Number(commitment.totalAmountMinor),
+          installmentsCount: commitment.installmentsCount,
+        },
+        afterState: {
+          name: nextName,
+          totalAmountMinor: input.totalAmountMinor ??
+            Number(commitment.totalAmountMinor),
+          installmentsCount: input.installmentsCount ??
+            commitment.installmentsCount,
+        },
+      });
+
+      return await this.loadDetailInTx(tx, commitmentId);
+    });
+  }
+
+  async deleteCommitment(
+    organizationId: string,
+    userId: string,
+    commitmentId: string,
+  ): Promise<DeleteCommitmentResponse> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const commitment = await this.findCommitmentOrAuditAnomaly(
+        tx,
+        commitmentId,
+        true,
+      );
+      await this.authz.requireContextPermission(
+        tx,
+        commitment.contextId,
+        "recurrence:manage",
+      );
+
+      const entries = await tx.db
+        .select({
+          id: financialEntries.id,
+          settledAmountMinor: financialEntries.settledAmountMinor,
+          status: financialEntries.status,
+          competenceDate: financialEntries.competenceDate,
+          categoryId: financialEntries.categoryId,
+          subcategoryId: financialEntries.subcategoryId,
+        })
+        .from(financialEntries)
+        .where(
+          and(
+            eq(financialEntries.organizationId, tx.organizationId),
+            eq(financialEntries.commitmentId, commitmentId),
+          ),
+        );
+
+      const refsRes = await tx.db.execute(sql`
+        SELECT COUNT(*)::int AS cnt
+        FROM ledger_movements lm
+        JOIN financial_entries fe ON fe.id = lm.financial_entry_id
+        WHERE fe.organization_id = ${tx.organizationId}
+          AND fe.commitment_id = ${commitmentId}::uuid
+      `);
+      const movsCount = Number(
+        (refsRes as unknown as Array<{ cnt: number }>)[0]?.cnt ?? 0,
+      );
+      if (
+        movsCount > 0 ||
+        entries.some((e) =>
+          e.settledAmountMinor > 0n ||
+          e.status === "SETTLED" ||
+          e.status === "PARTIALLY_SETTLED"
+        )
+      ) {
+        throw new DomainInvariantError(
+          `Não é possível excluir "${commitment.name}" porque ele já possui movimentação(ões) ou parcela(s) liquidada(s). Cancele o compromisso em vez de excluir.`,
+          "RESOURCE_HAS_MOVEMENTS",
+        );
+      }
+
+      if (entries.length > 0) {
+        const entryIdsExpr = sql.join(
+          entries.map((e) => sql`${e.id}::uuid`),
+          sql`, `,
+        );
+        const idxDeps = await tx.db.execute(sql`
+          SELECT COUNT(*)::int AS cnt FROM financial_entries
+          WHERE organization_id = ${tx.organizationId}
+            AND index_base_entry_id IN (${entryIdsExpr})
+        `);
+        if (
+          Number(
+            (idxDeps as unknown as Array<{ cnt: number }>)[0]?.cnt ?? 0,
+          ) > 0
+        ) {
+          throw new DomainInvariantError(
+            `Não é possível excluir "${commitment.name}" porque existem despesas indexadas vinculadas às suas parcelas.`,
+            "RESOURCE_HAS_LINKS",
+          );
+        }
+
+        await tx.db.execute(sql`
+          UPDATE indexed_expense_divergences
+          SET trigger_entry_id = NULL, updated_at = now()
+          WHERE organization_id = ${tx.organizationId}
+            AND trigger_entry_id IN (${entryIdsExpr})
+        `);
+        await tx.db.execute(sql`
+          UPDATE indexed_expense_divergences
+          SET complementary_entry_id = NULL, status = 'OPEN', updated_at = now()
+          WHERE organization_id = ${tx.organizationId}
+            AND complementary_entry_id IN (${entryIdsExpr})
+        `);
+      }
+
+      await tx.db.execute(sql`
+        UPDATE annual_budget_items
+        SET commitment_id = NULL, updated_at = now()
+        WHERE organization_id = ${tx.organizationId}
+          AND commitment_id = ${commitmentId}::uuid
+      `);
+
+      await tx.db
+        .delete(financialEntries)
+        .where(
+          and(
+            eq(financialEntries.organizationId, tx.organizationId),
+            eq(financialEntries.commitmentId, commitmentId),
+          ),
+        );
+
+      await tx.db
+        .delete(financialCommitments)
+        .where(
+          and(
+            eq(financialCommitments.id, commitmentId),
+            eq(financialCommitments.organizationId, tx.organizationId),
+          ),
+        );
+
+      if (commitment.direction === "RECEIVABLE" && this.revenueIndexationPort) {
+        const scopes: RevenueAffectedScope[] = entries.map((e) => ({
+          contextId: commitment.contextId,
+          yearMonth: e.competenceDate.slice(0, 7),
+          entryId: e.id,
+          categoryId: e.categoryId,
+          subcategoryId: e.subcategoryId,
+        }));
+        if (scopes.length > 0) {
+          await this.revenueIndexationPort.recalculateForRevenueMutationInTx(
+            tx,
+            scopes,
+          );
+        }
+      }
+
+      await this.audit.log(tx, {
+        contextId: commitment.contextId,
+        action: "COMMITMENT_DELETED",
+        entityType: "financial_commitment",
+        entityId: commitmentId,
+        beforeState: {
+          name: commitment.name,
+          totalAmountMinor: Number(commitment.totalAmountMinor),
+          installmentsCount: commitment.installmentsCount,
+        },
+      });
+
+      return { deletedCommitmentId: commitmentId };
     });
   }
 
@@ -484,6 +992,11 @@ export class CommitmentService {
         input.accountId,
         commitment.contextId,
       );
+      const pm = await resolveValidPaymentMethodForAccountInTx(tx, {
+        contextId: commitment.contextId,
+        accountId: account.id,
+        paymentMethodId: input.paymentMethodId ?? null,
+      });
 
       const entries = await tx.db
         .select()
@@ -550,6 +1063,7 @@ export class CommitmentService {
         await this.recordSettlementMovementInTx(tx, {
           entry,
           account,
+          paymentMethodId: pm?.id ?? null,
           amountMinor: payMinor,
           settlementDate: input.settlementDate,
           notes: input.discountReason
@@ -647,6 +1161,11 @@ export class CommitmentService {
         input.accountId,
         commitment.contextId,
       );
+      const pm = await resolveValidPaymentMethodForAccountInTx(tx, {
+        contextId: commitment.contextId,
+        accountId: account.id,
+        paymentMethodId: input.paymentMethodId ?? null,
+      });
 
       const openEntries = await tx.db
         .select()
@@ -737,6 +1256,7 @@ export class CommitmentService {
           subcategoryId: commitment.subcategoryId,
           costCenterId: commitment.costCenterId ?? null,
           expectedAccountId: account.id,
+          expectedPaymentMethodId: pm?.id ?? null,
           competenceDate: input.settlementDate,
           dueDate: input.settlementDate,
           lastSettlementDate: input.settlementDate,
@@ -754,6 +1274,7 @@ export class CommitmentService {
       await this.recordSettlementMovementInTx(tx, {
         entry: payoffEntry,
         account,
+        paymentMethodId: pm?.id ?? null,
         amountMinor: payoffMinor,
         settlementDate: input.settlementDate,
         notes: input.reason,
@@ -1121,6 +1642,8 @@ export class CommitmentService {
         subcategoryId: params.commitment.subcategoryId,
         costCenterId: params.commitment.costCenterId ?? null,
         expectedAccountId: params.commitment.expectedAccountId,
+        expectedPaymentMethodId: params.commitment.expectedPaymentMethodId ??
+          null,
         competenceDate: inst.competenceDate,
         dueDate: inst.dueDate,
         status: due.isOnOrBefore(windowEnd) ? "PENDING" : "PLANNED",
@@ -1142,6 +1665,7 @@ export class CommitmentService {
     params: {
       entry: typeof financialEntries.$inferSelect;
       account: typeof financialAccounts.$inferSelect;
+      paymentMethodId?: string | null;
       amountMinor: bigint;
       settlementDate: string;
       notes: string;
@@ -1198,6 +1722,7 @@ export class CommitmentService {
       appliedExchangeRate: appliedRate,
       movementDate: params.settlementDate,
       financialEntryId: params.entry.id,
+      paymentMethodId: params.paymentMethodId ?? null,
       description: `${params.entry.description} (${params.notes})`,
       createdByUserId: tx.userId,
     });
@@ -1269,11 +1794,18 @@ export class CommitmentService {
       }
     }
 
+    const pmNames = await loadPaymentMethodNamesByIdsInTx(tx, [
+      commitment.expectedPaymentMethodId,
+    ]);
+
     return {
       commitment: toCommitmentDto(commitment, {
         paidInstallmentsCount: paid,
         openInstallmentsCount: open,
         remainingAmountMinor: Number(remaining),
+        expectedPaymentMethodName: commitment.expectedPaymentMethodId
+          ? (pmNames.get(commitment.expectedPaymentMethodId) ?? null)
+          : null,
       }),
       installments: await this.enrichEntryDtosInTx(tx, rows, today),
     };

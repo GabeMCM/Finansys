@@ -13,6 +13,8 @@ import type {
   CreditCardInvoiceSummaryDto,
   CreditCardPurchaseDto,
   CreditCardStatus,
+  DeleteCardPurchaseResponse,
+  DeleteCreditCardResponse,
   FinancialWarning,
   InvoiceItemType,
   InvoiceStatus,
@@ -22,6 +24,7 @@ import type {
   RefundCardPurchaseRequest,
   RefundCardPurchaseResponse,
   ResolveTargetInvoiceResponse,
+  UpdateCardPurchaseRequest,
   UpdateCreditCardRequest,
   UpdateCreditCardStatusRequest,
 } from "@finance/contracts";
@@ -621,12 +624,29 @@ export class CreditCardService {
         }
       }
 
-      if (input.defaultPaymentAccountId) {
+      const nextCurrencyCode = input.currencyCode
+        ? CurrencyRegistry.get(input.currencyCode).code
+        : card.currencyCode.trim();
+      const currencyChanged = nextCurrencyCode !== card.currencyCode.trim();
+      if (currencyChanged) {
+        const cardRefs = await this.countCardOperationalRecordsInTx(tx, cardId);
+        if (cardRefs.total > 0) {
+          throw new DomainInvariantError(
+            `Não é possível alterar a moeda do cartão "${card.name}" porque ele já possui ${cardRefs.total} registro(s) (${cardRefs.summary}).`,
+            "RESOURCE_HAS_MOVEMENTS",
+          );
+        }
+      }
+
+      const nextDefaultAccountId = input.defaultPaymentAccountId !== undefined
+        ? input.defaultPaymentAccountId
+        : card.defaultPaymentAccountId;
+      if (nextDefaultAccountId) {
         await this.validateDefaultPaymentAccountInTx(
           tx,
           card.contextId,
-          input.defaultPaymentAccountId,
-          card.currencyCode.trim(),
+          nextDefaultAccountId,
+          nextCurrencyCode,
         );
       }
 
@@ -644,6 +664,7 @@ export class CreditCardService {
           ...(input.lastFourDigits !== undefined
             ? { lastFourDigits: input.lastFourDigits }
             : {}),
+          ...(currencyChanged ? { currencyCode: nextCurrencyCode } : {}),
           ...(input.creditLimitMinor !== undefined
             ? { creditLimitMinor: BigInt(input.creditLimitMinor) }
             : {}),
@@ -671,8 +692,12 @@ export class CreditCardService {
         .where(eq(creditCards.id, card.id))
         .returning();
 
-      // RF-043.2: Only OPEN invoices receive updated closing/due dates; CLOSED/PAID/ROLLED_OVER remain untouched
-      if (input.closingDay !== undefined || input.dueDay !== undefined) {
+      // RF-043.2: Only OPEN invoices receive updated closing/due dates (or empty currency change)
+      if (
+        input.closingDay !== undefined ||
+        input.dueDay !== undefined ||
+        currencyChanged
+      ) {
         const openInvoices = await tx.db
           .select()
           .from(creditCardInvoices)
@@ -693,8 +718,13 @@ export class CreditCardService {
           await tx.db
             .update(creditCardInvoices)
             .set({
-              closingDate: newDates.closingDate.toString(),
-              dueDate: newDates.dueDate.toString(),
+              ...(input.closingDay !== undefined || input.dueDay !== undefined
+                ? {
+                  closingDate: newDates.closingDate.toString(),
+                  dueDate: newDates.dueDate.toString(),
+                }
+                : {}),
+              ...(currencyChanged ? { currencyCode: nextCurrencyCode } : {}),
               updatedAt: new Date(),
             })
             .where(eq(creditCardInvoices.id, inv.id));
@@ -767,6 +797,83 @@ export class CreditCardService {
 
       return await this.buildCardDtoInTx(tx, updated);
     });
+  }
+
+  async deleteCard(
+    organizationId: string,
+    userId: string,
+    cardId: string,
+  ): Promise<DeleteCreditCardResponse> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const card = await this.findCardOrAuditAnomaly(tx, cardId, true);
+      await this.authz.requireContextPermission(
+        tx,
+        card.contextId,
+        "card:manage",
+      );
+      await this.getContextInfoInTx(tx, card.contextId, true);
+
+      const refs = await this.countCardOperationalRecordsInTx(tx, cardId);
+      if (refs.total > 0) {
+        throw new DomainInvariantError(
+          `Não é possível excluir o cartão "${card.name}" porque ele possui ${refs.total} vínculo(s) ou movimentação(ões) (${refs.summary}). Cancele-o em vez de excluir.`,
+          "RESOURCE_HAS_MOVEMENTS",
+        );
+      }
+
+      await tx.db
+        .delete(creditCardInvoices)
+        .where(
+          and(
+            eq(creditCardInvoices.organizationId, tx.organizationId),
+            eq(creditCardInvoices.creditCardId, cardId),
+          ),
+        );
+      await tx.db
+        .delete(creditCards)
+        .where(
+          and(
+            eq(creditCards.id, cardId),
+            eq(creditCards.organizationId, tx.organizationId),
+          ),
+        );
+
+      await this.audit.log(tx, {
+        contextId: card.contextId,
+        action: "CREDIT_CARD_DELETED",
+        entityType: "credit_card",
+        entityId: card.id,
+        beforeState: {
+          name: card.name,
+          currencyCode: card.currencyCode.trim(),
+          status: card.status,
+        },
+      });
+
+      return { deletedCardId: cardId };
+    });
+  }
+
+  private async countCardOperationalRecordsInTx(
+    tx: TenantTransaction,
+    cardId: string,
+  ): Promise<{ total: number; summary: string }> {
+    const res = await tx.db.execute(sql`
+      SELECT
+        (SELECT COUNT(*)::int FROM credit_card_purchases WHERE organization_id = ${tx.organizationId} AND credit_card_id = ${cardId}::uuid) AS purchases,
+        (SELECT COUNT(*)::int FROM credit_card_invoice_items WHERE organization_id = ${tx.organizationId} AND credit_card_id = ${cardId}::uuid) AS items,
+        (SELECT COUNT(*)::int FROM credit_card_payments WHERE organization_id = ${tx.organizationId} AND credit_card_id = ${cardId}::uuid) AS payments
+    `);
+    const r = (res as unknown as Array<Record<string, number>>)[0] ?? {};
+    const purchases = Number(r.purchases ?? 0);
+    const items = Number(r.items ?? 0);
+    const payments = Number(r.payments ?? 0);
+    const total = purchases + items + payments;
+    const parts: string[] = [];
+    if (purchases > 0) parts.push(`${purchases} compra(s)`);
+    if (items > 0) parts.push(`${items} item(ns) de fatura`);
+    if (payments > 0) parts.push(`${payments} pagamento(s)`);
+    return { total, summary: parts.join(", ") };
   }
 
   // =========================================================================
@@ -1459,6 +1566,416 @@ export class CreditCardService {
 
       const cardDto = await this.buildCardDtoInTx(tx, card);
       return { purchase: toPurchaseDto(updatedPurchase), card: cardDto };
+    });
+  }
+
+  async updatePurchase(
+    organizationId: string,
+    userId: string,
+    purchaseId: string,
+    input: UpdateCardPurchaseRequest,
+  ): Promise<CreateCardPurchaseResponse> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const purchase = await this.findPurchaseOrAuditAnomaly(
+        tx,
+        purchaseId,
+        true,
+      );
+      await this.authz.requireContextPermission(
+        tx,
+        purchase.contextId,
+        "card:manage",
+      );
+      await this.getContextInfoInTx(tx, purchase.contextId, true);
+
+      if (purchase.status !== "ACTIVE") {
+        throw new DomainInvariantError(
+          "Apenas compras ativas podem ser editadas.",
+          "INVOICE_NOT_OPEN_FOR_EDIT",
+        );
+      }
+
+      const card = await this.findCardOrAuditAnomaly(
+        tx,
+        purchase.creditCardId,
+        true,
+      );
+
+      const itemRows = await tx.db
+        .select({
+          item: creditCardInvoiceItems,
+          invoiceStatus: creditCardInvoices.status,
+        })
+        .from(creditCardInvoiceItems)
+        .innerJoin(
+          creditCardInvoices,
+          eq(creditCardInvoices.id, creditCardInvoiceItems.invoiceId),
+        )
+        .where(
+          and(
+            eq(creditCardInvoiceItems.organizationId, tx.organizationId),
+            eq(creditCardInvoiceItems.purchaseId, purchase.id),
+            eq(creditCardInvoiceItems.status, "ACTIVE"),
+          ),
+        )
+        .orderBy(asc(creditCardInvoiceItems.installmentNo));
+
+      if (itemRows.some((r) => r.invoiceStatus !== "OPEN")) {
+        throw new DomainInvariantError(
+          "Esta compra possui parcelas em fatura fechada, rolada ou paga e não pode ser editada diretamente.",
+          "INVOICE_NOT_OPEN_FOR_EDIT",
+        );
+      }
+
+      const invoiceIds = Array.from(
+        new Set(itemRows.map((r) => r.item.invoiceId)),
+      );
+      if (invoiceIds.length > 0) {
+        const payRows = await tx.db
+          .select({ id: creditCardPayments.id })
+          .from(creditCardPayments)
+          .where(
+            and(
+              eq(creditCardPayments.organizationId, tx.organizationId),
+              inArray(creditCardPayments.invoiceId, invoiceIds),
+              eq(creditCardPayments.status, "COMPLETED"),
+            ),
+          )
+          .limit(1);
+        if (payRows.length > 0) {
+          throw new DomainInvariantError(
+            "Já existe pagamento antecipado registrado na fatura desta compra.",
+            "INVOICE_NOT_OPEN_FOR_EDIT",
+          );
+        }
+      }
+
+      const nextCategoryId = input.categoryId ?? purchase.categoryId;
+      const nextSubcategoryId = input.subcategoryId !== undefined
+        ? input.subcategoryId
+        : purchase.subcategoryId;
+      const nextCostCenterId = input.costCenterId !== undefined
+        ? input.costCenterId
+        : purchase.costCenterId;
+
+      if (
+        input.categoryId !== undefined || input.subcategoryId !== undefined
+      ) {
+        await this.validateExpenseCategoryInTx(
+          tx,
+          purchase.contextId,
+          nextCategoryId,
+          nextSubcategoryId,
+        );
+      }
+      if (input.costCenterId !== undefined) {
+        await validateCostCenterInContextInTx(
+          tx,
+          purchase.contextId,
+          nextCostCenterId,
+        );
+      }
+
+      const cardCurrency = card.currencyCode.trim();
+      const nextOriginalCurrency = input.originalCurrencyCode
+        ? CurrencyRegistry.get(input.originalCurrencyCode).code
+        : purchase.originalCurrencyCode.trim();
+      const nextOriginalAmountMinor = input.originalAmountMinor !== undefined
+        ? BigInt(input.originalAmountMinor)
+        : purchase.originalAmountMinor;
+      const nextPurchaseDate = input.purchaseDate ?? purchase.purchaseDate;
+      const originalMoney = Money.fromMinor(
+        nextOriginalAmountMinor,
+        nextOriginalCurrency,
+      );
+      const nextIsInternational = nextOriginalCurrency !== cardCurrency;
+
+      let nextTotalAmountMinor = purchase.totalAmountMinor;
+      let nextExchangeRate = purchase.initialExchangeRate;
+      let nextExchangeRateId = purchase.exchangeRateId;
+
+      const amountOrCurrencyChanged = input.originalAmountMinor !== undefined ||
+        input.originalCurrencyCode !== undefined ||
+        input.customExchangeRate !== undefined ||
+        input.convertedTotalAmountMinor !== undefined ||
+        input.purchaseDate !== undefined;
+
+      if (amountOrCurrencyChanged) {
+        if (!nextIsInternational) {
+          if (
+            input.convertedTotalAmountMinor !== undefined &&
+            BigInt(input.convertedTotalAmountMinor) !==
+              originalMoney.amountMinor
+          ) {
+            throw new DomainInvariantError(
+              "Para compras na mesma moeda do cartão, o valor convertido deve ser igual ao valor original.",
+            );
+          }
+          nextTotalAmountMinor = originalMoney.amountMinor;
+          nextExchangeRate = "1.00000000";
+          nextExchangeRateId = null;
+        } else if (input.customExchangeRate) {
+          const rate = ExchangeRate.of(
+            nextOriginalCurrency,
+            cardCurrency,
+            input.customExchangeRate,
+          );
+          nextExchangeRate = rate.rateString;
+          nextExchangeRateId = null;
+          nextTotalAmountMinor = input.convertedTotalAmountMinor !== undefined
+            ? BigInt(input.convertedTotalAmountMinor)
+            : convertMoney(originalMoney, cardCurrency, rate).amountMinor;
+        } else if (input.convertedTotalAmountMinor !== undefined) {
+          nextTotalAmountMinor = BigInt(input.convertedTotalAmountMinor);
+          nextExchangeRateId = null;
+          const origUnits = 10n **
+            BigInt(CurrencyRegistry.get(nextOriginalCurrency).minorUnits);
+          const cardUnits = 10n **
+            BigInt(CurrencyRegistry.get(cardCurrency).minorUnits);
+          const scaled = divideBigIntRoundHalfUp(
+            nextTotalAmountMinor * origUnits * 100_000_000n,
+            originalMoney.amountMinor * cardUnits,
+          );
+          nextExchangeRate = ExchangeRate.of(
+            nextOriginalCurrency,
+            cardCurrency,
+            scaled > 0n ? scaled : 1n,
+          ).rateString;
+        } else {
+          const resolved = await this.currencyService.resolveRateInTx(
+            tx,
+            nextOriginalCurrency,
+            cardCurrency,
+            nextPurchaseDate,
+          );
+          nextExchangeRate = resolved.rate;
+          nextExchangeRateId = resolved.id;
+          nextTotalAmountMinor = convertMoney(
+            originalMoney,
+            cardCurrency,
+            resolved.rate,
+          ).amountMinor;
+        }
+      }
+
+      if (nextTotalAmountMinor <= 0n) {
+        throw new DomainInvariantError(
+          "O valor convertido da compra deve ser positivo.",
+          "NEGATIVE_OR_ZERO_AMOUNT",
+        );
+      }
+
+      const nextDescription = input.description !== undefined
+        ? input.description.trim()
+        : purchase.description;
+      const nextNotes = input.notes !== undefined
+        ? input.notes
+        : purchase.notes;
+
+      const [updatedPurchase] = await tx.db
+        .update(creditCardPurchases)
+        .set({
+          description: nextDescription,
+          notes: nextNotes,
+          purchaseDate: nextPurchaseDate,
+          categoryId: nextCategoryId,
+          subcategoryId: nextSubcategoryId,
+          costCenterId: nextCostCenterId,
+          totalAmountMinor: nextTotalAmountMinor,
+          originalAmountMinor: originalMoney.amountMinor,
+          originalCurrencyCode: nextOriginalCurrency,
+          initialExchangeRate: nextExchangeRate,
+          exchangeRateId: nextExchangeRateId,
+          isInternational: nextIsInternational,
+          updatedAt: new Date(),
+        })
+        .where(eq(creditCardPurchases.id, purchase.id))
+        .returning();
+
+      const installmentsCount = itemRows.length;
+      const nextInstallmentAmounts =
+        nextTotalAmountMinor !== purchase.totalAmountMinor
+          ? InstallmentSplitter.splitMinor(
+            nextTotalAmountMinor,
+            installmentsCount,
+          )
+          : itemRows.map((r) => r.item.amountMinor);
+
+      const updatedItems: (typeof creditCardInvoiceItems.$inferSelect)[] = [];
+      for (let i = 0; i < itemRows.length; i++) {
+        const row = itemRows[i].item;
+        const installmentNo = row.installmentNo ?? i + 1;
+        const totalInst = row.totalInstallments ?? installmentsCount;
+        const itemDesc = totalInst > 1
+          ? `${nextDescription} (${installmentNo}/${totalInst})`
+          : nextDescription;
+        const [updItem] = await tx.db
+          .update(creditCardInvoiceItems)
+          .set({
+            description: itemDesc,
+            amountMinor: nextInstallmentAmounts[i],
+            categoryId: nextCategoryId,
+            subcategoryId: nextSubcategoryId,
+            costCenterId: nextCostCenterId,
+            occurredDate: nextPurchaseDate,
+            metadata: nextIsInternational
+              ? {
+                isInternational: true,
+                originalAmountMinor: Number(originalMoney.amountMinor),
+                originalCurrencyCode: nextOriginalCurrency,
+                initialExchangeRate: nextExchangeRate,
+              }
+              : {},
+            updatedAt: new Date(),
+          })
+          .where(eq(creditCardInvoiceItems.id, row.id))
+          .returning();
+        updatedItems.push(updItem);
+      }
+
+      const { today } = await this.getContextInfoInTx(tx, purchase.contextId);
+      const invMap = await this.creditRepo.loadInvoiceSummariesForCardsInTx(
+        tx,
+        [card.id],
+        today,
+      );
+      const cardDto = toCreditCardDto(card, invMap.get(card.id) ?? [], today);
+
+      await this.audit.log(tx, {
+        contextId: purchase.contextId,
+        action: "CREDIT_CARD_PURCHASE_UPDATED",
+        entityType: "credit_card_purchase",
+        entityId: purchase.id,
+        beforeState: {
+          description: purchase.description,
+          totalAmountMinor: Number(purchase.totalAmountMinor),
+          purchaseDate: purchase.purchaseDate,
+        },
+        afterState: {
+          description: updatedPurchase.description,
+          totalAmountMinor: Number(updatedPurchase.totalAmountMinor),
+          purchaseDate: updatedPurchase.purchaseDate,
+        },
+      });
+
+      return {
+        purchase: toPurchaseDto(updatedPurchase),
+        items: updatedItems.map((it) => toInvoiceItemDto(it)),
+        card: cardDto,
+      };
+    });
+  }
+
+  async deletePurchase(
+    organizationId: string,
+    userId: string,
+    purchaseId: string,
+  ): Promise<DeleteCardPurchaseResponse> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const purchase = await this.findPurchaseOrAuditAnomaly(
+        tx,
+        purchaseId,
+        true,
+      );
+      await this.authz.requireContextPermission(
+        tx,
+        purchase.contextId,
+        "card:manage",
+      );
+      await this.getContextInfoInTx(tx, purchase.contextId, true);
+
+      const card = await this.findCardOrAuditAnomaly(
+        tx,
+        purchase.creditCardId,
+        true,
+      );
+
+      const itemRows = await tx.db
+        .select({
+          item: creditCardInvoiceItems,
+          invoiceStatus: creditCardInvoices.status,
+        })
+        .from(creditCardInvoiceItems)
+        .innerJoin(
+          creditCardInvoices,
+          eq(creditCardInvoices.id, creditCardInvoiceItems.invoiceId),
+        )
+        .where(
+          and(
+            eq(creditCardInvoiceItems.organizationId, tx.organizationId),
+            eq(creditCardInvoiceItems.purchaseId, purchase.id),
+          ),
+        );
+
+      if (itemRows.some((r) => r.invoiceStatus !== "OPEN")) {
+        throw new DomainInvariantError(
+          "Esta compra possui parcelas em fatura fechada, rolada ou paga e não pode ser excluída.",
+          "INVOICE_NOT_OPEN_FOR_EDIT",
+        );
+      }
+
+      const invoiceIds = Array.from(
+        new Set(itemRows.map((r) => r.item.invoiceId)),
+      );
+      if (invoiceIds.length > 0) {
+        const payRows = await tx.db
+          .select({ id: creditCardPayments.id })
+          .from(creditCardPayments)
+          .where(
+            and(
+              eq(creditCardPayments.organizationId, tx.organizationId),
+              inArray(creditCardPayments.invoiceId, invoiceIds),
+              eq(creditCardPayments.status, "COMPLETED"),
+            ),
+          )
+          .limit(1);
+        if (payRows.length > 0) {
+          throw new DomainInvariantError(
+            "Já existe pagamento antecipado registrado na fatura desta compra. Estorne o pagamento antes de excluir.",
+            "INVOICE_NOT_OPEN_FOR_EDIT",
+          );
+        }
+      }
+
+      await tx.db
+        .delete(creditCardInvoiceItems)
+        .where(
+          and(
+            eq(creditCardInvoiceItems.organizationId, tx.organizationId),
+            eq(creditCardInvoiceItems.purchaseId, purchase.id),
+          ),
+        );
+
+      await tx.db
+        .delete(creditCardPurchases)
+        .where(
+          and(
+            eq(creditCardPurchases.id, purchase.id),
+            eq(creditCardPurchases.organizationId, tx.organizationId),
+          ),
+        );
+
+      const { today } = await this.getContextInfoInTx(tx, purchase.contextId);
+      const invMap = await this.creditRepo.loadInvoiceSummariesForCardsInTx(
+        tx,
+        [card.id],
+        today,
+      );
+      const cardDto = toCreditCardDto(card, invMap.get(card.id) ?? [], today);
+
+      await this.audit.log(tx, {
+        contextId: purchase.contextId,
+        action: "CREDIT_CARD_PURCHASE_DELETED",
+        entityType: "credit_card_purchase",
+        entityId: purchase.id,
+        beforeState: {
+          description: purchase.description,
+          totalAmountMinor: Number(purchase.totalAmountMinor),
+          purchaseDate: purchase.purchaseDate,
+        },
+      });
+
+      return { deletedPurchaseId: purchaseId, card: cardDto };
     });
   }
 

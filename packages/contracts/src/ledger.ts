@@ -13,6 +13,7 @@ import {
   PositiveAmountMinorSchema,
   UuidSchema,
 } from "./common/primitives.ts";
+import { PaymentMethodKindSchema } from "./payment-method-presets.ts";
 
 // Enums aligned with PostgreSQL schema (section 5.2)
 export const AccountTypeSchema = z.enum([
@@ -221,11 +222,85 @@ export const UpdateAccountRequestSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
   institution: z.string().trim().max(120).nullable().optional(),
   accountType: AccountTypeSchema.optional(),
+  currencyCode: CurrencyCodeSchema.optional(),
   isLiquid: z.boolean().optional(),
   initialBalanceMinor: AmountMinorSchema.optional(),
   initialBalanceDate: CivilDateSchema.optional(),
 });
 export type UpdateAccountRequest = z.infer<typeof UpdateAccountRequestSchema>;
+
+export const DeleteAccountResponseSchema = z.object({
+  deletedAccountId: UuidSchema,
+});
+export type DeleteAccountResponse = z.infer<typeof DeleteAccountResponseSchema>;
+
+// Account Payment Methods (Stage 10 - RF-117..RF-119)
+export const AccountPaymentMethodDtoSchema = z.object({
+  id: UuidSchema,
+  organizationId: UuidSchema,
+  contextId: UuidSchema,
+  accountId: UuidSchema,
+  code: z.string(),
+  name: z.string(),
+  methodKind: PaymentMethodKindSchema,
+  isDefault: z.boolean(),
+  isActive: z.boolean(),
+  sortOrder: z.number().int().nonnegative(),
+  usageCount: z.number().int().nonnegative().optional(),
+  createdAt: IsoTimestampSchema,
+  updatedAt: IsoTimestampSchema,
+});
+export type AccountPaymentMethodDto = z.infer<
+  typeof AccountPaymentMethodDtoSchema
+>;
+
+export const ListPaymentMethodsQuerySchema = z.object({
+  includeInactive: z
+    .preprocess(
+      (v) => (v === "false" ? false : v === "true" ? true : v),
+      z.coerce.boolean().optional().default(false),
+    ),
+});
+export type ListPaymentMethodsQuery = z.infer<
+  typeof ListPaymentMethodsQuerySchema
+>;
+
+export const CreatePaymentMethodRequestSchema = z.object({
+  name: z.string().trim().min(1).max(80),
+  methodKind: PaymentMethodKindSchema,
+  code: z.string().trim().min(1).max(40).optional(),
+  isDefault: z.boolean().optional().default(false),
+  sortOrder: z.number().int().nonnegative().max(100000).optional().default(100),
+});
+export type CreatePaymentMethodRequest = z.infer<
+  typeof CreatePaymentMethodRequestSchema
+>;
+
+export const UpdatePaymentMethodRequestSchema = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  methodKind: PaymentMethodKindSchema.optional(),
+  isDefault: z.boolean().optional(),
+  isActive: z.boolean().optional(),
+  sortOrder: z.number().int().nonnegative().max(100000).optional(),
+});
+export type UpdatePaymentMethodRequest = z.infer<
+  typeof UpdatePaymentMethodRequestSchema
+>;
+
+export const ApplyPaymentMethodPresetsResponseSchema = z.object({
+  createdCount: z.number().int().nonnegative(),
+  items: z.array(AccountPaymentMethodDtoSchema),
+});
+export type ApplyPaymentMethodPresetsResponse = z.infer<
+  typeof ApplyPaymentMethodPresetsResponseSchema
+>;
+
+export const DeletePaymentMethodResponseSchema = z.object({
+  deletedPaymentMethodId: UuidSchema,
+});
+export type DeletePaymentMethodResponse = z.infer<
+  typeof DeletePaymentMethodResponseSchema
+>;
 
 export const ArchiveAccountRequestSchema = z.object({
   archived: z.boolean(),
@@ -265,6 +340,8 @@ export const LedgerMovementDtoSchema = z.object({
   reconciliationId: UuidSchema.nullable(),
   reversesMovementId: UuidSchema.nullable(),
   reversedByMovementId: UuidSchema.nullable(),
+  paymentMethodId: UuidSchema.nullable().optional(),
+  paymentMethodName: z.string().nullable().optional(),
   description: z.string(),
   createdByUserId: UuidSchema,
   createdAt: IsoTimestampSchema,
@@ -282,6 +359,7 @@ export const AccountStatementQuerySchema = PaginationQuerySchema.extend({
   from: CivilDateSchema.optional(),
   to: CivilDateSchema.optional(),
   movementType: MovementTypeSchema.optional(),
+  paymentMethodId: UuidSchema.optional(),
   search: z.string().trim().max(120).optional(),
 });
 export type AccountStatementQuery = z.infer<typeof AccountStatementQuerySchema>;
@@ -312,17 +390,26 @@ export const FinancialEntryDtoSchema = z.object({
   entryKind: EntryKindSchema,
   originType: EntryOriginTypeSchema,
   description: z.string(),
+  isDescriptionAutoDerived: z.boolean().optional(),
   notes: z.string().nullable(),
   currencyCode: CurrencyCodeSchema,
   plannedAmountMinor: NonNegativeAmountMinorSchema,
   settledAmountMinor: NonNegativeAmountMinorSchema,
   remainingAmountMinor: NonNegativeAmountMinorSchema,
   categoryId: UuidSchema,
+  categoryName: z.string().nullable().optional(),
   subcategoryId: UuidSchema.nullable(),
+  subcategoryName: z.string().nullable().optional(),
   costCenterId: UuidSchema.nullable().optional(),
   expectedAccountId: UuidSchema.nullable(),
+  expectedPaymentMethodId: UuidSchema.nullable().optional(),
+  expectedPaymentMethodName: z.string().nullable().optional(),
   lastSettledAccountId: UuidSchema.nullable().optional(),
   settledAccountIds: z.array(UuidSchema).optional(),
+  lastSettledPaymentMethodId: UuidSchema.nullable().optional(),
+  lastSettledPaymentMethodName: z.string().nullable().optional(),
+  paymentMethodId: UuidSchema.nullable().optional(),
+  paymentMethodName: z.string().nullable().optional(),
   competenceDate: CivilDateSchema,
   dueDate: CivilDateSchema,
   lastSettlementDate: CivilDateSchema.nullable(),
@@ -348,6 +435,7 @@ export type FinancialEntryDto = z.infer<typeof FinancialEntryDtoSchema>;
 
 export const ImmediateSettlementInputSchema = z.object({
   accountId: UuidSchema,
+  paymentMethodId: UuidSchema.nullable().optional(),
   settledAmountMinor: PositiveAmountMinorSchema,
   settlementDate: CivilDateSchema,
   exchangeRateOverride: ExchangeRateStringSchema.optional(),
@@ -359,7 +447,7 @@ export type ImmediateSettlementInput = z.infer<
 export const CreateEntryRequestSchema = z
   .object({
     entryKind: EntryKindSchema,
-    description: z.string().trim().min(1).max(200),
+    description: z.string().trim().max(200).nullable().optional(),
     plannedAmountMinor: NonNegativeAmountMinorSchema.optional(),
     amountMode: AmountModeSchema.optional().default("FIXED"),
     indexation: ExpenseIndexationInputSchema.nullable().optional(),
@@ -368,6 +456,7 @@ export const CreateEntryRequestSchema = z
     subcategoryId: UuidSchema.nullable().optional(),
     costCenterId: UuidSchema.nullable().optional(),
     expectedAccountId: UuidSchema.nullable().optional(),
+    expectedPaymentMethodId: UuidSchema.nullable().optional(),
     competenceDate: CivilDateSchema,
     dueDate: CivilDateSchema,
     notes: z.string().trim().max(1000).nullable().optional(),
@@ -375,9 +464,50 @@ export const CreateEntryRequestSchema = z
       "PENDING",
     ),
     immediateSettlement: ImmediateSettlementInputSchema.optional(),
+    isUnplannedExtra: z.boolean().optional(),
+    matchPendingEntryId: UuidSchema.optional(),
+    settlementMode: SettlementModeSchema.optional(),
     closedCycleOverrideReason: z.string().trim().min(5).max(500).optional(),
   })
   .superRefine((data, ctx) => {
+    if (data.isUnplannedExtra && data.matchPendingEntryId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["matchPendingEntryId"],
+        message:
+          "Não é possível combinar lançamento extra com baixa de previsão existente.",
+      });
+    }
+    if (data.isUnplannedExtra) {
+      if (!data.immediateSettlement) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["immediateSettlement"],
+          message:
+            "Lançamento extra exige liquidação imediata (pago/recebido).",
+        });
+      }
+      if (data.amountMode === "PERCENTAGE_OF_REVENUE") {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["amountMode"],
+          message:
+            "Lançamento extra não pode ser vinculado a percentual sobre receita.",
+        });
+      }
+      return;
+    }
+    if (data.matchPendingEntryId) {
+      if (!data.immediateSettlement) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["immediateSettlement"],
+          message:
+            "Informe os dados de liquidação para dar baixa na previsão selecionada.",
+        });
+      }
+      return;
+    }
     if (data.amountMode === "FIXED") {
       if (data.plannedAmountMinor === undefined) {
         ctx.addIssue({
@@ -416,14 +546,18 @@ export type CreateEntryRequest = z.infer<typeof CreateEntryRequestSchema>;
 
 export const UpdateEntryRequestSchema = z
   .object({
-    description: z.string().trim().min(1).max(200).optional(),
+    entryKind: EntryKindSchema.optional(),
+    description: z.string().trim().max(200).nullable().optional(),
+    autoDeriveDescription: z.boolean().optional(),
     plannedAmountMinor: NonNegativeAmountMinorSchema.optional(),
     amountMode: AmountModeSchema.optional(),
     indexation: ExpenseIndexationInputSchema.nullable().optional(),
+    currencyCode: CurrencyCodeSchema.optional(),
     categoryId: UuidSchema.optional(),
     subcategoryId: UuidSchema.nullable().optional(),
     costCenterId: UuidSchema.nullable().optional(),
     expectedAccountId: UuidSchema.nullable().optional(),
+    expectedPaymentMethodId: UuidSchema.nullable().optional(),
     competenceDate: CivilDateSchema.optional(),
     dueDate: CivilDateSchema.optional(),
     notes: z.string().trim().max(1000).nullable().optional(),
@@ -451,22 +585,65 @@ export const UpdateEntryRequestSchema = z
   });
 export type UpdateEntryRequest = z.infer<typeof UpdateEntryRequestSchema>;
 
+export const DeleteEntryResponseSchema = z.object({
+  deletedEntryId: UuidSchema,
+});
+export type DeleteEntryResponse = z.infer<typeof DeleteEntryResponseSchema>;
+
+export function parseEntryStatusFilter(
+  rawStatus?: string | null,
+): EffectiveEntryStatus[] {
+  if (!rawStatus) return [];
+  const trimmed = rawStatus.trim();
+  if (!trimmed) return [];
+  const parts = trimmed
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const unique: EffectiveEntryStatus[] = [];
+  for (const part of parts) {
+    const parsed = EffectiveEntryStatusSchema.parse(part);
+    if (!unique.includes(parsed)) {
+      unique.push(parsed);
+    }
+  }
+  return unique;
+}
+
 export const ListEntriesQuerySchema = PaginationQuerySchema.extend({
   from: CivilDateSchema.optional(),
   to: CivilDateSchema.optional(),
   dateField: z.enum(["competence", "due", "settlement"]).optional().default(
     "due",
   ),
-  status: EffectiveEntryStatusSchema.optional(),
+  status: z
+    .union([
+      EffectiveEntryStatusSchema,
+      z.string().trim().refine(
+        (val) => {
+          if (val.length === 0) return true;
+          const parts = val.split(",").map((s) => s.trim()).filter(Boolean);
+          return (
+            parts.length > 0 &&
+            parts.every((s) => EffectiveEntryStatusSchema.safeParse(s).success)
+          );
+        },
+        { message: "Status inválido na consulta de lançamentos." },
+      ),
+    ])
+    .optional(),
   entryKind: EntryKindSchema.optional(),
   categoryId: UuidSchema.optional(),
+  subcategoryId: UuidSchema.optional(),
   accountId: UuidSchema.optional(),
+  paymentMethodId: UuidSchema.optional(),
   search: z.string().trim().max(120).optional(),
 });
 export type ListEntriesQuery = z.infer<typeof ListEntriesQuerySchema>;
 
 export const SettleEntryRequestSchema = z.object({
   accountId: UuidSchema,
+  paymentMethodId: UuidSchema.nullable().optional(),
   amountMinor: PositiveAmountMinorSchema,
   settlementDate: CivilDateSchema,
   mode: SettlementModeSchema,
@@ -531,6 +708,8 @@ export const CreateTransferRequestSchema = z
   .object({
     sourceAccountId: UuidSchema,
     targetAccountId: UuidSchema,
+    sourcePaymentMethodId: UuidSchema.nullable().optional(),
+    destinationPaymentMethodId: UuidSchema.nullable().optional(),
     sourceAmountMinor: PositiveAmountMinorSchema,
     targetAmountMinor: PositiveAmountMinorSchema.optional(),
     exchangeRate: ExchangeRateStringSchema.optional(),
@@ -559,6 +738,10 @@ export const TransferDtoSchema = z.object({
   targetContextId: UuidSchema,
   sourceAccountId: UuidSchema,
   targetAccountId: UuidSchema,
+  sourcePaymentMethodId: UuidSchema.nullable().optional(),
+  sourcePaymentMethodName: z.string().nullable().optional(),
+  destinationPaymentMethodId: UuidSchema.nullable().optional(),
+  destinationPaymentMethodName: z.string().nullable().optional(),
   sourceAmountMinor: PositiveAmountMinorSchema,
   sourceCurrencyCode: CurrencyCodeSchema,
   targetAmountMinor: PositiveAmountMinorSchema,

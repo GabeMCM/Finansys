@@ -42,6 +42,25 @@ export const financialAccounts = pgTable("financial_accounts", {
     .defaultNow(),
 });
 
+export const accountPaymentMethods = pgTable("account_payment_methods", {
+  id: uuid("id").primaryKey(),
+  organizationId: uuid("organization_id").notNull(),
+  contextId: uuid("context_id").notNull(),
+  accountId: uuid("account_id").notNull(),
+  code: text("code").notNull(),
+  name: text("name").notNull(),
+  methodKind: text("method_kind").notNull(),
+  isDefault: boolean("is_default").notNull().default(false),
+  isActive: boolean("is_active").notNull().default(true),
+  sortOrder: integer("sort_order").notNull().default(100),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" })
+    .notNull()
+    .defaultNow(),
+});
+
 export const financialEntries = pgTable("financial_entries", {
   id: uuid("id").primaryKey(),
   organizationId: uuid("organization_id").notNull(),
@@ -49,6 +68,9 @@ export const financialEntries = pgTable("financial_entries", {
   entryKind: text("entry_kind").notNull(),
   originType: text("origin_type").notNull().default("MANUAL"),
   description: text("description").notNull(),
+  isDescriptionAutoDerived: boolean("is_description_auto_derived")
+    .notNull()
+    .default(false),
   notes: text("notes"),
   currencyCode: char("currency_code", { length: 3 })
     .notNull()
@@ -62,6 +84,7 @@ export const financialEntries = pgTable("financial_entries", {
   subcategoryId: uuid("subcategory_id"),
   costCenterId: uuid("cost_center_id"),
   expectedAccountId: uuid("expected_account_id"),
+  expectedPaymentMethodId: uuid("expected_payment_method_id"),
   competenceDate: date("competence_date", { mode: "string" }).notNull(),
   dueDate: date("due_date", { mode: "string" }).notNull(),
   lastSettlementDate: date("last_settlement_date", { mode: "string" }),
@@ -114,6 +137,8 @@ export const transfers = pgTable("transfers", {
   targetContextId: uuid("target_context_id").notNull(),
   sourceAccountId: uuid("source_account_id").notNull(),
   targetAccountId: uuid("target_account_id").notNull(),
+  sourcePaymentMethodId: uuid("source_payment_method_id"),
+  destinationPaymentMethodId: uuid("destination_payment_method_id"),
   sourceAmountMinor: bigint("source_amount_minor", { mode: "bigint" })
     .notNull(),
   sourceCurrencyCode: char("source_currency_code", { length: 3 })
@@ -200,6 +225,7 @@ export const ledgerMovements = pgTable("ledger_movements", {
   reconciliationId: uuid("reconciliation_id"),
   reversesMovementId: uuid("reverses_movement_id"),
   reversedByMovementId: uuid("reversed_by_movement_id"),
+  paymentMethodId: uuid("payment_method_id"),
   description: text("description").notNull(),
   createdByUserId: uuid("created_by_user_id")
     .notNull()

@@ -27,10 +27,13 @@ import type {
   CancelEntryRequest,
   CancelReserveRequest,
   CategoryDto,
+  CategoryNature,
   ChangePasswordRequest,
   CloseInvoiceRequest,
   CloseInvoiceResponse,
   CommitmentDetailDto,
+  CommitmentDirection,
+  CommitmentType,
   CompleteFirstAccessPasswordRequest,
   CompleteReserveRequest,
   ConfirmCloseCycleRequest,
@@ -93,12 +96,14 @@ import type {
   EditOccurrenceInScopeResponse,
   EndRecurrenceRequest,
   EntryAttachmentDto,
+  EntryKind,
   ExchangeRateDto,
   ExecutiveDashboardDto,
   ExportCsvRequest,
   ExportPdfSnapshotRequest,
   FirstAccessChallengeResponse,
   FirstAccessCompleteResponse,
+  ImmediateSettlementInput,
   IndexedExpenseDivergenceDto,
   IssueMemberResetLinkResponse,
   ListCostCentersQuery,
@@ -148,6 +153,8 @@ import type {
   ReconciliationPreviewRequest,
   ReconciliationPreviewResponse,
   RecurrenceDetailDto,
+  RecurrenceEntryKind,
+  RecurrenceFrequency,
   RecurrenceRuleDto,
   RedeemRecoveryCodeRequest,
   RedeemToFreeRequest,
@@ -211,6 +218,7 @@ import type {
   YearOverYearComparisonDto,
   YoyComparisonQuery,
 } from "@finance/contracts";
+import type { PaymentMethodKind } from "@/shared/paymentMethods/paymentMethodPresets.ts";
 import {
   apiDownloadBlob,
   apiPaginatedRequest,
@@ -460,6 +468,7 @@ export interface CreateCategoryExtendedPayload extends CreateCategoryRequest {
 }
 
 export interface UpdateCategoryExtendedPayload extends UpdateCategoryRequest {
+  nature?: CategoryNature;
   colorToken?: CategoryColorToken | null;
   iconName?: CategoryIconName | null;
   sortOrder?: number;
@@ -467,6 +476,248 @@ export interface UpdateCategoryExtendedPayload extends UpdateCategoryRequest {
   reactivateParent?: boolean;
   propagateDreToChildren?: boolean;
 }
+
+// =============================================================================
+// ETAPA 10 (TASK-011): Formas de Pagamento por Conta, Autonomia Segura & Sem Descrição
+// =============================================================================
+
+export interface AccountPaymentMethodDto {
+  id: string;
+  organizationId: string;
+  contextId: string;
+  accountId: string;
+  code?: string;
+  name: string;
+  methodKind: PaymentMethodKind;
+  kind?: PaymentMethodKind;
+  isDefault: boolean;
+  isActive: boolean;
+  sortOrder: number;
+  usageCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateAccountPaymentMethodInput {
+  name: string;
+  methodKind: PaymentMethodKind;
+  code?: string;
+  isDefault?: boolean;
+  sortOrder?: number;
+}
+
+export interface CreateAccountPaymentMethodRequest {
+  name: string;
+  methodKind: PaymentMethodKind;
+  code?: string;
+  isDefault?: boolean;
+  sortOrder?: number;
+}
+
+export interface UpdateAccountPaymentMethodRequest {
+  name?: string;
+  methodKind?: PaymentMethodKind;
+  isDefault?: boolean;
+  isActive?: boolean;
+  sortOrder?: number;
+}
+
+export type CreateAccountPayload = CreateAccountRequest & {
+  paymentMethods?: CreateAccountPaymentMethodInput[];
+};
+
+export type UpdateAccountPayload = UpdateAccountRequest & {
+  currencyCode?: string;
+};
+
+export type FinancialEntryViewDto = FinancialEntryDto & {
+  isDescriptionAutoDerived?: boolean;
+  expectedPaymentMethodId?: string | null;
+  expectedPaymentMethodName?: string | null;
+  lastSettledPaymentMethodId?: string | null;
+  lastSettledPaymentMethodName?: string | null;
+  settledPaymentMethodIds?: string[];
+  categoryName?: string | null;
+  subcategoryName?: string | null;
+};
+
+export type LedgerMovementViewDto = LedgerMovementDto & {
+  paymentMethodId?: string | null;
+  paymentMethodName?: string | null;
+};
+
+export type TransferViewDto = TransferDto & {
+  sourcePaymentMethodId?: string | null;
+  sourcePaymentMethodName?: string | null;
+  destinationPaymentMethodId?: string | null;
+  destinationPaymentMethodName?: string | null;
+};
+
+export type ImmediateSettlementExtendedInput = ImmediateSettlementInput & {
+  paymentMethodId?: string | null;
+};
+
+export type CreateEntryPayload = Omit<
+  CreateEntryRequest,
+  "description" | "immediateSettlement"
+> & {
+  description?: string | null;
+  expectedPaymentMethodId?: string | null;
+  immediateSettlement?: ImmediateSettlementExtendedInput;
+};
+
+export type UpdateEntryPayload = Omit<UpdateEntryRequest, "description"> & {
+  description?: string | null;
+  entryKind?: EntryKind;
+  currencyCode?: string;
+  expectedPaymentMethodId?: string | null;
+  autoDeriveDescription?: boolean;
+};
+
+export type ListEntriesExtendedQuery = Omit<
+  Partial<ListEntriesQuery>,
+  "status"
+> & {
+  status?: string;
+  subcategoryId?: string;
+  paymentMethodId?: string;
+};
+
+export type AccountStatementExtendedQuery = Partial<AccountStatementQuery> & {
+  paymentMethodId?: string;
+};
+
+export type SettleEntryPayload = SettleEntryRequest & {
+  paymentMethodId?: string | null;
+};
+
+export type CreateTransferPayload = CreateTransferRequest & {
+  sourcePaymentMethodId?: string | null;
+  destinationPaymentMethodId?: string | null;
+};
+
+export type CostCenterViewDto = CostCenterDto & {
+  usageCount?: number;
+};
+
+export type UpdateCreditCardPayload = UpdateCreditCardRequest & {
+  currencyCode?: string;
+};
+
+export interface UpdateCardPurchaseRequest {
+  description?: string;
+  originalAmountMinor?: number;
+  originalCurrencyCode?: string;
+  customExchangeRate?: string;
+  convertedTotalAmountMinor?: number;
+  installmentsCount?: number;
+  customInstallmentsMinor?: number[];
+  purchaseDate?: string;
+  categoryId?: string;
+  subcategoryId?: string | null;
+  costCenterId?: string | null;
+  notes?: string | null;
+}
+
+export type PayInvoicePayload = PayInvoiceRequest & {
+  paymentMethodId?: string | null;
+};
+
+export type ConfirmRolloverPayload = ConfirmRolloverInput & {
+  paymentMethodId?: string | null;
+};
+
+export type UpdateReservePayload = UpdateReserveRequest & {
+  currencyCode?: string;
+};
+
+export type ContributeToReservePayload = ContributeToReserveInput & {
+  paymentMethodId?: string | null;
+  sourcePaymentMethodId?: string | null;
+  destinationPaymentMethodId?: string | null;
+};
+
+export type RedeemToFreePayload = Omit<
+  RedeemToFreeInput,
+  "optionalTransfer"
+> & {
+  optionalTransfer?: NonNullable<RedeemToFreeInput["optionalTransfer"]> & {
+    sourcePaymentMethodId?: string | null;
+    destinationPaymentMethodId?: string | null;
+  };
+};
+
+export type UtilizeReserveForExpensePayload =
+  Omit<UtilizeReserveForExpenseInput, "newExpense"> & {
+    paymentMethodId?: string | null;
+    newExpense?: Omit<
+      NonNullable<UtilizeReserveForExpenseInput["newExpense"]>,
+      "description"
+    > & {
+      description?: string | null;
+    };
+  };
+
+export type CreateRecurrencePayload = CreateRecurrenceRequest & {
+  expectedPaymentMethodId?: string | null;
+};
+
+export type UpdateRecurrencePayload = UpdateRecurrenceRequest & {
+  entryKind?: RecurrenceEntryKind;
+  currencyCode?: string;
+  frequency?: RecurrenceFrequency;
+  customIntervalUnit?: "DAY" | "WEEK" | "MONTH" | null;
+  customIntervalValue?: number | null;
+  nominalDay?: number | null;
+  semiMonthlySecondDay?: number | null;
+  weekday?: number | null;
+  startDate?: string;
+  expectedPaymentMethodId?: string | null;
+};
+
+export type CreateCommitmentPayload = CreateCommitmentRequest & {
+  expectedPaymentMethodId?: string | null;
+};
+
+export type FinancialCommitmentViewDto = FinancialCommitmentDto & {
+  expectedPaymentMethodId?: string | null;
+  expectedPaymentMethodName?: string | null;
+};
+
+export interface UpdateCommitmentRequest {
+  name?: string;
+  commitmentType?: CommitmentType;
+  direction?: CommitmentDirection;
+  currencyCode?: string;
+  totalAmountMinor?: number;
+  installmentsCount?: number;
+  frequency?:
+    | "MONTHLY"
+    | "BIWEEKLY_14D"
+    | "SEMI_MONTHLY"
+    | "BIMONTHLY"
+    | "QUARTERLY"
+    | "SEMIANNUAL"
+    | "ANNUAL"
+    | "CUSTOM";
+  customIntervalUnit?: "DAY" | "WEEK" | "MONTH" | null;
+  customIntervalValue?: number | null;
+  nominalDay?: number;
+  shortMonthPolicy?: ShortMonthPolicy;
+  weekendPolicy?: WeekendPolicy;
+  startDate?: string;
+  expectedAccountId?: string | null;
+  expectedPaymentMethodId?: string | null;
+  categoryId?: string;
+  subcategoryId?: string | null;
+  costCenterId?: string | null;
+  customInstallmentsMinor?: number[];
+  notes?: string | null;
+}
+
+export type EarlyPayoffCommitmentPayload = EarlyPayoffCommitmentRequest & {
+  paymentMethodId?: string | null;
+};
 
 export interface ReorderCategoriesRequest {
   items: { categoryId: string; sortOrder: number }[];
@@ -530,6 +781,11 @@ export const contextsApi = {
         body: payload,
       },
     ),
+
+  delete: (contextId: string) =>
+    apiRequest<void>(`/contexts/${encodeURIComponent(contextId)}`, {
+      method: "DELETE",
+    }),
 
   listCategories: (
     contextId: string,
@@ -609,6 +865,53 @@ export const contextsApi = {
     ),
 };
 
+export const paymentMethodsApi = {
+  list: (accountId: string, query?: { includeInactive?: boolean }) =>
+    apiRequest<AccountPaymentMethodDto[]>(
+      `/accounts/${encodeURIComponent(accountId)}/payment-methods`,
+      { query },
+    ),
+
+  create: (accountId: string, payload: CreateAccountPaymentMethodRequest) =>
+    apiRequest<AccountPaymentMethodDto>(
+      `/accounts/${encodeURIComponent(accountId)}/payment-methods`,
+      {
+        method: "POST",
+        body: payload,
+      },
+    ),
+
+  applyDefaults: async (accountId: string) => {
+    const res = await apiRequest<
+      | { createdCount?: number; items: AccountPaymentMethodDto[] }
+      | AccountPaymentMethodDto[]
+    >(`/accounts/${encodeURIComponent(accountId)}/payment-methods/apply-defaults`, {
+      method: "POST",
+    });
+    const normalized = Array.isArray(res.data)
+      ? res.data
+      : res.data?.items ?? [];
+    return { ...res, data: normalized };
+  },
+
+  update: (
+    paymentMethodId: string,
+    payload: UpdateAccountPaymentMethodRequest,
+  ) =>
+    apiRequest<AccountPaymentMethodDto>(
+      `/payment-methods/${encodeURIComponent(paymentMethodId)}`,
+      {
+        method: "PATCH",
+        body: payload,
+      },
+    ),
+
+  delete: (paymentMethodId: string) =>
+    apiRequest<void>(`/payment-methods/${encodeURIComponent(paymentMethodId)}`, {
+      method: "DELETE",
+    }),
+};
+
 export const ledgerApi = {
   listAccounts: (contextId: string, query?: Partial<ListAccountsQuery>) =>
     apiRequest<FinancialAccountDto[]>(
@@ -616,7 +919,7 @@ export const ledgerApi = {
       { query },
     ),
 
-  createAccount: (contextId: string, payload: CreateAccountRequest) =>
+  createAccount: (contextId: string, payload: CreateAccountPayload) =>
     apiRequest<FinancialAccountDto>(
       `/contexts/${encodeURIComponent(contextId)}/accounts`,
       {
@@ -630,7 +933,7 @@ export const ledgerApi = {
       `/accounts/${encodeURIComponent(accountId)}`,
     ),
 
-  updateAccount: (accountId: string, payload: UpdateAccountRequest) =>
+  updateAccount: (accountId: string, payload: UpdateAccountPayload) =>
     apiRequest<FinancialAccountDto>(
       `/accounts/${encodeURIComponent(accountId)}`,
       {
@@ -648,6 +951,11 @@ export const ledgerApi = {
       },
     ),
 
+  deleteAccount: (accountId: string) =>
+    apiRequest<void>(`/accounts/${encodeURIComponent(accountId)}`, {
+      method: "DELETE",
+    }),
+
   getAccountBalance: (accountId: string, asOfDate?: string) =>
     apiRequest<AccountBalanceDto>(
       `/accounts/${encodeURIComponent(accountId)}/balance`,
@@ -656,21 +964,21 @@ export const ledgerApi = {
 
   getAccountStatement: (
     accountId: string,
-    query?: Partial<AccountStatementQuery>,
+    query?: AccountStatementExtendedQuery,
   ) =>
     apiRequest<AccountStatementDto & { pagination?: PaginationMeta }>(
       `/accounts/${encodeURIComponent(accountId)}/statement`,
       { query },
     ),
 
-  listEntries: (contextId: string, query?: Partial<ListEntriesQuery>) =>
-    apiPaginatedRequest<FinancialEntryDto>(
+  listEntries: (contextId: string, query?: ListEntriesExtendedQuery) =>
+    apiPaginatedRequest<FinancialEntryViewDto>(
       `/contexts/${encodeURIComponent(contextId)}/entries`,
       { query },
     ),
 
-  createEntry: (contextId: string, payload: CreateEntryRequest) =>
-    apiRequest<FinancialEntryDto>(
+  createEntry: (contextId: string, payload: CreateEntryPayload) =>
+    apiRequest<FinancialEntryViewDto>(
       `/contexts/${encodeURIComponent(contextId)}/entries`,
       {
         method: "POST",
@@ -678,13 +986,24 @@ export const ledgerApi = {
       },
     ),
 
-  updateEntry: (entryId: string, payload: UpdateEntryRequest) =>
-    apiRequest<FinancialEntryDto>(`/entries/${encodeURIComponent(entryId)}`, {
-      method: "PATCH",
-      body: payload,
+  updateEntry: (entryId: string, payload: UpdateEntryPayload) =>
+    apiRequest<FinancialEntryViewDto>(
+      `/entries/${encodeURIComponent(entryId)}`,
+      {
+        method: "PATCH",
+        body: payload,
+      },
+    ),
+
+  deleteEntry: (entryId: string, closedCycleOverrideReason?: string) =>
+    apiRequest<void>(`/entries/${encodeURIComponent(entryId)}`, {
+      method: "DELETE",
+      query: closedCycleOverrideReason
+        ? { closedCycleOverrideReason }
+        : undefined,
     }),
 
-  settleEntry: (entryId: string, payload: SettleEntryRequest) =>
+  settleEntry: (entryId: string, payload: SettleEntryPayload) =>
     apiRequest<SettleEntryResponse>(
       `/entries/${encodeURIComponent(entryId)}/settle`,
       {
@@ -742,8 +1061,8 @@ export const ledgerApi = {
       { query },
     ),
 
-  createTransfer: (payload: CreateTransferRequest) =>
-    apiRequest<{ transfer: TransferDto; movements: LedgerMovementDto[] }>(
+  createTransfer: (payload: CreateTransferPayload) =>
+    apiRequest<{ transfer: TransferViewDto; movements: LedgerMovementViewDto[] }>(
       "/transfers",
       {
         method: "POST",
@@ -842,7 +1161,7 @@ export const planningApi = {
       { query },
     ),
 
-  createRecurrence: (contextId: string, payload: CreateRecurrenceRequest) =>
+  createRecurrence: (contextId: string, payload: CreateRecurrencePayload) =>
     apiRequest<RecurrenceRuleDto>(
       `/contexts/${encodeURIComponent(contextId)}/recurrences`,
       {
@@ -856,7 +1175,7 @@ export const planningApi = {
       `/recurrences/${encodeURIComponent(ruleId)}`,
     ),
 
-  updateRecurrence: (ruleId: string, payload: UpdateRecurrenceRequest) =>
+  updateRecurrence: (ruleId: string, payload: UpdateRecurrencePayload) =>
     apiRequest<{
       rule: RecurrenceRuleDto;
       updatedCount: number;
@@ -864,6 +1183,17 @@ export const planningApi = {
     }>(`/recurrences/${encodeURIComponent(ruleId)}`, {
       method: "PATCH",
       body: payload,
+    }),
+
+  deleteRecurrence: (ruleId: string, closedCycleOverrideReason?: string) =>
+    apiRequest<{
+      deletedRecurrenceId?: string;
+      deletedOpenEntriesCount?: number;
+    } | void>(`/recurrences/${encodeURIComponent(ruleId)}`, {
+      method: "DELETE",
+      query: closedCycleOverrideReason
+        ? { closedCycleOverrideReason }
+        : undefined,
     }),
 
   pauseRecurrence: (
@@ -1061,12 +1391,12 @@ export const planningApi = {
 
   // Compromissos limitados
   listCommitments: (contextId: string, status?: string) =>
-    apiRequest<FinancialCommitmentDto[]>(
+    apiRequest<FinancialCommitmentViewDto[]>(
       `/contexts/${encodeURIComponent(contextId)}/commitments`,
       { query: { status } },
     ),
 
-  createCommitment: (contextId: string, payload: CreateCommitmentRequest) =>
+  createCommitment: (contextId: string, payload: CreateCommitmentPayload) =>
     apiRequest<CommitmentDetailDto>(
       `/contexts/${encodeURIComponent(contextId)}/commitments`,
       {
@@ -1080,6 +1410,29 @@ export const planningApi = {
     apiRequest<CommitmentDetailDto>(
       `/commitments/${encodeURIComponent(commitmentId)}`,
     ),
+
+  updateCommitment: (
+    commitmentId: string,
+    payload: UpdateCommitmentRequest,
+  ) =>
+    apiRequest<CommitmentDetailDto>(
+      `/commitments/${encodeURIComponent(commitmentId)}`,
+      {
+        method: "PATCH",
+        body: payload,
+      },
+    ),
+
+  deleteCommitment: (
+    commitmentId: string,
+    closedCycleOverrideReason?: string,
+  ) =>
+    apiRequest<void>(`/commitments/${encodeURIComponent(commitmentId)}`, {
+      method: "DELETE",
+      query: closedCycleOverrideReason
+        ? { closedCycleOverrideReason }
+        : undefined,
+    }),
 
   anticipateInstallments: (
     commitmentId: string,
@@ -1096,7 +1449,7 @@ export const planningApi = {
 
   earlyPayoffCommitment: (
     commitmentId: string,
-    payload: EarlyPayoffCommitmentRequest,
+    payload: EarlyPayoffCommitmentPayload,
   ) =>
     apiRequest<CommitmentDetailDto>(
       `/commitments/${encodeURIComponent(commitmentId)}/early-payoff`,
@@ -1312,10 +1665,20 @@ export const reservesApi = {
       },
     ),
 
-  update: (reserveId: string, payload: UpdateReserveRequest) =>
+  update: (reserveId: string, payload: UpdateReservePayload) =>
     apiRequest<ReserveDto>(`/reserves/${encodeURIComponent(reserveId)}`, {
       method: "PATCH",
       body: payload,
+    }),
+
+  deleteReserve: (reserveId: string) =>
+    apiRequest<void>(`/reserves/${encodeURIComponent(reserveId)}`, {
+      method: "DELETE",
+    }),
+
+  deleteSchedule: (reserveId: string) =>
+    apiRequest<void>(`/reserves/${encodeURIComponent(reserveId)}/schedule`, {
+      method: "DELETE",
     }),
 
   complete: (reserveId: string, payload: CompleteReserveInput) =>
@@ -1345,7 +1708,7 @@ export const reservesApi = {
       { query },
     ),
 
-  contribute: (reserveId: string, payload: ContributeToReserveInput) =>
+  contribute: (reserveId: string, payload: ContributeToReservePayload) =>
     apiRequest<ContributeToReserveResponse>(
       `/reserves/${encodeURIComponent(reserveId)}/contribute`,
       {
@@ -1355,7 +1718,7 @@ export const reservesApi = {
       },
     ),
 
-  redeemToFree: (reserveId: string, payload: RedeemToFreeInput) =>
+  redeemToFree: (reserveId: string, payload: RedeemToFreePayload) =>
     apiRequest<RedeemToFreeResponse>(
       `/reserves/${encodeURIComponent(reserveId)}/redeem`,
       {
@@ -1367,7 +1730,7 @@ export const reservesApi = {
 
   utilizeForExpense: (
     reserveId: string,
-    payload: UtilizeReserveForExpenseInput,
+    payload: UtilizeReserveForExpensePayload,
   ) =>
     apiRequest<UtilizeReserveForExpenseResponse>(
       `/reserves/${encodeURIComponent(reserveId)}/utilize-expense`,
@@ -1526,7 +1889,7 @@ export const cardsApi = {
       `/credit-cards/${encodeURIComponent(cardId)}`,
     ),
 
-  update: (cardId: string, payload: UpdateCreditCardRequest) =>
+  update: (cardId: string, payload: UpdateCreditCardPayload) =>
     apiRequest<CreditCardDto>(
       `/credit-cards/${encodeURIComponent(cardId)}`,
       {
@@ -1534,6 +1897,11 @@ export const cardsApi = {
         body: payload,
       },
     ),
+
+  deleteCard: (cardId: string) =>
+    apiRequest<void>(`/credit-cards/${encodeURIComponent(cardId)}`, {
+      method: "DELETE",
+    }),
 
   updateStatus: (cardId: string, payload: UpdateCreditCardStatusRequest) =>
     apiRequest<CreditCardDto>(
@@ -1563,6 +1931,23 @@ export const cardsApi = {
         method: "POST",
         body: payload,
         idempotencyKey: generateIdempotencyKey(),
+      },
+    ),
+
+  updatePurchase: (purchaseId: string, payload: UpdateCardPurchaseRequest) =>
+    apiRequest<CreateCardPurchaseResponse>(
+      `/credit-card-purchases/${encodeURIComponent(purchaseId)}`,
+      {
+        method: "PATCH",
+        body: payload,
+      },
+    ),
+
+  deletePurchase: (purchaseId: string) =>
+    apiRequest<void>(
+      `/credit-card-purchases/${encodeURIComponent(purchaseId)}`,
+      {
+        method: "DELETE",
       },
     ),
 
@@ -1654,7 +2039,7 @@ export const cardsApi = {
       },
     ),
 
-  payInvoice: (invoiceId: string, payload: PayInvoiceRequest) =>
+  payInvoice: (invoiceId: string, payload: PayInvoicePayload) =>
     apiRequest<PayInvoiceResponse>(
       `/credit-card-invoices/${encodeURIComponent(invoiceId)}/pay`,
       {
@@ -1673,7 +2058,7 @@ export const cardsApi = {
       },
     ),
 
-  confirmRollover: (invoiceId: string, payload: ConfirmRolloverInput) =>
+  confirmRollover: (invoiceId: string, payload: ConfirmRolloverPayload) =>
     apiRequest<ConfirmRolloverResponse>(
       `/credit-card-invoices/${encodeURIComponent(invoiceId)}/rollover`,
       {
@@ -1698,7 +2083,7 @@ export const costCentersApi = {
     contextId: string,
     query?: Partial<ListCostCentersQuery>,
   ) =>
-    apiRequest<CostCenterDto[]>(
+    apiRequest<CostCenterViewDto[]>(
       `/contexts/${encodeURIComponent(contextId)}/cost-centers`,
       { query },
     ),
@@ -1707,7 +2092,7 @@ export const costCentersApi = {
     contextId: string,
     payload: CreateCostCenterRequest,
   ) =>
-    apiRequest<CostCenterDto>(
+    apiRequest<CostCenterViewDto>(
       `/contexts/${encodeURIComponent(contextId)}/cost-centers`,
       {
         method: "POST",
@@ -1719,13 +2104,18 @@ export const costCentersApi = {
     costCenterId: string,
     payload: UpdateCostCenterRequest,
   ) =>
-    apiRequest<CostCenterDto>(
+    apiRequest<CostCenterViewDto>(
       `/cost-centers/${encodeURIComponent(costCenterId)}`,
       {
         method: "PATCH",
         body: payload,
       },
     ),
+
+  deleteCostCenter: (costCenterId: string) =>
+    apiRequest<void>(`/cost-centers/${encodeURIComponent(costCenterId)}`, {
+      method: "DELETE",
+    }),
 };
 
 export const reportingApi = {

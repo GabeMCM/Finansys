@@ -10,6 +10,8 @@ import type {
   CreateCategoryRequest,
   CreateCostCenterRequest,
   CreateFinancialContextRequest,
+  DeleteCostCenterResponse,
+  DeleteFinancialContextResponse,
   DreClassification,
   FinancialContextDto,
   ListCategoriesQuery,
@@ -125,6 +127,7 @@ function toCategoryDto(
 
 function toCostCenterDto(
   row: typeof costCenters.$inferSelect,
+  usageCount?: number,
 ): CostCenterDto {
   return {
     id: row.id,
@@ -138,6 +141,7 @@ function toCostCenterDto(
       : null,
     currencyCode: row.currencyCode.trim(),
     isActive: row.isActive,
+    ...(usageCount !== undefined ? { usageCount } : {}),
     createdByUserId: row.createdByUserId,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -279,6 +283,19 @@ export class OrganizationModuleService {
         ? CurrencyRegistry.get(input.defaultCurrencyCode).code
         : existing.defaultCurrencyCode.trim();
 
+      if (nextCurrency !== existing.defaultCurrencyCode.trim()) {
+        const refs = await this.countContextOperationalRecordsInTx(
+          tx,
+          contextId,
+        );
+        if (refs.total > 0) {
+          throw new DomainInvariantError(
+            `Não é possível alterar a moeda padrão de "${existing.name}" porque o perfil já possui ${refs.total} registro(s) operacional(is) (${refs.summary}).`,
+            "RESOURCE_HAS_MOVEMENTS",
+          );
+        }
+      }
+
       const updated = await tx.db
         .update(financialContexts)
         .set({
@@ -357,6 +374,143 @@ export class OrganizationModuleService {
 
       return toContextDto(updated[0]);
     });
+  }
+
+  async deleteContext(
+    organizationId: string,
+    userId: string,
+    contextId: string,
+  ): Promise<DeleteFinancialContextResponse> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      await this.authz.requireContextPermission(
+        tx,
+        contextId,
+        "context:manage",
+      );
+
+      const ctxRows = await tx.db
+        .select()
+        .from(financialContexts)
+        .where(
+          and(
+            eq(financialContexts.id, contextId),
+            eq(financialContexts.organizationId, tx.organizationId),
+          ),
+        )
+        .for("update");
+      const existing = ctxRows[0];
+      if (!existing) {
+        await this.audit.recordSecurityEvent({
+          organizationId: tx.organizationId,
+          actorUserId: tx.userId,
+          action: "ANOMALOUS_RESOURCE_ACCESS",
+          entityType: "financial_context",
+          entityId: contextId,
+        });
+        throw new ResourceNotFoundError("Contexto financeiro não encontrado.");
+      }
+
+      const otherContexts = await tx.db
+        .select({ id: financialContexts.id })
+        .from(financialContexts)
+        .where(
+          and(
+            eq(financialContexts.organizationId, tx.organizationId),
+            ne(financialContexts.id, contextId),
+          ),
+        );
+      if (otherContexts.length === 0) {
+        throw new DomainInvariantError(
+          "Não é possível excluir o único perfil financeiro da organização.",
+          "RESOURCE_HAS_LINKS",
+        );
+      }
+
+      const refs = await this.countContextOperationalRecordsInTx(tx, contextId);
+      if (refs.total > 0) {
+        throw new DomainInvariantError(
+          `Não é possível excluir o perfil "${existing.name}" porque ele possui ${refs.total} vínculo(s) ou movimentação(ões) (${refs.summary}). Arquive-o em vez de excluir.`,
+          "RESOURCE_HAS_MOVEMENTS",
+        );
+      }
+
+      await tx.db.execute(
+        sql`SELECT set_config('app.deleting_context_id', ${contextId}, true)`,
+      );
+
+      await tx.db
+        .delete(financialContexts)
+        .where(
+          and(
+            eq(financialContexts.id, contextId),
+            eq(financialContexts.organizationId, tx.organizationId),
+          ),
+        );
+
+      await this.audit.log(tx, {
+        contextId: null,
+        action: "CONTEXT_DELETED",
+        entityType: "financial_context",
+        entityId: contextId,
+        beforeState: {
+          name: existing.name,
+          contextType: existing.contextType,
+          defaultCurrencyCode: existing.defaultCurrencyCode.trim(),
+        },
+      });
+
+      return { deletedContextId: contextId };
+    });
+  }
+
+  private async countContextOperationalRecordsInTx(
+    tx: TenantTransaction,
+    contextId: string,
+  ): Promise<{ total: number; summary: string }> {
+    const res = await tx.db.execute(sql`
+      SELECT
+        (SELECT COUNT(*)::int FROM financial_accounts WHERE organization_id = ${tx.organizationId} AND context_id = ${contextId}::uuid) AS accounts,
+        (SELECT COUNT(*)::int FROM financial_entries WHERE organization_id = ${tx.organizationId} AND context_id = ${contextId}::uuid) AS entries,
+        (SELECT COUNT(*)::int FROM ledger_movements WHERE organization_id = ${tx.organizationId} AND context_id = ${contextId}::uuid) AS movements,
+        (SELECT COUNT(*)::int FROM transfers WHERE organization_id = ${tx.organizationId} AND (source_context_id = ${contextId}::uuid OR target_context_id = ${contextId}::uuid)) AS transfers,
+        (SELECT COUNT(*)::int FROM credit_cards WHERE organization_id = ${tx.organizationId} AND context_id = ${contextId}::uuid) AS cards,
+        (SELECT COUNT(*)::int FROM financial_reserves WHERE organization_id = ${tx.organizationId} AND context_id = ${contextId}::uuid) AS reserves,
+        (SELECT COUNT(*)::int FROM recurrence_rules WHERE organization_id = ${tx.organizationId} AND context_id = ${contextId}::uuid) AS recurrences,
+        (SELECT COUNT(*)::int FROM financial_commitments WHERE organization_id = ${tx.organizationId} AND context_id = ${contextId}::uuid) AS commitments,
+        (SELECT COUNT(*)::int FROM annual_cycles WHERE organization_id = ${tx.organizationId} AND context_id = ${contextId}::uuid) AS cycles,
+        (SELECT COUNT(*)::int FROM cost_centers WHERE organization_id = ${tx.organizationId} AND context_id = ${contextId}::uuid) AS cost_centers
+    `);
+    const r = (res as unknown as Array<Record<string, number>>)[0] ?? {};
+    const total = Number(r.accounts ?? 0) +
+      Number(r.entries ?? 0) +
+      Number(r.movements ?? 0) +
+      Number(r.transfers ?? 0) +
+      Number(r.cards ?? 0) +
+      Number(r.reserves ?? 0) +
+      Number(r.recurrences ?? 0) +
+      Number(r.commitments ?? 0) +
+      Number(r.cycles ?? 0) +
+      Number(r.cost_centers ?? 0);
+    const parts: string[] = [];
+    if (Number(r.accounts ?? 0) > 0) parts.push(`${r.accounts} conta(s)`);
+    if (Number(r.entries ?? 0) > 0) parts.push(`${r.entries} lançamento(s)`);
+    if (Number(r.movements ?? 0) > 0) {
+      parts.push(`${r.movements} movimentação(ões)`);
+    }
+    if (Number(r.cards ?? 0) > 0) parts.push(`${r.cards} cartão(ões)`);
+    if (Number(r.reserves ?? 0) > 0) parts.push(`${r.reserves} reserva(s)`);
+    if (Number(r.recurrences ?? 0) + Number(r.commitments ?? 0) > 0) {
+      parts.push(
+        `${
+          Number(r.recurrences ?? 0) + Number(r.commitments ?? 0)
+        } planejamento(s)`,
+      );
+    }
+    if (Number(r.cycles ?? 0) > 0) parts.push(`${r.cycles} ciclo(s) anual(is)`);
+    if (Number(r.cost_centers ?? 0) > 0) {
+      parts.push(`${r.cost_centers} centro(s) de custo`);
+    }
+    return { total, summary: parts.join(", ") };
   }
 
   /**
@@ -951,11 +1105,9 @@ export class OrganizationModuleService {
             "SYSTEM_CATEGORY_IMMUTABLE",
           );
         }
-        if (
-          input.name !== undefined && input.name.trim() !== existing.name
-        ) {
+        if (input.nature !== undefined && input.nature !== existing.nature) {
           throw new DomainInvariantError(
-            `A categoria padrão do sistema "${existing.name}" não pode ser renomeada.`,
+            `A natureza da categoria padrão do sistema "${existing.name}" é protegida.`,
             "SYSTEM_CATEGORY_IMMUTABLE",
           );
         }
@@ -970,14 +1122,34 @@ export class OrganizationModuleService {
         }
       }
 
+      const nextNature = (input.nature ?? existing.nature) as
+        | "INCOME"
+        | "EXPENSE";
+      if (nextNature !== existing.nature) {
+        if (existing.parentId !== null) {
+          throw new DomainInvariantError(
+            "Subcategorias devem manter a mesma natureza da categoria principal.",
+            "CATEGORY_NATURE_MISMATCH",
+          );
+        }
+        const usageMap = await computeCategoryUsageCountsInTx(tx, contextId);
+        const usage = usageMap.get(existing.id) ?? emptyUsageBreakdown();
+        if (usage.childrenCount > 0 || usage.totalLinksCount > 0) {
+          throw new DomainInvariantError(
+            `Não é possível alterar a natureza da categoria "${existing.name}" porque ela possui ${usage.childrenCount} subcategoria(s) e ${usage.totalLinksCount} vínculo(s).`,
+            "CATEGORY_HAS_LINKS",
+          );
+        }
+      }
+
       const nextName = input.name !== undefined
         ? input.name.trim()
         : existing.name;
-      if (nextName !== existing.name) {
+      if (nextName !== existing.name || nextNature !== existing.nature) {
         await this.assertCategoryNameUniqueInTx(tx, {
           contextId,
           parentId: existing.parentId,
-          nature: existing.nature,
+          nature: nextNature,
           name: nextName,
           excludeCategoryId: existing.id,
         });
@@ -991,16 +1163,25 @@ export class OrganizationModuleService {
             systemCode: existing.systemCode,
           });
 
-      const nextDreClass = input.dreClassification !== undefined
-        ? (input.dreClassification === null
+      let nextDreClass: DreClassification;
+      if (input.dreClassification !== undefined) {
+        nextDreClass = input.dreClassification === null
           ? resolveSmartDreClassification({
-            nature: existing.nature as "INCOME" | "EXPENSE",
+            nature: nextNature,
             name: nextName,
             systemCode: existing.systemCode,
           })
-          : input.dreClassification)
-        : oldEffectiveDre;
-      assertDreClassificationCompatible(existing.nature, nextDreClass);
+          : input.dreClassification;
+      } else if (nextNature !== existing.nature) {
+        nextDreClass = resolveSmartDreClassification({
+          nature: nextNature,
+          name: nextName,
+          systemCode: existing.systemCode,
+        });
+      } else {
+        nextDreClass = oldEffectiveDre;
+      }
+      assertDreClassificationCompatible(nextNature, nextDreClass);
 
       const now = this.clock.now();
       const cascadedChildIds: string[] = [];
@@ -1098,6 +1279,7 @@ export class OrganizationModuleService {
         .update(categories)
         .set({
           name: nextName,
+          nature: nextNature,
           dreClassification: nextDreClass,
           colorToken: nextColorToken,
           iconName: nextIconName,
@@ -1113,6 +1295,12 @@ export class OrganizationModuleService {
           ),
         )
         .returning();
+
+      if (nextName !== existing.name) {
+        await this.syncAutoDerivedEntryDescriptionsInTx(tx, contextId, [
+          existing.id,
+        ]);
+      }
 
       // Propagate DRE change to children that still matched the parent's previous DRE classification
       if (
@@ -1395,6 +1583,14 @@ export class OrganizationModuleService {
         closedInfo,
         now,
       });
+
+      await this.syncAutoDerivedEntryDescriptionsInTx(
+        tx,
+        contextId,
+        [existing.id, oldParentId, targetParentId].filter(
+          (v): v is string => Boolean(v),
+        ),
+      );
 
       if (
         existing.nature === "INCOME" &&
@@ -1743,6 +1939,11 @@ export class OrganizationModuleService {
         ? 0
         : closedInspection.closedLinksCount;
 
+      await this.syncAutoDerivedEntryDescriptionsInTx(tx, contextId, [
+        target.id,
+        source.id,
+      ]);
+
       let sourceOutcome: "ARCHIVED" | "DELETED";
       if (afterMergeAction === "DELETE") {
         await tx.db
@@ -1930,7 +2131,12 @@ export class OrganizationModuleService {
         .where(and(...conditions))
         .orderBy(asc(costCenters.name));
 
-      return rows.map(toCostCenterDto);
+      const usageMap = await this.loadCostCenterUsageCountsInTx(
+        tx,
+        rows.map((r) => r.id),
+      );
+
+      return rows.map((r) => toCostCenterDto(r, usageMap.get(r.id) ?? 0));
     });
   }
 
@@ -2059,6 +2265,23 @@ export class OrganizationModuleService {
         );
       }
 
+      const usageMap = await this.loadCostCenterUsageCountsInTx(tx, [
+        existing.id,
+      ]);
+      const usageCount = usageMap.get(existing.id) ?? 0;
+      const nextCurrencyCode = input.currencyCode
+        ? CurrencyRegistry.get(input.currencyCode).code
+        : existing.currencyCode.trim();
+      if (
+        nextCurrencyCode !== existing.currencyCode.trim() &&
+        usageCount > 0
+      ) {
+        throw new DomainInvariantError(
+          `Não é possível alterar a moeda do centro de custo "${existing.name}" porque ele já possui ${usageCount} vínculo(s).`,
+          "RESOURCE_HAS_MOVEMENTS",
+        );
+      }
+
       if (
         input.name &&
         input.name.trim().toLowerCase() !== existing.name.toLowerCase()
@@ -2097,6 +2320,7 @@ export class OrganizationModuleService {
                 : null,
             }
             : {}),
+          currencyCode: nextCurrencyCode,
           ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
           updatedAt: new Date(),
         })
@@ -2111,6 +2335,7 @@ export class OrganizationModuleService {
         beforeState: {
           name: existing.name,
           isActive: existing.isActive,
+          currencyCode: existing.currencyCode.trim(),
           monthlyBudgetLimitMinor: existing.monthlyBudgetLimitMinor !== null
             ? Number(existing.monthlyBudgetLimitMinor)
             : null,
@@ -2118,14 +2343,160 @@ export class OrganizationModuleService {
         afterState: {
           name: updated.name,
           isActive: updated.isActive,
+          currencyCode: updated.currencyCode.trim(),
           monthlyBudgetLimitMinor: updated.monthlyBudgetLimitMinor !== null
             ? Number(updated.monthlyBudgetLimitMinor)
             : null,
         },
       });
 
-      return toCostCenterDto(updated);
+      return toCostCenterDto(updated, usageCount);
     });
+  }
+
+  async deleteCostCenter(
+    organizationId: string,
+    userId: string,
+    costCenterId: string,
+  ): Promise<DeleteCostCenterResponse> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const rows = await tx.db
+        .select()
+        .from(costCenters)
+        .where(
+          and(
+            eq(costCenters.id, costCenterId),
+            eq(costCenters.organizationId, tx.organizationId),
+          ),
+        )
+        .for("update");
+      const existing = rows[0];
+      if (!existing) {
+        await this.audit.recordSecurityEvent({
+          organizationId: tx.organizationId,
+          actorUserId: tx.userId,
+          action: "ANOMALOUS_RESOURCE_ACCESS",
+          entityType: "cost_center",
+          entityId: costCenterId,
+        });
+        throw new ResourceNotFoundError("Centro de custo não encontrado.");
+      }
+
+      await this.authz.requireContextPermission(
+        tx,
+        existing.contextId,
+        "category:manage",
+      );
+
+      const ctx = await this.findContextOrThrow(tx, existing.contextId);
+      if (ctx.status !== "ACTIVE") {
+        throw new DomainInvariantError(
+          "Contextos arquivados não permitem excluir centros de custo.",
+          "CONTEXT_ARCHIVED",
+        );
+      }
+
+      const usageMap = await this.loadCostCenterUsageCountsInTx(tx, [
+        existing.id,
+      ]);
+      const usageCount = usageMap.get(existing.id) ?? 0;
+      if (usageCount > 0) {
+        throw new DomainInvariantError(
+          `Não é possível excluir o centro de custo "${existing.name}" porque ele possui ${usageCount} vínculo(s) em lançamentos, recorrências, compromissos ou compras no cartão. Inative-o em vez de excluir.`,
+          "RESOURCE_HAS_LINKS",
+        );
+      }
+
+      await tx.db
+        .delete(costCenters)
+        .where(
+          and(
+            eq(costCenters.id, existing.id),
+            eq(costCenters.organizationId, tx.organizationId),
+          ),
+        );
+
+      await this.audit.log(tx, {
+        contextId: existing.contextId,
+        action: "COST_CENTER_DELETED",
+        entityType: "cost_center",
+        entityId: existing.id,
+        beforeState: {
+          name: existing.name,
+          code: existing.code,
+          currencyCode: existing.currencyCode.trim(),
+        },
+      });
+
+      return { deletedCostCenterId: costCenterId };
+    });
+  }
+
+  private async loadCostCenterUsageCountsInTx(
+    tx: TenantTransaction,
+    costCenterIds: readonly string[],
+  ): Promise<Map<string, number>> {
+    const map = new Map<string, number>();
+    for (const id of costCenterIds) map.set(id, 0);
+    if (costCenterIds.length === 0) return map;
+
+    const idExpr = sql.join(
+      costCenterIds.map((id) => sql`${id}::uuid`),
+      sql`, `,
+    );
+    const res = await tx.db.execute(sql`
+      SELECT cc_id, COUNT(*)::int AS cnt FROM (
+        SELECT cost_center_id AS cc_id FROM financial_entries
+          WHERE organization_id = ${tx.organizationId} AND cost_center_id IN (${idExpr})
+        UNION ALL
+        SELECT cost_center_id AS cc_id FROM recurrence_rules
+          WHERE organization_id = ${tx.organizationId} AND cost_center_id IN (${idExpr})
+        UNION ALL
+        SELECT cost_center_id AS cc_id FROM financial_commitments
+          WHERE organization_id = ${tx.organizationId} AND cost_center_id IN (${idExpr})
+        UNION ALL
+        SELECT cost_center_id AS cc_id FROM credit_card_purchases
+          WHERE organization_id = ${tx.organizationId} AND cost_center_id IN (${idExpr})
+        UNION ALL
+        SELECT cost_center_id AS cc_id FROM credit_card_invoice_items
+          WHERE organization_id = ${tx.organizationId} AND cost_center_id IN (${idExpr})
+      ) sub
+      GROUP BY cc_id
+    `);
+    const rows = res as unknown as Array<{ cc_id: string; cnt: number }>;
+    for (const r of rows) {
+      if (r.cc_id) map.set(r.cc_id, Number(r.cnt ?? 0));
+    }
+    return map;
+  }
+
+  private async syncAutoDerivedEntryDescriptionsInTx(
+    tx: TenantTransaction,
+    contextId: string,
+    affectedCategoryIds: readonly string[],
+  ) {
+    const unique = [...new Set(affectedCategoryIds.filter(Boolean))];
+    if (unique.length === 0) return;
+
+    const idExpr = sql.join(unique.map((id) => sql`${id}::uuid`), sql`, `);
+    await tx.db.execute(sql`
+      UPDATE financial_entries fe
+      SET
+        description = (
+          SELECT CASE
+            WHEN sub.name IS NOT NULL THEN cat.name || ' · ' || sub.name
+            ELSE cat.name
+          END
+          FROM categories cat
+          LEFT JOIN categories sub ON sub.id = fe.subcategory_id
+          WHERE cat.id = fe.category_id
+        ),
+        updated_at = now()
+      WHERE fe.organization_id = ${tx.organizationId}
+        AND fe.context_id = ${contextId}::uuid
+        AND fe.is_description_auto_derived = true
+        AND (fe.category_id IN (${idExpr}) OR fe.subcategory_id IN (${idExpr}))
+    `);
   }
 
   private async findContextOrThrow(tx: TenantTransaction, contextId: string) {

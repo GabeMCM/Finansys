@@ -25,6 +25,7 @@ import {
 import { createAuthRoutes } from "./modules/identity/interface/http/auth.routes.ts";
 import { createOrgAdminRoutes } from "./modules/identity/interface/http/org-admin.routes.ts";
 import { LedgerService } from "./modules/ledger/application/ledger-service.ts";
+import { PaymentMethodService } from "./modules/ledger/application/payment-method-service.ts";
 import { LocalAttachmentStorage } from "./modules/ledger/infrastructure/attachment-storage.ts";
 import { createLedgerRoutes } from "./modules/ledger/interface/http/ledger.routes.ts";
 import { OrganizationModuleService } from "./modules/organization/application/organization-service.ts";
@@ -143,6 +144,11 @@ export function createApp(deps: AppDependencies): ComposedApp {
     balanceSummaryService,
     clock,
     planningService.revenueIndexations,
+  );
+  const paymentMethodService = new PaymentMethodService(
+    uow,
+    authz,
+    auditService,
   );
   const reserveService = new ReserveService(
     uow,
@@ -276,6 +282,8 @@ export function createApp(deps: AppDependencies): ComposedApp {
       "/exchange-rates/*",
       "/accounts",
       "/accounts/*",
+      "/payment-methods",
+      "/payment-methods/*",
       "/entries",
       "/entries/*",
       "/attachments",
@@ -294,6 +302,8 @@ export function createApp(deps: AppDependencies): ComposedApp {
       "/planning/*",
       "/reserves",
       "/reserves/*",
+      "/reserve-schedules",
+      "/reserve-schedules/*",
       "/credit-cards",
       "/credit-cards/*",
       "/credit-card-purchases",
@@ -312,7 +322,10 @@ export function createApp(deps: AppDependencies): ComposedApp {
   }
   protectedRoutes.route("/", createOrganizationRoutes(orgModuleService));
   protectedRoutes.route("/", createCurrencyRoutes(currencyService));
-  protectedRoutes.route("/", createLedgerRoutes(ledgerService));
+  protectedRoutes.route(
+    "/",
+    createLedgerRoutes(ledgerService, paymentMethodService),
+  );
   protectedRoutes.route("/", createPlanningRoutes(planningService));
   protectedRoutes.route(
     "/",

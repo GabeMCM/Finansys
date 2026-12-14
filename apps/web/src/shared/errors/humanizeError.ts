@@ -5,6 +5,7 @@ import type {
 import { formatMinor } from "@/shared/money/moneyFormatters.ts";
 
 export interface HumanizedError {
+  code?: string;
   message: string;
   fieldErrors: Record<string, string>;
 }
@@ -96,6 +97,18 @@ const ERROR_MESSAGES: Record<string, string> = {
     "Categorias e subcategorias de Despesa só podem se vincular ou mesclar com itens de Despesa (e Receita com Receita).",
   CATEGORY_INACTIVE_PARENT:
     "A categoria principal está arquivada ou possui subcategorias filhas ativas que exigem confirmação em conjunto.",
+  RESOURCE_HAS_LINKS:
+    "Este cadastro possui movimentações ou vínculos financeiros que impedem a exclusão definitiva. Utilize a opção segura de arquivar, inativar ou estornar primeiro.",
+  RESOURCE_HAS_MOVEMENTS:
+    "Este cadastro possui movimentações ou vínculos financeiros que impedem esta alteração ou exclusão definitiva. Utilize a opção segura de arquivar, inativar ou estornar primeiro.",
+  PAYMENT_METHOD_ACCOUNT_MISMATCH:
+    "A forma de pagamento selecionada não pertence à conta bancária escolhida.",
+  PAYMENT_METHOD_INACTIVE:
+    "Esta forma de pagamento está inativa nesta conta e não pode ser usada em novos lançamentos.",
+  PAYMENT_METHOD_IN_USE:
+    "Esta forma de pagamento já foi utilizada em lançamentos ou transferências e não pode ser excluída definitivamente. Você pode inativá-la para ocultar dos próximos registros.",
+  INVOICE_NOT_OPEN_FOR_EDIT:
+    "Esta compra possui parcelas em fatura já fechada, paga ou com pagamento antecipado registrado e não pode ser alterada ou excluída diretamente.",
   PAYLOAD_TOO_LARGE:
     "O conteúdo ou arquivo enviado ultrapassa o limite máximo permitido.",
   PASSWORD_CHANGE_REQUIRED:
@@ -118,7 +131,7 @@ const FIELD_REASON_PT: Record<string, string> = {
 };
 
 const TECHNICAL_PATTERN =
-  /(\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b(?:4\d{2}|5\d{2})\b|ERR_[A-Z0-9_]+|ECONNREFUSED|ENOTFOUND|TypeError|SyntaxError|ReferenceError|ZodError|stacktrace|Failed to fetch|NetworkError|JSON\.parse|UNPROCESSABLE|INTERNAL_SERVER|SQLSTATE|\b(?:PARTIALLY_SETTLED|BIWEEKLY_14D|SEMI_MONTHLY|CONTINUOUS_VARIABLE|FIXED_CONTRACT|ANNUAL_PERIODIC|PLANNED_RESERVE|ONLY_THIS|THIS_AND_FUTURE|ENTIRE_RULE|LIMITED_COMMITMENT|COMMITMENT_CARRYOVER|LAST_CALENDAR_DAY|LAST_BUSINESS_DAY|PREVIOUS_FRIDAY|NEXT_MONDAY|RETURN_TO_FREE|EXPENSE_UTILIZATION|INVOICE_UTILIZATION|INVOICE_PAYMENT|UNCOVERED_RESERVE_ACCOUNT|UNCOVERED_RESERVE_CONTEXT|RESERVE_REVERSAL_LINKED_ENTRY|RESERVE_INSUFFICIENT_BALANCE|RESERVE_NON_ZERO_BALANCE|RESERVE_IMMUTABLE_STATE|RESERVE_ACCOUNT_CURRENCY_MISMATCH|RESERVE_CONTEXT_MISMATCH|ACCOUNT_HAS_ACTIVE_RESERVES|RETURN_TO_FREE_BEFORE_CLOSE|CREDIT_CARD_BLOCKED_OR_CANCELLED|INVOICE_IMMUTABLE_STATE|INVOICE_PAYMENT_EXCEEDS_DUE|INVOICE_ALREADY_ROLLED_OVER|INVOICE_CANNOT_REOPEN|INSTALLMENT_NOT_ANTICIPATABLE|CREDIT_CARD_LIMIT_EXCEEDED|PARTIALLY_PAID|ROLLED_OVER|PURCHASE_INSTALLMENT|FX_ADJUSTMENT|ROLLOVER_PRINCIPAL|ROLLOVER_CHARGE|ANTICIPATION_DISCOUNT|CREDIT_CARRYOVER|CREDIT_CARRYOVER_TRANSFER|NEXT_OPEN|EXACT_OR_ERROR|GROSS_REVENUE|REVENUE_DEDUCTION|FINANCIAL_INCOME|OPERATIONAL_FIXED|OPERATIONAL_VARIABLE|FINANCIAL_EXPENSE|EFFECTIVE_COMPETENCE|SETTLED_ONLY|HISTORICAL_PERIOD|CONSTANT_AS_OF|BUDGET_WARNING_85|BUDGET_EXCEEDED_100|NEGATIVE_CASH_RISK|CASH_FLOW_REALIZED|CASH_FLOW_PROJECTED|REPORT_EXPORTED|COST_CENTER_CREATED|COST_CENTER_UPDATED|PAYLOAD_TOO_LARGE|PASSWORD_CHANGE_REQUIRED|INVALID_RECOVERY_CODE|FX_RATE_MISSING|FIRST_ACCESS_PASSWORD_CHANGE|INVITATION_LINK_REQUIRED|DIRECT_CREATED|ADMIN_LINK|LOCAL_CLI|MEMBER_DIRECT_CREATED|FIRST_ACCESS_PASSWORD_COMPLETED|RECOVERY_CODES_GENERATED|RECOVERY_CODES_REGENERATED|PASSWORD_RESET_BY_RECOVERY_CODE|MEMBER_PASSWORD_RESET_LINK_ISSUED|EMERGENCY_LOCAL_RESET_LINK_ISSUED|REFRESH_TOKEN_REUSE_DETECTED|PERCENTAGE_OF_REVENUE|RECURRENCE_RULE|REVENUE_INDEXED_FORMULA|INDEXED_TARGET_MUST_BE_INCOME|INDEXED_CYCLE_FORBIDDEN|INDEXED_DIVERGENCE_ALREADY_RESOLVED|INDEXED_EXPENSE_POST_PAYMENT_DIVERGENCE|INDEXED_EXPENSE_DIVERGENCE|INDEXED_EXPENSE_ZERO_BASE|INDEXED_RECURRENCE_UPDATED|INDEXED_EXPENSE_DIVERGENCE_DETECTED|INDEXED_EXPENSE_COMPLEMENT_CREATED|INDEXED_EXPENSE_DIVERGENCE_DISMISSED|COMPLEMENT_CREATED|AUTO_RESOLVED|CATEGORY_HAS_LINKS|CATEGORY_MAX_DEPTH_EXCEEDED|CATEGORY_NATURE_MISMATCH|CATEGORY_INACTIVE_PARENT|CATEGORY_REPARENTED|CATEGORY_MERGED|CATEGORY_DELETED|CATEGORIES_REORDERED|CATEGORY_REORDERED|PRESERVE_CLOSED_AND_ARCHIVE_SOURCE|MIGRATE_ALL_WITH_OVERRIDE|MOVE_TO_TARGET_PARENT)\b)/i;
+  /(\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b(?:4\d{2}|5\d{2})\b|ERR_[A-Z0-9_]+|ECONNREFUSED|ENOTFOUND|TypeError|SyntaxError|ReferenceError|ZodError|stacktrace|Failed to fetch|NetworkError|JSON\.parse|UNPROCESSABLE|INTERNAL_SERVER|SQLSTATE|\b(?:PARTIALLY_SETTLED|BIWEEKLY_14D|SEMI_MONTHLY|CONTINUOUS_VARIABLE|FIXED_CONTRACT|ANNUAL_PERIODIC|PLANNED_RESERVE|ONLY_THIS|THIS_AND_FUTURE|ENTIRE_RULE|LIMITED_COMMITMENT|COMMITMENT_CARRYOVER|LAST_CALENDAR_DAY|LAST_BUSINESS_DAY|PREVIOUS_FRIDAY|NEXT_MONDAY|RETURN_TO_FREE|EXPENSE_UTILIZATION|INVOICE_UTILIZATION|INVOICE_PAYMENT|UNCOVERED_RESERVE_ACCOUNT|UNCOVERED_RESERVE_CONTEXT|RESERVE_REVERSAL_LINKED_ENTRY|RESERVE_INSUFFICIENT_BALANCE|RESERVE_NON_ZERO_BALANCE|RESERVE_IMMUTABLE_STATE|RESERVE_ACCOUNT_CURRENCY_MISMATCH|RESERVE_CONTEXT_MISMATCH|ACCOUNT_HAS_ACTIVE_RESERVES|RETURN_TO_FREE_BEFORE_CLOSE|CREDIT_CARD_BLOCKED_OR_CANCELLED|INVOICE_IMMUTABLE_STATE|INVOICE_PAYMENT_EXCEEDS_DUE|INVOICE_ALREADY_ROLLED_OVER|INVOICE_CANNOT_REOPEN|INSTALLMENT_NOT_ANTICIPATABLE|CREDIT_CARD_LIMIT_EXCEEDED|PARTIALLY_PAID|ROLLED_OVER|PURCHASE_INSTALLMENT|FX_ADJUSTMENT|ROLLOVER_PRINCIPAL|ROLLOVER_CHARGE|ANTICIPATION_DISCOUNT|CREDIT_CARRYOVER|CREDIT_CARRYOVER_TRANSFER|NEXT_OPEN|EXACT_OR_ERROR|GROSS_REVENUE|REVENUE_DEDUCTION|FINANCIAL_INCOME|OPERATIONAL_FIXED|OPERATIONAL_VARIABLE|FINANCIAL_EXPENSE|EFFECTIVE_COMPETENCE|SETTLED_ONLY|HISTORICAL_PERIOD|CONSTANT_AS_OF|BUDGET_WARNING_85|BUDGET_EXCEEDED_100|NEGATIVE_CASH_RISK|CASH_FLOW_REALIZED|CASH_FLOW_PROJECTED|REPORT_EXPORTED|COST_CENTER_CREATED|COST_CENTER_UPDATED|COST_CENTER_DELETED|PAYLOAD_TOO_LARGE|PASSWORD_CHANGE_REQUIRED|INVALID_RECOVERY_CODE|FX_RATE_MISSING|FIRST_ACCESS_PASSWORD_CHANGE|INVITATION_LINK_REQUIRED|DIRECT_CREATED|ADMIN_LINK|LOCAL_CLI|MEMBER_DIRECT_CREATED|FIRST_ACCESS_PASSWORD_COMPLETED|RECOVERY_CODES_GENERATED|RECOVERY_CODES_REGENERATED|PASSWORD_RESET_BY_RECOVERY_CODE|MEMBER_PASSWORD_RESET_LINK_ISSUED|EMERGENCY_LOCAL_RESET_LINK_ISSUED|REFRESH_TOKEN_REUSE_DETECTED|PERCENTAGE_OF_REVENUE|RECURRENCE_RULE|REVENUE_INDEXED_FORMULA|INDEXED_TARGET_MUST_BE_INCOME|INDEXED_CYCLE_FORBIDDEN|INDEXED_DIVERGENCE_ALREADY_RESOLVED|INDEXED_EXPENSE_POST_PAYMENT_DIVERGENCE|INDEXED_EXPENSE_DIVERGENCE|INDEXED_EXPENSE_ZERO_BASE|INDEXED_RECURRENCE_UPDATED|INDEXED_EXPENSE_DIVERGENCE_DETECTED|INDEXED_EXPENSE_COMPLEMENT_CREATED|INDEXED_EXPENSE_DIVERGENCE_DISMISSED|COMPLEMENT_CREATED|AUTO_RESOLVED|CATEGORY_HAS_LINKS|CATEGORY_MAX_DEPTH_EXCEEDED|CATEGORY_NATURE_MISMATCH|CATEGORY_INACTIVE_PARENT|CATEGORY_REPARENTED|CATEGORY_MERGED|CATEGORY_DELETED|CATEGORIES_REORDERED|CATEGORY_REORDERED|PRESERVE_CLOSED_AND_ARCHIVE_SOURCE|MIGRATE_ALL_WITH_OVERRIDE|MOVE_TO_TARGET_PARENT|RESOURCE_HAS_LINKS|RESOURCE_HAS_MOVEMENTS|PAYMENT_METHOD_ACCOUNT_MISMATCH|PAYMENT_METHOD_INACTIVE|PAYMENT_METHOD_IN_USE|INVOICE_NOT_OPEN_FOR_EDIT|PAYMENT_METHOD_CREATED|PAYMENT_METHOD_UPDATED|PAYMENT_METHOD_DELETED|PAYMENT_METHOD_DEFAULTS_APPLIED|ACCOUNT_DELETED|CONTEXT_DELETED|ENTRY_DELETED|RECURRENCE_RULE_DELETED|COMMITMENT_UPDATED|COMMITMENT_DELETED|CREDIT_CARD_DELETED|CREDIT_CARD_PURCHASE_UPDATED|CREDIT_CARD_PURCHASE_DELETED|RESERVE_DELETED|RESERVE_SCHEDULE_DELETED|DEBIT_CARD|BANK_TRANSFER|AUTO_DEBIT|WALLET_BALANCE)\b)/i;
 
 /**
  * Garante que nenhum código técnico, status HTTP, stacktrace ou UUID bruto chegue ao usuário final.
@@ -180,12 +193,21 @@ export function humanizeApiError(payload: unknown): HumanizedError {
       errCode === "BUSINESS_RULE_VIOLATION" ||
       errCode === "CATEGORY_HAS_LINKS" ||
       errCode === "CATEGORY_INACTIVE_PARENT" ||
+      errCode === "RESOURCE_HAS_LINKS" ||
+      errCode === "RESOURCE_HAS_MOVEMENTS" ||
+      errCode === "PAYMENT_METHOD_IN_USE" ||
+      errCode === "INVOICE_NOT_OPEN_FOR_EDIT" ||
+      errCode === "IMMUTABLE_SETTLED_ENTRY" ||
+      errCode === "INVOICE_IMMUTABLE_STATE" ||
+      errCode === "RESERVE_NON_ZERO_BALANCE" ||
+      errCode === "ACCOUNT_HAS_ACTIVE_RESERVES" ||
       errCode === "CONFLICT";
     const resolvedMessage = allowMessageWithCounts
       ? sanitizeUserMessage(err.message, baseMessage)
       : baseMessage;
 
     return {
+      code: errCode,
       message: resolvedMessage,
       fieldErrors,
     };
@@ -201,6 +223,7 @@ export function humanizeApiError(payload: unknown): HumanizedError {
 export function humanizeUnknownError(error: unknown): HumanizedError {
   if (error instanceof AppUiError) {
     return {
+      code: error.code,
       message: error.message,
       fieldErrors: error.fieldErrors,
     };
@@ -213,6 +236,7 @@ export function humanizeUnknownError(error: unknown): HumanizedError {
 }
 
 export class AppUiError extends Error {
+  readonly code?: string;
   readonly fieldErrors: Record<string, string>;
   readonly isAuthRequired: boolean;
   readonly isForbidden: boolean;
@@ -220,6 +244,7 @@ export class AppUiError extends Error {
   constructor(
     message: string,
     options?: {
+      code?: string;
       fieldErrors?: Record<string, string>;
       isAuthRequired?: boolean;
       isForbidden?: boolean;
@@ -227,6 +252,7 @@ export class AppUiError extends Error {
   ) {
     super(message);
     this.name = "AppUiError";
+    this.code = options?.code;
     this.fieldErrors = options?.fieldErrors ?? {};
     this.isAuthRequired = options?.isAuthRequired ?? false;
     this.isForbidden = options?.isForbidden ?? false;
@@ -349,11 +375,19 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   ACCOUNT_UPDATED: "Dados da conta atualizados",
   ACCOUNT_ARCHIVED: "Conta bancária arquivada",
   ACCOUNT_RESTORED: "Conta bancária reativada",
+  ACCOUNT_DELETED: "Conta bancária excluída definitivamente",
+  PAYMENT_METHOD_CREATED: "Forma de pagamento cadastrada na conta",
+  PAYMENT_METHOD_UPDATED: "Forma de pagamento da conta atualizada",
+  PAYMENT_METHOD_DELETED: "Forma de pagamento excluída definitivamente",
+  PAYMENT_METHOD_DEFAULTS_APPLIED:
+    "Formas de pagamento padrão aplicadas à conta",
+  CONTEXT_DELETED: "Perfil financeiro excluído definitivamente",
   ENTRY_CREATED: "Lançamento registrado",
   ENTRY_UPDATED: "Lançamento atualizado",
   ENTRY_SETTLED: "Pagamento ou recebimento registrado",
   ENTRY_REVERSED: "Pagamento desfeito (Estorno registrado)",
   ENTRY_CANCELLED: "Lançamento cancelado",
+  ENTRY_DELETED: "Lançamento excluído definitivamente",
   ENTRY_ATTACHMENT_UPLOADED: "Comprovante anexado ao lançamento",
   TRANSFER_CREATED: "Transferência registrada",
   TRANSFER_REVERSED: "Transferência desfeita (Estorno)",
@@ -366,6 +400,7 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   RECURRENCE_RULE_PAUSED: "Regra de recorrência pausada",
   RECURRENCE_RULE_RESUMED: "Regra de recorrência retomada",
   RECURRENCE_RULE_ENDED: "Regra de recorrência encerrada",
+  RECURRENCE_RULE_DELETED: "Regra de recorrência excluída definitivamente",
   OCCURRENCE_EDITED_IN_SCOPE: "Ocorrência recorrente ajustada",
   OCCURRENCE_CONFIRMED_PENDING: "Ocorrência confirmada como pendente",
   RECURRENCE_DEVIATION_APPLIED: "Ajuste por diferença na recorrência aplicado",
@@ -380,11 +415,15 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   COMMITMENT_EARLY_PAYOFF: "Quitação antecipada do parcelamento registrada",
   COMMITMENT_RENEGOTIATED: "Financiamento / parcelamento renegociado",
   COMMITMENT_CANCELLED: "Financiamento / parcelamento cancelado",
+  COMMITMENT_UPDATED: "Financiamento / parcelamento atualizado",
+  COMMITMENT_DELETED: "Financiamento / parcelamento excluído definitivamente",
   SIMULATION_PROMOTED: "Simulação efetivada no planejamento oficial",
   RESERVE_CREATED: "Reserva financeira criada",
   RESERVE_UPDATED: "Reserva financeira atualizada",
   RESERVE_COMPLETED: "Reserva financeira concluída",
   RESERVE_CANCELLED: "Reserva financeira cancelada",
+  RESERVE_DELETED: "Reserva financeira excluída definitivamente",
+  RESERVE_SCHEDULE_DELETED: "Cronograma de reserva excluído definitivamente",
   RESERVE_CONTRIBUTION_CREATED: "Valor guardado na reserva (Aporte)",
   RESERVE_REDEEMED: "Valor retirado da reserva para o Saldo Livre (Resgate)",
   RESERVE_EXPENSE_UTILIZED: "Reserva utilizada para pagar despesa",
@@ -398,8 +437,11 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   CREDIT_CARD_CREATED: "Cartão de crédito cadastrado",
   CREDIT_CARD_UPDATED: "Cartão de crédito atualizado",
   CREDIT_CARD_STATUS_CHANGED: "Situação do cartão alterada",
+  CREDIT_CARD_DELETED: "Cartão de crédito excluído definitivamente",
   CREDIT_CARD_PURCHASE_CREATED: "Compra no cartão registrada",
+  CREDIT_CARD_PURCHASE_UPDATED: "Compra no cartão atualizada",
   CREDIT_CARD_PURCHASE_CANCELLED: "Compra no cartão cancelada",
+  CREDIT_CARD_PURCHASE_DELETED: "Compra no cartão excluída definitivamente",
   CREDIT_CARD_PURCHASE_REFUNDED: "Estorno de compra no cartão registrado",
   CREDIT_CARD_INSTALLMENTS_ANTICIPATED: "Parcelas do cartão antecipadas",
   CREDIT_CARD_INVOICE_CLOSED: "Fatura de cartão fechada",
@@ -419,6 +461,7 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   INVOICE_PAYMENT_REVERSED: "Pagamento de fatura desfeito (Estorno)",
   COST_CENTER_CREATED: "Centro de custo cadastrado",
   COST_CENTER_UPDATED: "Centro de custo atualizado",
+  COST_CENTER_DELETED: "Centro de custo excluído definitivamente",
   REPORT_EXPORTED: "Exportação de relatório executivo",
   MEMBER_DIRECT_CREATED: "Acesso direto de membro criado com senha temporária",
   FIRST_ACCESS_PASSWORD_COMPLETED:
@@ -458,6 +501,7 @@ const AUDIT_ENTITY_LABELS: Record<string, string> = {
   category: "Categoria",
   cost_center: "Centro de Custo",
   financial_account: "Conta / Banco",
+  account_payment_method: "Forma de Pagamento da Conta",
   financial_entry: "Lançamento",
   entry_attachment: "Comprovante",
   ledger_movement: "Movimentação Bancária",

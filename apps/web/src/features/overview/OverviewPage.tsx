@@ -23,6 +23,7 @@ import { useAuth } from "@/app/providers/AuthProvider.tsx";
 import { useFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
 import { APP_ROUTES, cardInvoicePath, useRouter } from "@/app/router.tsx";
+import { formatEntryDisplayHeader } from "@/shared/ui/entryDisplayLabel.ts";
 import { MissingFxBanner } from "@/shared/ui/MissingFxBanner.tsx";
 import {
   balancesSummaryApi,
@@ -494,9 +495,10 @@ export function OverviewPage() {
             ) : (
               <div className="divide-y divide-[var(--border-hairline)]">
                 {pendingEntries.slice(0, 8).map((entry) => {
-                  const catName = activeContextCategories.find(
-                    (c) => c.id === entry.categoryId,
-                  )?.name ?? "Categoria";
+                  const displayHeader = formatEntryDisplayHeader(
+                    entry,
+                    activeContextCategories,
+                  );
                   return (
                     <div
                       key={entry.id}
@@ -505,7 +507,7 @@ export function OverviewPage() {
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="text-[13px] font-medium text-[var(--text-primary)] truncate">
-                            {entry.description}
+                            {displayHeader.title}
                           </span>
                           <EntryStatusBadge
                             status={entry.effectiveStatus}
@@ -517,8 +519,14 @@ export function OverviewPage() {
                           <span className="font-mono-ledger">
                             Venc. {formatCivilDateBR(entry.dueDate)}
                           </span>
-                          <span>·</span>
-                          <span className="truncate">{catName}</span>
+                          {displayHeader.secondaryCategoryLabel && (
+                            <>
+                              <span>·</span>
+                              <span className="truncate">
+                                {displayHeader.secondaryCategoryLabel}
+                              </span>
+                            </>
+                          )}
                           {entry.amountMode === "PERCENTAGE_OF_REVENUE" &&
                             entry.indexation && (
                             <ToneBadge tone="accent">

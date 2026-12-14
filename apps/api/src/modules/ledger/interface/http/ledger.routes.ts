@@ -6,9 +6,11 @@ import {
   ConfirmReconciliationRequestSchema,
   CreateAccountRequestSchema,
   CreateEntryRequestSchema,
+  CreatePaymentMethodRequestSchema,
   CreateTransferRequestSchema,
   ListAccountsQuerySchema,
   ListEntriesQuerySchema,
+  ListPaymentMethodsQuerySchema,
   PaginationQuerySchema,
   PlannedVsActualQuerySchema,
   ReconciliationPreviewRequestSchema,
@@ -17,8 +19,9 @@ import {
   SettleEntryRequestSchema,
   UpdateAccountRequestSchema,
   UpdateEntryRequestSchema,
+  UpdatePaymentMethodRequestSchema,
 } from "@finance/contracts";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { ValidationError } from "../../../../shared/domain/errors.ts";
 import { requireAuth } from "../../../../shared/http/auth-middleware.ts";
@@ -33,8 +36,12 @@ import {
   parseUuidParam,
 } from "../../../../shared/http/validate.ts";
 import type { LedgerService } from "../../application/ledger-service.ts";
+import type { PaymentMethodService } from "../../application/payment-method-service.ts";
 
-export function createLedgerRoutes(ledgerService: LedgerService): Hono<AppEnv> {
+export function createLedgerRoutes(
+  ledgerService: LedgerService,
+  paymentMethodService?: PaymentMethodService,
+): Hono<AppEnv> {
   const router = new Hono<AppEnv>();
 
   // Accounts
@@ -100,6 +107,89 @@ export function createLedgerRoutes(ledgerService: LedgerService): Hono<AppEnv> {
     );
     return jsonSuccess(c, updated);
   });
+
+  router.delete("/accounts/:accountId", async (c) => {
+    const auth = requireAuth(c);
+    const accountId = parseUuidParam(c, "accountId");
+    const res = await ledgerService.deleteAccount(
+      auth.organizationId,
+      auth.userId,
+      accountId,
+    );
+    return jsonSuccess(c, res);
+  });
+
+  if (paymentMethodService) {
+    router.get("/accounts/:accountId/payment-methods", async (c) => {
+      const auth = requireAuth(c);
+      const accountId = parseUuidParam(c, "accountId");
+      const query = parseQuery(c, ListPaymentMethodsQuerySchema);
+      const items = await paymentMethodService.listByAccount(
+        auth.organizationId,
+        auth.userId,
+        accountId,
+        query.includeInactive,
+      );
+      return jsonSuccess(c, items);
+    });
+
+    router.post("/accounts/:accountId/payment-methods", async (c) => {
+      const auth = requireAuth(c);
+      const accountId = parseUuidParam(c, "accountId");
+      const body = await parseJsonBody(c, CreatePaymentMethodRequestSchema);
+      const created = await paymentMethodService.create(
+        auth.organizationId,
+        auth.userId,
+        accountId,
+        body,
+      );
+      return jsonSuccess(c, created, 201);
+    });
+
+    const handleApplyPresets = async (c: Context<AppEnv>) => {
+      const auth = requireAuth(c);
+      const accountId = parseUuidParam(c, "accountId");
+      const res = await paymentMethodService.applyPresets(
+        auth.organizationId,
+        auth.userId,
+        accountId,
+      );
+      return jsonSuccess(c, res);
+    };
+
+    router.post(
+      "/accounts/:accountId/payment-methods/apply-defaults",
+      handleApplyPresets,
+    );
+    router.post(
+      "/accounts/:accountId/payment-methods/apply-presets",
+      handleApplyPresets,
+    );
+
+    router.patch("/payment-methods/:paymentMethodId", async (c) => {
+      const auth = requireAuth(c);
+      const paymentMethodId = parseUuidParam(c, "paymentMethodId");
+      const body = await parseJsonBody(c, UpdatePaymentMethodRequestSchema);
+      const updated = await paymentMethodService.update(
+        auth.organizationId,
+        auth.userId,
+        paymentMethodId,
+        body,
+      );
+      return jsonSuccess(c, updated);
+    });
+
+    router.delete("/payment-methods/:paymentMethodId", async (c) => {
+      const auth = requireAuth(c);
+      const paymentMethodId = parseUuidParam(c, "paymentMethodId");
+      const res = await paymentMethodService.delete(
+        auth.organizationId,
+        auth.userId,
+        paymentMethodId,
+      );
+      return jsonSuccess(c, res);
+    });
+  }
 
   router.get("/accounts/:accountId/balance", async (c) => {
     const auth = requireAuth(c);
@@ -216,6 +306,20 @@ export function createLedgerRoutes(ledgerService: LedgerService): Hono<AppEnv> {
       body,
     );
     return jsonSuccess(c, res.entry, 200, res.warnings);
+  });
+
+  router.delete("/entries/:entryId", async (c) => {
+    const auth = requireAuth(c);
+    const entryId = parseUuidParam(c, "entryId");
+    const closedCycleOverrideReason =
+      c.req.query("closedCycleOverrideReason")?.trim() || undefined;
+    const res = await ledgerService.deleteEntry(
+      auth.organizationId,
+      auth.userId,
+      entryId,
+      closedCycleOverrideReason,
+    );
+    return jsonSuccess(c, res.result, 200, res.warnings);
   });
 
   router.get("/entries/:entryId/attachments", async (c) => {

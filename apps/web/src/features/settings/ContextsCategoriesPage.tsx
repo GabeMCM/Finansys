@@ -1,5 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { Archive, FolderTree, Plus } from "lucide-react";
+import { Archive, FolderTree, Plus, Trash2 } from "lucide-react";
 import { CurrencyRegistry } from "@finance/money";
 import type { ContextType, FinancialContextDto } from "@finance/contracts";
 import { useAuth } from "@/app/providers/AuthProvider.tsx";
@@ -13,6 +13,7 @@ import { Button } from "@/shared/ui/Button.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
 import { LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
+import { SafeDeleteConfirmModal } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
 
 const FALLBACK_CURRENCIES = CurrencyRegistry.list(true);
 
@@ -25,6 +26,8 @@ export function ContextsCategoriesPage() {
 
   const [allContexts, setAllContexts] = useState<FinancialContextDto[]>([]);
   const [includeArchived, setIncludeArchived] = useState(false);
+  const [deleteTarget, setDeleteTarget] =
+    useState<FinancialContextDto | null>(null);
 
   // Modal Contexto
   const [ctxModalOpen, setCtxModalOpen] = useState(false);
@@ -253,6 +256,15 @@ export function ContextsCategoriesPage() {
                   >
                     <Archive className="w-4 h-4" aria-hidden="true" />
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(ctx)}
+                    aria-label={`Excluir ${ctx.name}`}
+                    title="Excluir definitivamente"
+                    className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--semantic-expense)] hover:bg-[var(--semantic-expense-bg)] cursor-pointer"
+                  >
+                    <Trash2 className="w-4 h-4" aria-hidden="true" />
+                  </button>
                 </div>
               )}
             </div>
@@ -366,6 +378,39 @@ export function ContextsCategoriesPage() {
           )}
         </form>
       </Modal>
+
+      <SafeDeleteConfirmModal
+        open={Boolean(deleteTarget)}
+        entityLabel="perfil financeiro"
+        itemName={deleteTarget?.name ?? ""}
+        itemSummary={
+          deleteTarget
+            ? `${ContextTypeLabel(deleteTarget.contextType)} · ${deleteTarget.defaultCurrencyCode}`
+            : undefined
+        }
+        alternatives={
+          deleteTarget && deleteTarget.status === "ACTIVE"
+            ? [
+                {
+                  label: "Arquivar perfil em vez de excluir",
+                  icon: <Archive className="w-3.5 h-3.5" aria-hidden="true" />,
+                  onClick: () => handleToggleArchiveContext(deleteTarget),
+                },
+              ]
+            : []
+        }
+        onClose={() => setDeleteTarget(null)}
+        onConfirmDelete={async () => {
+          if (!deleteTarget) return;
+          await contextsApi.delete(deleteTarget.id);
+          pushToast({
+            tone: "success",
+            message: `Perfil financeiro "${deleteTarget.name}" excluído definitivamente.`,
+          });
+          await refreshWorkspace();
+          await loadAllContexts();
+        }}
+      />
     </div>
   );
 }

@@ -4,6 +4,7 @@ export * from "./common/index.ts";
 export * from "./currency.ts";
 export * from "./ledger.ts";
 export * from "./organization.ts";
+export * from "./payment-method-presets.ts";
 export * from "./permissions.ts";
 export * from "./planning.ts";
 export * from "./reserves.ts";

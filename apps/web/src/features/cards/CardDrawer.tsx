@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, CreditCard, Info } from "lucide-react";
+import { ChevronDown, ChevronRight, CreditCard, Info, Trash2 } from "lucide-react";
 import { CurrencyRegistry } from "@finance/money";
 import type {
   CreditCardDto,
@@ -20,6 +20,7 @@ import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 import { LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
+import { ProtectedFieldNotice } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
 import {
   formatPercentRateForInput,
   normalizePercentRateInput,
@@ -38,6 +39,7 @@ export interface CardDrawerProps {
   currencies: CurrencyDto[];
   editingCard?: CreditCardDto | null;
   onSuccess: (card: CreditCardDto) => void;
+  onRequestDelete?: (card: CreditCardDto) => void;
 }
 
 export function CardDrawer({
@@ -50,6 +52,7 @@ export function CardDrawer({
   currencies,
   editingCard = null,
   onSuccess,
+  onRequestDelete,
 }: CardDrawerProps) {
   const { pushToast } = useToast();
   const isEditing = Boolean(editingCard);
@@ -76,6 +79,7 @@ export function CardDrawer({
   const [iofDailyRate, setIofDailyRate] = useState("0");
 
   const [submitting, setSubmitting] = useState(false);
+  const [canEditCurrency, setCanEditCurrency] = useState(true);
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const prevOpenRef = useRef(false);
@@ -87,6 +91,13 @@ export function CardDrawer({
     setFormError(null);
     setFieldErrors({});
     if (editingCard) {
+      const initialClean =
+        editingCard.usedLimitMinor === 0 &&
+        (!editingCard.currentInvoiceSummary ||
+          (editingCard.currentInvoiceSummary.status === "OPEN" &&
+            editingCard.currentInvoiceSummary.totalAmountMinor === 0 &&
+            editingCard.currentInvoiceSummary.paidAmountMinor === 0));
+      setCanEditCurrency(initialClean);
       setName(editingCard.name);
       setIssuer(editingCard.issuer ?? "");
       setHolderName(editingCard.holderName ?? "");
@@ -133,8 +144,34 @@ export function CardDrawer({
       setFineRate("0");
       setIofAdditionalRate("0");
       setIofDailyRate("0");
+      setCanEditCurrency(true);
     }
   }, [open, editingCard, contextCurrencyCode, accounts]);
+
+  useEffect(() => {
+    if (!open || !editingCard) return;
+    let cancelled = false;
+    void cardsApi
+      .getDetail(editingCard.id)
+      .then((res) => {
+        if (cancelled) return;
+        const hasHistory =
+          editingCard.usedLimitMinor !== 0 ||
+          res.data.invoices.some(
+            (inv) =>
+              inv.status !== "OPEN" ||
+              inv.totalAmountMinor > 0 ||
+              inv.paidAmountMinor > 0,
+          );
+        setCanEditCurrency(!hasHistory);
+      })
+      .catch(() => {
+        // Fallback conservador já calculado pelo estado inicial
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, editingCard]);
 
   const matchingAccounts = useMemo(
     () =>
@@ -221,6 +258,9 @@ export function CardDrawer({
           issuer: issuer.trim() || null,
           holderName: holderName.trim() || null,
           lastFourDigits: cleanDigits || null,
+          ...(canEditCurrency && currencyCode !== editingCard.currencyCode
+            ? { currencyCode }
+            : {}),
           creditLimitMinor: creditLimitMinor ?? 0,
           closingDay,
           dueDay,
@@ -282,18 +322,35 @@ export function CardDrawer({
       subtitle="Defina limite, dia de fechamento, vencimento e taxas opcionais para saldo não pago."
       widthClass="sm:max-w-[520px]"
       footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button
-            variant="primary"
-            loading={submitting}
-            onClick={() => void handleSubmit()}
-          >
-            {isEditing ? "Salvar alterações" : "Cadastrar cartão"}
-          </Button>
-        </>
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <div>
+            {isEditing && editingCard && onRequestDelete && (
+              <Button
+                variant="danger"
+                size="sm"
+                iconLeft={<Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={() => {
+                  onClose();
+                  onRequestDelete(editingCard);
+                }}
+              >
+                Excluir definitivamente
+              </Button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={onClose}>
+              Cancelar
+            </Button>
+            <Button
+              variant="primary"
+              loading={submitting}
+              onClick={() => void handleSubmit()}
+            >
+              {isEditing ? "Salvar alterações" : "Cadastrar cartão"}
+            </Button>
+          </div>
+        </div>
       }
     >
       <form
@@ -400,7 +457,7 @@ export function CardDrawer({
               <select
                 id="cc-currency"
                 value={currencyCode}
-                disabled={isEditing}
+                disabled={isEditing && !canEditCurrency}
                 onChange={(e) => setCurrencyCode(e.target.value)}
                 className="ledger-input text-[13px]"
               >
@@ -410,10 +467,8 @@ export function CardDrawer({
                   </option>
                 ))}
               </select>
-              {isEditing && (
-                <p className="mt-1 text-[11px] text-[var(--text-muted)]">
-                  A moeda principal não pode ser alterada após o cadastro.
-                </p>
+              {isEditing && !canEditCurrency && (
+                <ProtectedFieldNotice message="Este cartão já possui compras lançadas ou faturas movimentadas." />
               )}
             </div>
 

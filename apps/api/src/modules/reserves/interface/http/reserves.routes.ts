@@ -140,6 +140,17 @@ export function createReservesRoutes(
     return jsonSuccess(c, res.reserve, 200, res.warnings);
   });
 
+  router.delete("/reserves/:reserveId", async (c) => {
+    const auth = requireAuth(c);
+    const reserveId = parseUuidParam(c, "reserveId");
+    const res = await reserveService.deleteReserve(
+      auth.organizationId,
+      auth.userId,
+      reserveId,
+    );
+    return jsonSuccess(c, res);
+  });
+
   router.post("/reserves/:reserveId/complete", async (c) => {
     const auth = requireAuth(c);
     const reserveId = parseUuidParam(c, "reserveId");
@@ -269,6 +280,28 @@ export function createReservesRoutes(
       body,
     );
     return jsonSuccess(c, schedule);
+  });
+
+  router.delete("/reserves/:reserveId/schedule", async (c) => {
+    const auth = requireAuth(c);
+    const reserveId = parseUuidParam(c, "reserveId");
+    const res = await reserveService.deleteScheduleByReserve(
+      auth.organizationId,
+      auth.userId,
+      reserveId,
+    );
+    return jsonSuccess(c, res);
+  });
+
+  router.delete("/reserve-schedules/:scheduleId", async (c) => {
+    const auth = requireAuth(c);
+    const scheduleId = parseUuidParam(c, "scheduleId");
+    const res = await reserveService.deleteSchedule(
+      auth.organizationId,
+      auth.userId,
+      scheduleId,
+    );
+    return jsonSuccess(c, res);
   });
 
   router.patch("/reserves/:reserveId/schedule/status", async (c) => {

@@ -8,7 +8,11 @@ import type {
 } from "@finance/contracts";
 import { useAuth } from "@/app/providers/AuthProvider.tsx";
 import { useFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
-import { ledgerApi, reservesApi } from "@/shared/api/services.ts";
+import {
+  type FinancialEntryViewDto,
+  ledgerApi,
+  reservesApi,
+} from "@/shared/api/services.ts";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import {
@@ -24,6 +28,7 @@ import {
   useMergedInlineAccounts,
 } from "@/shared/ui/InlineAccountCreateModal.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
+import { PaymentMethodSelector } from "@/shared/ui/PaymentMethodSelector.tsx";
 
 export function SettleEntryModal({
   entry,
@@ -56,6 +61,8 @@ export function SettleEntryModal({
   );
 
   const [accountId, setAccountId] = useState("");
+  const [paymentMethodId, setPaymentMethodId] = useState("");
+  const [hasActivePaymentMethods, setHasActivePaymentMethods] = useState(false);
   const [createAccountOpen, setCreateAccountOpen] = useState(false);
   const [amountMinor, setAmountMinor] = useState<number | null>(null);
   const [settlementDate, setSettlementDate] = useState(
@@ -89,6 +96,9 @@ export function SettleEntryModal({
       activeAccounts.find((a) => a.currencyCode === entry.currencyCode) ??
       activeAccounts[0];
     setAccountId(defaultAcc?.id ?? "");
+    setPaymentMethodId(
+      (entry as FinancialEntryViewDto).expectedPaymentMethodId ?? "",
+    );
     setCreateAccountOpen(false);
     const remaining = entry.remainingAmountMinor > 0
       ? entry.remainingAmountMinor
@@ -194,6 +204,12 @@ export function SettleEntryModal({
       );
       return;
     }
+    if (hasActivePaymentMethods && !paymentMethodId) {
+      setErrorMsg(
+        "Selecione a forma de pagamento utilizada nesta conta (ou clique em + Nova forma).",
+      );
+      return;
+    }
     if (amountMinor === null || amountMinor <= 0) {
       setErrorMsg(
         isIncome
@@ -229,6 +245,7 @@ export function SettleEntryModal({
           reserveAmountMinor,
           totalSettlementAmountMinor: amountMinor,
           paymentAccountId: accountId,
+          paymentMethodId: paymentMethodId || null,
           settlementDate,
           mode,
           notes: notes.trim() || null,
@@ -251,6 +268,7 @@ export function SettleEntryModal({
       } else {
         await ledgerApi.settleEntry(entry.id, {
           accountId,
+          paymentMethodId: paymentMethodId || null,
           amountMinor,
           settlementDate,
           mode,
@@ -466,6 +484,22 @@ export function SettleEntryModal({
             />
           </div>
         </div>
+
+        <PaymentMethodSelector
+          contextId={entry.contextId}
+          accountId={accountId}
+          accountName={selectedAccount?.name}
+          value={paymentMethodId}
+          onChange={setPaymentMethodId}
+          label="Forma de pagamento"
+          required
+          autoSelectDefault
+          allowEmptyOption={false}
+          helpId="entry.paymentMethod"
+          selectId="settle-payment-method"
+          onMethodsLoaded={(list) =>
+            setHasActivePaymentMethods(list.length > 0)}
+        />
 
         {isLessThanPlanned && (
           <div className="space-y-2 p-3 rounded-[var(--radius-sm)] border border-[var(--border-hairline)]">

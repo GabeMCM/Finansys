@@ -11,6 +11,7 @@ import {
   Repeat,
   Search,
   StopCircle,
+  Trash2,
 } from "lucide-react";
 import type {
   AccountNature,
@@ -44,6 +45,7 @@ import { DataLedgerTable, type LedgerColumn } from "@/shared/ui/DataLedgerTable.
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
+import { SafeDeleteConfirmModal } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
 import { ContextRequiredNotice } from "./ContextRequiredNotice.tsx";
 import { OccurrenceScopeEditModal } from "./OccurrenceScopeEditModal.tsx";
 import {
@@ -292,6 +294,7 @@ export function RecurrencesPage() {
   const [endTarget, setEndTarget] = useState<RecurrenceRuleDto | null>(null);
   const [endDateInput, setEndDateInput] = useState(todayCivilDate());
   const [cancelAfterEndDate, setCancelAfterEndDate] = useState(true);
+  const [deleteTarget, setDeleteTarget] = useState<RecurrenceRuleDto | null>(null);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
 
   const canManage = activeContext
@@ -683,6 +686,17 @@ export function RecurrencesPage() {
               <StopCircle className="w-4 h-4" aria-hidden="true" />
             </button>
           )}
+          {canManage && (
+            <button
+              type="button"
+              onClick={() => setDeleteTarget(row)}
+              aria-label={`Excluir ${row.description}`}
+              title="Excluir recorrência definitivamente"
+              className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:text-[var(--semantic-expense)] hover:bg-[var(--semantic-expense-bg)] cursor-pointer"
+            >
+              <Trash2 className="w-4 h-4" aria-hidden="true" />
+            </button>
+          )}
         </div>
       ),
     },
@@ -945,6 +959,7 @@ export function RecurrencesPage() {
           setEditingRule(null);
         }}
         onSuccess={() => notifyDataChanged()}
+        onRequestDelete={(rule) => setDeleteTarget(rule)}
       />
 
       {/* Drawer de Ocorrências da Regra */}
@@ -1200,6 +1215,81 @@ export function RecurrencesPage() {
           </label>
         </div>
       </Modal>
+
+      <SafeDeleteConfirmModal
+        open={Boolean(deleteTarget)}
+        entityLabel="regra recorrente"
+        itemName={deleteTarget?.description ?? ""}
+        itemSummary={
+          deleteTarget
+            ? `${humanizeFrequencyLabel(deleteTarget.frequency, deleteTarget)} · ${formatMinor(deleteTarget.defaultAmountMinor, deleteTarget.currencyCode)}`
+            : undefined
+        }
+        cascadeNotice="As ocorrências futuras ainda em aberto serão removidas. Se já houver ocorrências liquidadas ou vinculadas a outros registros, você poderá pausar ou encerrar esta recorrência."
+        alternatives={
+          deleteTarget
+            ? [
+                ...(deleteTarget.status === "ACTIVE"
+                  ? [
+                      {
+                        label: "Pausar recorrência",
+                        variant: "secondary" as const,
+                        onClick: () => {
+                          const target = deleteTarget;
+                          setDeleteTarget(null);
+                          setCancelFutureOnPause(false);
+                          setPauseTarget(target);
+                        },
+                      },
+                    ]
+                  : []),
+                ...(deleteTarget.status !== "ENDED"
+                  ? [
+                      {
+                        label: "Encerrar recorrência",
+                        variant: "secondary" as const,
+                        onClick: () => {
+                          const target = deleteTarget;
+                          setDeleteTarget(null);
+                          setEndDateInput(
+                            todayCivilDate(activeContext.timezone),
+                          );
+                          setCancelAfterEndDate(true);
+                          setEndTarget(target);
+                        },
+                      },
+                    ]
+                  : []),
+              ]
+            : []
+        }
+        onClose={() => setDeleteTarget(null)}
+        onConfirmDelete={async () => {
+          if (!deleteTarget) return;
+          const desc = deleteTarget.description;
+          const res = await planningApi.deleteRecurrence(deleteTarget.id);
+          const removedOpen =
+            res.data &&
+            typeof res.data === "object" &&
+            typeof res.data.deletedOpenEntriesCount === "number"
+              ? res.data.deletedOpenEntriesCount
+              : 0;
+          pushToast({
+            tone: "success",
+            title: "Recorrência excluída",
+            message: `A regra "${desc}" foi excluída definitivamente${
+              removedOpen > 0
+                ? ` (${removedOpen} ocorrência(s) em aberto removida(s))`
+                : ""
+            }.`,
+          });
+          if (detailRuleId === deleteTarget.id) {
+            setDetailRuleId(null);
+          }
+          setDeleteTarget(null);
+          notifyDataChanged();
+        }}
+      />
     </div>
   );
 }

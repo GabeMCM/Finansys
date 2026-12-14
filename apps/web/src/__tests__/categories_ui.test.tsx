@@ -843,10 +843,11 @@ describe("TASK-008 — Gestão Completa de Categorias e Subcategorias", () => {
     await waitFor(() => expect(openBtn).not.toBeDisabled());
     fireEvent.click(openBtn);
 
-    // Preenche valor, descrição e data ANTES de criar categoria/subcategoria
-    const descInput = await screen.findByLabelText(/Descrição/i);
-    fireEvent.change(descInput, { target: { value: "Consulta Tóbi" } });
-    const amountInput = screen.getByLabelText(/Valor/i);
+    // Preenche valor e observações ANTES de criar categoria/subcategoria
+    fireEvent.click(screen.getByRole("button", { name: /Mais opções/i }));
+    const notesInput = await screen.findByLabelText(/^Observações/i);
+    fireEvent.change(notesInput, { target: { value: "Consulta Tóbi" } });
+    const amountInput = screen.getAllByLabelText(/^Valor/i)[0];
     fireEvent.change(amountInput, { target: { value: "250,00" } });
 
     // 1. Cria categoria "Pet" inline via + Nova
@@ -877,9 +878,9 @@ describe("TASK-008 — Gestão Completa de Categorias e Subcategorias", () => {
     await waitFor(() => {
       expect(screen.queryByText(/Nova subcategoria em "Pet"/i)).toBeNull();
     });
-    expect((screen.getByLabelText(/Descrição/i) as HTMLInputElement).value).toBe(
-      "Consulta Tóbi",
-    );
+    expect(
+      (screen.getByLabelText(/^Observações/i) as HTMLTextAreaElement).value,
+    ).toBe("Consulta Tóbi");
 
     // 3. Reabre + Nova subcategoria, cria "Veterinário" e envia lançamento
     fireEvent.click(subNewBtn);
@@ -897,10 +898,12 @@ describe("TASK-008 — Gestão Completa de Categorias e Subcategorias", () => {
     });
 
     // Campos previamente digitados continuam intactos
-    expect((screen.getByLabelText(/Descrição/i) as HTMLInputElement).value).toBe(
-      "Consulta Tóbi",
-    );
-    expect((screen.getByLabelText(/Valor/i) as HTMLInputElement).value).toContain(
+    expect(
+      (screen.getByLabelText(/^Observações/i) as HTMLTextAreaElement).value,
+    ).toBe("Consulta Tóbi");
+    expect(
+      (screen.getAllByLabelText(/^Valor/i)[0] as HTMLInputElement).value,
+    ).toContain(
       "250,00",
     );
 
@@ -910,7 +913,7 @@ describe("TASK-008 — Gestão Completa de Categorias e Subcategorias", () => {
 
     await waitFor(() => {
       expect(createdEntryPayload).toMatchObject({
-        description: "Consulta Tóbi",
+        notes: "Consulta Tóbi",
         plannedAmountMinor: 25_000,
         categoryId: PET_ID,
         subcategoryId: VET_ID,

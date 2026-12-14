@@ -481,7 +481,8 @@ describe("TASK-007 — UI de Despesas Variáveis Indexadas a Percentual sobre Re
 
     // Marca "Ainda vou pagar" e salva despesa indexada
     fireEvent.click(screen.getByRole("button", { name: /Ainda vou pagar/i }));
-    fireEvent.change(screen.getByLabelText(/Descrição/i), {
+    fireEvent.click(screen.getByRole("button", { name: /Mais opções/i }));
+    fireEvent.change(await screen.findByLabelText(/^Observações/i), {
       target: { value: "Pensão Alimentícia Dez/2026" },
     });
     fireEvent.click(
@@ -491,7 +492,7 @@ describe("TASK-007 — UI de Despesas Variáveis Indexadas a Percentual sobre Re
     await waitFor(() => {
       expect(createdPayload).toMatchObject({
         entryKind: "EXPENSE",
-        description: "Pensão Alimentícia Dez/2026",
+        notes: "Pensão Alimentícia Dez/2026",
         amountMode: "PERCENTAGE_OF_REVENUE",
         indexation: {
           percentageBps: 3000,

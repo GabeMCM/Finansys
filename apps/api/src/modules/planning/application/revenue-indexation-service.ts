@@ -35,7 +35,10 @@ import {
 } from "../../../shared/domain/errors.ts";
 import type { AuditService } from "../../audit/application/audit-service.ts";
 import type { CurrencyService } from "../../currency/application/currency-service.ts";
-import { loadSettledAccountsByEntryIdsInTx } from "../../ledger/infrastructure/entry-settlement-queries.ts";
+import {
+  applySettledAccountsToEntryDtosInTx,
+  loadSettledAccountsByEntryIdsInTx,
+} from "../../ledger/infrastructure/entry-settlement-queries.ts";
 import { financialEntries } from "../../ledger/infrastructure/schema.ts";
 import {
   categories,
@@ -1723,7 +1726,7 @@ export class RevenueIndexationService implements RevenueIndexationCascadePort {
 
     const settledMap = await loadSettledAccountsByEntryIdsInTx(tx, rows);
 
-    return rows.map((row) => {
+    const baseDtos = rows.map((row) => {
       const status = row.status as FinancialEntryDto["status"];
       const remaining = row.plannedAmountMinor > row.settledAmountMinor
         ? row.plannedAmountMinor - row.settledAmountMinor
@@ -1767,6 +1770,7 @@ export class RevenueIndexationService implements RevenueIndexationCascadePort {
         entryKind: row.entryKind as FinancialEntryDto["entryKind"],
         originType: row.originType as FinancialEntryDto["originType"],
         description: row.description,
+        isDescriptionAutoDerived: row.isDescriptionAutoDerived,
         notes: row.notes,
         currencyCode: row.currencyCode.trim(),
         plannedAmountMinor: Number(row.plannedAmountMinor),
@@ -1776,8 +1780,11 @@ export class RevenueIndexationService implements RevenueIndexationCascadePort {
         subcategoryId: row.subcategoryId,
         costCenterId: row.costCenterId ?? null,
         expectedAccountId: row.expectedAccountId,
+        expectedPaymentMethodId: row.expectedPaymentMethodId ?? null,
         lastSettledAccountId: settledInfo?.lastSettledAccountId ?? null,
         settledAccountIds: settledInfo?.settledAccountIds ?? [],
+        lastSettledPaymentMethodId: settledInfo?.lastSettledPaymentMethodId ??
+          null,
         competenceDate: row.competenceDate,
         dueDate: row.dueDate,
         lastSettlementDate: row.lastSettlementDate,
@@ -1804,6 +1811,8 @@ export class RevenueIndexationService implements RevenueIndexationCascadePort {
         updatedAt: row.updatedAt.toISOString(),
       };
     });
+
+    return await applySettledAccountsToEntryDtosInTx(tx, baseDtos, settledMap);
   }
 
   async resolveRecurrenceTargetLabelsMapInTx(

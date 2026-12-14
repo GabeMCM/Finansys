@@ -456,13 +456,14 @@ describe("TASK-010 — Estabilidade de digitação, escolha/criação de conta, 
     await screen.findByText("Workspace Pronto");
     fireEvent.click(screen.getByRole("button", { name: "Abrir Lançamento" }));
 
-    const descInput = await screen.findByLabelText(/Descrição/i);
-    fireEvent.change(descInput, { target: { value: "Compra de Mercado" } });
-
-    const valInput = screen.getByLabelText(/^Valor/i);
+    const valInput = await screen.findByLabelText(/^Valor/i);
     fireEvent.focus(valInput);
     fireEvent.change(valInput, { target: { value: "420,50" } });
     fireEvent.blur(valInput);
+
+    fireEvent.click(screen.getByRole("button", { name: /Mais opções/i }));
+    const notesInput = await screen.findByLabelText(/^Observações/i);
+    fireEvent.change(notesInput, { target: { value: "Compra de Mercado" } });
 
     // Como não há contas no perfil, exibe ação direta "+ Cadastrar conta / banco"
     const createAccBtn = await screen.findByRole("button", {
@@ -484,10 +485,10 @@ describe("TASK-010 — Estabilidade de digitação, escolha/criação de conta, 
 
     await waitFor(() => expect(createdAccountCount).toBe(1));
 
-    // Campo descrição e valor permanecem intactos após cadastrar conta inline!
-    expect((screen.getByLabelText(/Descrição/i) as HTMLInputElement).value).toBe(
-      "Compra de Mercado",
-    );
+    // Observações e valor permanecem intactos após cadastrar conta inline!
+    expect(
+      (screen.getByLabelText(/^Observações/i) as HTMLTextAreaElement).value,
+    ).toBe("Compra de Mercado");
     const accountSelect = screen.getByLabelText(
       /Conta \/ Banco de saída/i,
     ) as HTMLSelectElement;
@@ -607,8 +608,8 @@ describe("TASK-010 — Estabilidade de digitação, escolha/criação de conta, 
     });
     fireEvent.click(editBtn);
 
-    const editDesc = await screen.findByLabelText(/^Descrição/i);
-    fireEvent.change(editDesc, { target: { value: "Internet Fibra 1Gbps" } });
+    const editNotes = await screen.findByLabelText(/^Observações/i);
+    fireEvent.change(editNotes, { target: { value: "Internet Fibra 1Gbps" } });
 
     const editAccount = screen.getByLabelText(
       /Conta \/ Banco previsto de saída/i,
@@ -621,7 +622,7 @@ describe("TASK-010 — Estabilidade de digitação, escolha/criação de conta, 
 
     await waitFor(() => expect(patchedPayload).not.toBeNull());
     const submitted = patchedPayload as unknown as Record<string, unknown>;
-    expect(submitted.description).toBe("Internet Fibra 1Gbps");
+    expect(submitted.notes).toBe("Internet Fibra 1Gbps");
     expect(submitted.expectedAccountId).toBe(ACC_INTER_ID);
   });
 
@@ -829,7 +830,7 @@ describe("TASK-010 — Estabilidade de digitação, escolha/criação de conta, 
 
       // Prefixação com apóstrofo contra fórmula injection e aspas escapadas
       expect(csvText).toContain('"\'=cmd|"" /C calc""!A0"');
-      expect(csvText).toContain('"\'  +SUM(A1:A2)"');
+      expect(csvText).toContain('"\'+SUM(A1:A2)"');
       expect(csvText).toContain('"\'@IMPORTXML()"');
 
       // Situação traduzida em português humano, nunca enums técnicos crus

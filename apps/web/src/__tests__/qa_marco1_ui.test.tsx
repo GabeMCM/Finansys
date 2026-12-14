@@ -224,9 +224,9 @@ describe("QA Marco 1 — Critérios de Aceitação e Diretriz de Linguagem Human
       </ThemeProvider>,
     );
 
+    expect((await screen.findAllByText(/200,00/)).length).toBeGreaterThan(0);
     const matches = await screen.findAllByText("Energia Elétrica");
     expect(matches.length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/200,00/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/240,00/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/40,00/).length).toBeGreaterThan(0);
     fireEvent.click(matches[0]);

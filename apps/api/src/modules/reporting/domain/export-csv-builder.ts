@@ -1,6 +1,7 @@
 import type {
   ConsolidatedReportDto,
   DreReportDto,
+  FinancialEntryDto,
   ProjectedCashFlowDto,
   RealizedCashFlowDto,
   YearOverYearComparisonDto,
@@ -361,6 +362,68 @@ export function serializeConsolidatedToCsv(params: {
           consolidated.targetCurrencyCode,
         ),
       ],
+      ["Gerado em (UTC)", params.generatedAtIso],
+    ],
+    headers,
+    rows,
+  });
+}
+
+const ENTRY_STATUS_LABELS: Record<
+  FinancialEntryDto["effectiveStatus"],
+  string
+> = {
+  PLANNED: "Previsto",
+  PENDING: "Pendente",
+  PARTIALLY_SETTLED: "Parcialmente realizado",
+  SETTLED: "Realizado",
+  OVERDUE: "Atrasado",
+  CANCELLED: "Cancelado",
+};
+
+export function serializeEntriesToCsv(params: {
+  organizationName: string;
+  contextName: string;
+  generatedAtIso: string;
+  entries: readonly (FinancialEntryDto & { accountName?: string | null })[];
+}): string {
+  const headers = [
+    "Data_Vencimento",
+    "Mês_de_Referência",
+    "Tipo",
+    "Categoria",
+    "Subcategoria",
+    "Descrição_Observação",
+    "Conta_Banco",
+    "Forma_de_Pagamento",
+    "Moeda",
+    "Valor_Planejado",
+    "Valor_Realizado",
+    "Status",
+  ];
+
+  const rows: CsvCell[][] = params.entries.map((entry) => [
+    textCell(entry.dueDate),
+    textCell(entry.competenceDate.slice(0, 7)),
+    textCell(entry.entryKind === "INCOME" ? "Receita" : "Despesa"),
+    textCell(entry.categoryName ?? ""),
+    textCell(entry.subcategoryName ?? ""),
+    textCell(entry.description),
+    textCell(entry.accountName ?? ""),
+    textCell(entry.paymentMethodName ?? ""),
+    textCell(entry.currencyCode),
+    moneyCell(entry.plannedAmountMinor, entry.currencyCode),
+    moneyCell(entry.settledAmountMinor, entry.currencyCode),
+    textCell(
+      ENTRY_STATUS_LABELS[entry.effectiveStatus] ?? entry.effectiveStatus,
+    ),
+  ]);
+
+  return buildPtBrCsvDocument({
+    metadataRows: [
+      ["Demonstrativo", "Lançamentos Financeiros"],
+      ["Organização", params.organizationName],
+      ["Perfil financeiro", params.contextName],
       ["Gerado em (UTC)", params.generatedAtIso],
     ],
     headers,

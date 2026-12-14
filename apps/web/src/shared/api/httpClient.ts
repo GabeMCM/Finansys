@@ -137,6 +137,7 @@ async function parseErrorResponse(res: Response): Promise<AppUiError> {
 
   const humanized = humanizeApiError(payload);
   return new AppUiError(humanized.message, {
+    code: humanized.code,
     fieldErrors: humanized.fieldErrors,
     isAuthRequired: res.status === 401,
     isForbidden: res.status === 403,

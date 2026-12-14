@@ -2,8 +2,12 @@ import type {
   FinancialAccountDto,
   FinancialEntryDto,
 } from "@finance/contracts";
+import type {
+  AccountPaymentMethodDto,
+  FinancialEntryViewDto,
+} from "@/shared/api/services.ts";
 
-export type EntryWithSettledAccountFields = FinancialEntryDto & {
+export type EntryWithSettledAccountFields = FinancialEntryViewDto & {
   lastSettledAccountId?: string | null;
   settledAccountIds?: string[];
   lastSettledAccountName?: string | null;
@@ -14,11 +18,15 @@ export interface EntryAccountDisplayInfo {
   accountId: string | null;
   accountName: string;
   expectedAccountName: string | null;
+  paymentMethodId: string | null;
+  paymentMethodName: string | null;
+  combinedLabel: string;
 }
 
 export function resolveEntryDisplayAccount(
-  entry: FinancialEntryDto,
+  entry: FinancialEntryDto | FinancialEntryViewDto,
   accounts: readonly FinancialAccountDto[],
+  paymentMethodsByAccount?: Record<string, AccountPaymentMethodDto[]>,
 ): EntryAccountDisplayInfo {
   const ext = entry as EntryWithSettledAccountFields;
   const expectedAcc = entry.expectedAccountId
@@ -26,60 +34,89 @@ export function resolveEntryDisplayAccount(
     : null;
   const expectedName = expectedAcc?.name ?? null;
 
+  function resolvePmName(
+    accId: string | null | undefined,
+    pmId: string | null | undefined,
+    pmName: string | null | undefined,
+  ): string | null {
+    if (pmName && pmName.trim()) return pmName.trim();
+    if (!pmId) return null;
+    if (accId && paymentMethodsByAccount?.[accId]) {
+      const found = paymentMethodsByAccount[accId].find((m) => m.id === pmId);
+      if (found) return found.name;
+    }
+    if (paymentMethodsByAccount) {
+      for (const list of Object.values(paymentMethodsByAccount)) {
+        const found = list.find((m) => m.id === pmId);
+        if (found) return found.name;
+      }
+    }
+    return null;
+  }
+
   if (entry.settledAmountMinor > 0) {
     const settledId =
       ext.lastSettledAccountId ??
       (ext.settledAccountIds && ext.settledAccountIds.length > 0
         ? ext.settledAccountIds[ext.settledAccountIds.length - 1]
         : null) ??
+      entry.expectedAccountId ??
       null;
 
-    if (settledId) {
-      const settledAcc = accounts.find((a) => a.id === settledId) ?? null;
-      return {
-        kind: "SETTLED",
-        accountId: settledId,
-        accountName:
-          settledAcc?.name ??
-          ext.lastSettledAccountName ??
-          expectedName ??
-          "Conta movimentada",
-        expectedAccountName: expectedName,
-      };
-    }
+    const settledPmId =
+      ext.lastSettledPaymentMethodId ??
+      (ext.settledPaymentMethodIds && ext.settledPaymentMethodIds.length > 0
+        ? ext.settledPaymentMethodIds[ext.settledPaymentMethodIds.length - 1]
+        : null) ??
+      (settledId === entry.expectedAccountId ? ext.expectedPaymentMethodId : null) ??
+      null;
 
-    if (ext.lastSettledAccountName) {
-      return {
-        kind: "SETTLED",
-        accountId: entry.expectedAccountId,
-        accountName: ext.lastSettledAccountName,
-        expectedAccountName: expectedName,
-      };
-    }
+    const pmName = resolvePmName(
+      settledId,
+      settledPmId,
+      ext.lastSettledPaymentMethodName ??
+        (settledId === entry.expectedAccountId
+          ? ext.expectedPaymentMethodName
+          : null),
+    );
 
-    if (expectedAcc) {
-      return {
-        kind: "SETTLED",
-        accountId: expectedAcc.id,
-        accountName: expectedAcc.name,
-        expectedAccountName: expectedAcc.name,
-      };
-    }
+    const settledAcc = settledId
+      ? accounts.find((a) => a.id === settledId) ?? null
+      : null;
+    const accName =
+      settledAcc?.name ??
+      ext.lastSettledAccountName ??
+      expectedName ??
+      "Conta movimentada";
 
     return {
       kind: "SETTLED",
-      accountId: null,
-      accountName: "Conta movimentada",
-      expectedAccountName: null,
+      accountId: settledId,
+      accountName: accName,
+      expectedAccountName: expectedName,
+      paymentMethodId: settledPmId ?? null,
+      paymentMethodName: pmName,
+      combinedLabel: pmName ? `${accName} · ${pmName}` : accName,
     };
   }
 
   if (expectedAcc) {
+    const expectedPmId = ext.expectedPaymentMethodId ?? null;
+    const pmName = resolvePmName(
+      expectedAcc.id,
+      expectedPmId,
+      ext.expectedPaymentMethodName,
+    );
     return {
       kind: "EXPECTED",
       accountId: expectedAcc.id,
       accountName: expectedAcc.name,
       expectedAccountName: expectedAcc.name,
+      paymentMethodId: expectedPmId,
+      paymentMethodName: pmName,
+      combinedLabel: pmName
+        ? `${expectedAcc.name} · ${pmName}`
+        : expectedAcc.name,
     };
   }
 
@@ -88,5 +125,8 @@ export function resolveEntryDisplayAccount(
     accountId: null,
     accountName: "A definir",
     expectedAccountName: null,
+    paymentMethodId: null,
+    paymentMethodName: null,
+    combinedLabel: "A definir",
   };
 }

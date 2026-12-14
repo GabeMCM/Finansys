@@ -9,7 +9,10 @@ import {
 } from "@/shared/errors/humanizeError.ts";
 
 const TECHNICAL_LEAK_REGEX =
-  /(\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b(?:400|401|403|404|409|422|429|500|502|503)\b|ERR_|ECONN|UNPROCESSABLE|INTERCONTEXT_DESCRIPTION_REQUIRED|ACCOUNT_ARCHIVED|RESERVE_INSUFFICIENT_BALANCE|RESERVE_NON_ZERO_BALANCE|RESERVE_IMMUTABLE_STATE|RESERVE_ACCOUNT_CURRENCY_MISMATCH|RESERVE_CONTEXT_MISMATCH|ACCOUNT_HAS_ACTIVE_RESERVES|RESERVE_REVERSAL_LINKED_ENTRY|RETURN_TO_FREE|EXPENSE_UTILIZATION|TypeError|ZodError|stacktrace|SQLSTATE)/i;
+  /(\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b(?:400|401|403|404|409|422|429|500|502|503)\b|ERR_|ECONN|UNPROCESSABLE|INTERCONTEXT_DESCRIPTION_REQUIRED|ACCOUNT_ARCHIVED|RESERVE_INSUFFICIENT_BALANCE|RESERVE_NON_ZERO_BALANCE|RESERVE_IMMUTABLE_STATE|RESERVE_ACCOUNT_CURRENCY_MISMATCH|RESERVE_CONTEXT_MISMATCH|ACCOUNT_HAS_ACTIVE_RESERVES|RESERVE_REVERSAL_LINKED_ENTRY|RESOURCE_HAS_MOVEMENTS|PAYMENT_METHOD_IN_USE|INVOICE_NOT_OPEN_FOR_EDIT|RETURN_TO_FREE|EXPENSE_UTILIZATION|TypeError|ZodError|stacktrace|SQLSTATE)/i;
+
+const INTERNAL_ERROR_FALLBACK =
+  "Não foi possível completar sua solicitação agora. Tente novamente em instantes.";
 
 describe("humanizeError (diretriz de linguagem humana do PO)", () => {
   it("traduz todos os ErrorCodes do contrato sem expor códigos técnicos ou status HTTP", () => {
@@ -27,9 +30,60 @@ describe("humanizeError (diretriz de linguagem humana do PO)", () => {
       expect(result.message.length).toBeGreaterThan(10);
       expect(result.message).not.toMatch(TECHNICAL_LEAK_REGEX);
       expect(result.message).not.toContain("req_01J9999");
+      if (code !== "INTERNAL_ERROR") {
+        expect(result.message).not.toBe(INTERNAL_ERROR_FALLBACK);
+      }
       if (result.fieldErrors.description) {
         expect(result.fieldErrors.description).toBe("Preenchimento obrigatório.");
       }
+    }
+  });
+
+  it("preserva contagens humanas de vínculos para RESOURCE_HAS_MOVEMENTS, PAYMENT_METHOD_IN_USE e INVOICE_NOT_OPEN_FOR_EDIT sem cair em INTERNAL_ERROR", () => {
+    const cases: Array<{ code: string; rawMsg: string; expectedPart: string }> = [
+      {
+        code: "RESOURCE_HAS_MOVEMENTS",
+        rawMsg:
+          'Não é possível excluir a conta "Nubank" porque ela possui 3 vínculo(s) ativo(s) ou histórico(s). Arquive-a em vez de excluir.',
+        expectedPart: "3 vínculo(s)",
+      },
+      {
+        code: "PAYMENT_METHOD_IN_USE",
+        rawMsg:
+          'Não é possível excluir a forma de pagamento "PIX" porque ela está vinculada a 2 registro(s) históricos ou previstos. Inative-a em vez de excluir.',
+        expectedPart: "2 registro(s)",
+      },
+      {
+        code: "INVOICE_NOT_OPEN_FOR_EDIT",
+        rawMsg:
+          "Esta compra possui parcelas em fatura fechada, rolada ou paga e não pode ser excluída.",
+        expectedPart: "fatura fechada, rolada ou paga",
+      },
+    ];
+
+    for (const item of cases) {
+      const preserved = humanizeApiError({
+        error: {
+          code: item.code,
+          message: item.rawMsg,
+          status: 422,
+          requestId: "req_counts",
+        },
+      });
+      expect(preserved.code).toBe(item.code);
+      expect(preserved.message).not.toBe(INTERNAL_ERROR_FALLBACK);
+      expect(preserved.message).toContain(item.expectedPart);
+
+      const fallbackRes = humanizeApiError({
+        error: {
+          code: item.code,
+          message: `${item.code} raw internal message`,
+          status: 422,
+          requestId: "req_raw",
+        },
+      });
+      expect(fallbackRes.message).not.toBe(INTERNAL_ERROR_FALLBACK);
+      expect(fallbackRes.message).not.toMatch(TECHNICAL_LEAK_REGEX);
     }
   });
 

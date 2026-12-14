@@ -1267,7 +1267,7 @@ describe("Etapa 6 UI — Inteligência Financeira, DRE, Fluxo Projetado, YoY, Co
 
     const amountInput = screen.getAllByLabelText(/^Valor/i)[0];
     fireEvent.change(amountInput, { target: { value: "250,00" } });
-    fireEvent.change(screen.getByLabelText(/Descrição/i), {
+    fireEvent.change(screen.getByLabelText(/^Observações/i), {
       target: { value: "Material de escritório" },
     });
     fireEvent.click(screen.getByRole("button", { name: /^Salvar/i }));

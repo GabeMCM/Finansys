@@ -67,6 +67,7 @@ export const reserveSchedules = pgTable("reserve_schedules", {
   startDate: date("start_date", { mode: "string" }).notNull(),
   endDate: date("end_date", { mode: "string" }),
   suggestedSourceAccountId: uuid("suggested_source_account_id"),
+  suggestedSourcePaymentMethodId: uuid("suggested_source_payment_method_id"),
   defaultContributionMode: text("default_contribution_mode")
     .notNull()
     .default("VIRTUAL"),
@@ -113,6 +114,7 @@ export const reserveMovements = pgTable("reserve_movements", {
     .default("1"),
   reversesMovementId: uuid("reverses_movement_id"),
   reversedByMovementId: uuid("reversed_by_movement_id"),
+  paymentMethodId: uuid("payment_method_id"),
   createdByUserId: uuid("created_by_user_id")
     .notNull()
     .references(() => users.id),

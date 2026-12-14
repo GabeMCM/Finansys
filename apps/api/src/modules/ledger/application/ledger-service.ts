@@ -1,6 +1,7 @@
 import type {
   AccountBalanceDto,
   AccountStatementDto,
+  AccountType,
   BankReconciliationDto,
   CancelEntryRequest,
   ConfirmReconciliationRequest,
@@ -8,6 +9,8 @@ import type {
   CreateAccountRequest,
   CreateEntryRequest,
   CreateTransferRequest,
+  DeleteAccountResponse,
+  DeleteEntryResponse,
   EntryAttachmentDto,
   EntryStatus,
   ExpenseIndexationInput,
@@ -31,6 +34,7 @@ import type {
   UpdateAccountRequest,
   UpdateEntryRequest,
 } from "@finance/contracts";
+import { parseEntryStatusFilter } from "@finance/contracts";
 import {
   convertMoney,
   CurrencyRegistry,
@@ -87,10 +91,17 @@ import {
 } from "../domain/balance-calculator.ts";
 import type { LocalAttachmentStorage } from "../infrastructure/attachment-storage.ts";
 import {
-  applySettledAccountsToEntryDtos,
+  applySettledAccountsToEntryDtosInTx,
   type EntrySettledAccountsInfo,
   loadSettledAccountsByEntryIdsInTx,
 } from "../infrastructure/entry-settlement-queries.ts";
+import {
+  deriveEntryDescription,
+  loadPaymentMethodNamesByIdsInTx,
+  resolveOptionalExpectedPaymentMethodInTx,
+  resolveValidPaymentMethodForAccountInTx,
+  seedDefaultPaymentMethodsForAccountInTx,
+} from "./payment-method-helper.ts";
 import {
   bankReconciliations,
   entryAttachments,
@@ -124,6 +135,7 @@ function toAccountDto(
 
 function toMovementDto(
   row: typeof ledgerMovements.$inferSelect,
+  paymentMethodName?: string | null,
 ): LedgerMovementDto {
   return {
     id: row.id,
@@ -144,6 +156,8 @@ function toMovementDto(
     reconciliationId: row.reconciliationId,
     reversesMovementId: row.reversesMovementId,
     reversedByMovementId: row.reversedByMovementId,
+    paymentMethodId: row.paymentMethodId ?? null,
+    paymentMethodName: paymentMethodName ?? null,
     description: row.description,
     createdByUserId: row.createdByUserId,
     createdAt: row.createdAt.toISOString(),
@@ -167,6 +181,7 @@ function toEntryDto(
     entryKind: row.entryKind as FinancialEntryDto["entryKind"],
     originType: row.originType as FinancialEntryDto["originType"],
     description: row.description,
+    isDescriptionAutoDerived: row.isDescriptionAutoDerived,
     notes: row.notes,
     currencyCode: row.currencyCode.trim(),
     plannedAmountMinor: Number(row.plannedAmountMinor),
@@ -176,8 +191,10 @@ function toEntryDto(
     subcategoryId: row.subcategoryId,
     costCenterId: row.costCenterId ?? null,
     expectedAccountId: row.expectedAccountId,
+    expectedPaymentMethodId: row.expectedPaymentMethodId ?? null,
     lastSettledAccountId: settledInfo?.lastSettledAccountId ?? null,
     settledAccountIds: settledInfo?.settledAccountIds ?? [],
+    lastSettledPaymentMethodId: settledInfo?.lastSettledPaymentMethodId ?? null,
     competenceDate: row.competenceDate,
     dueDate: row.dueDate,
     lastSettlementDate: row.lastSettlementDate,
@@ -205,7 +222,10 @@ function toEntryDto(
   };
 }
 
-function toTransferDto(row: typeof transfers.$inferSelect): TransferDto {
+function toTransferDto(
+  row: typeof transfers.$inferSelect,
+  pmNames?: ReadonlyMap<string, string>,
+): TransferDto {
   return {
     id: row.id,
     organizationId: row.organizationId,
@@ -213,6 +233,14 @@ function toTransferDto(row: typeof transfers.$inferSelect): TransferDto {
     targetContextId: row.targetContextId,
     sourceAccountId: row.sourceAccountId,
     targetAccountId: row.targetAccountId,
+    sourcePaymentMethodId: row.sourcePaymentMethodId ?? null,
+    sourcePaymentMethodName: row.sourcePaymentMethodId
+      ? (pmNames?.get(row.sourcePaymentMethodId) ?? null)
+      : null,
+    destinationPaymentMethodId: row.destinationPaymentMethodId ?? null,
+    destinationPaymentMethodName: row.destinationPaymentMethodId
+      ? (pmNames?.get(row.destinationPaymentMethodId) ?? null)
+      : null,
     sourceAmountMinor: Number(row.sourceAmountMinor),
     sourceCurrencyCode: row.sourceCurrencyCode.trim(),
     targetAmountMinor: Number(row.targetAmountMinor),
@@ -281,20 +309,15 @@ export class LedgerService {
   ): Promise<FinancialEntryDto[]> {
     if (rows.length === 0) return [];
     const settledMap = await loadSettledAccountsByEntryIdsInTx(tx, rows);
-    if (
-      this.revenueIndexationPort &&
-      rows.some((r) => r.amountMode === "PERCENTAGE_OF_REVENUE")
-    ) {
-      const enriched = await this.revenueIndexationPort.enrichEntryDtosInTx(
+    const baseDtos = this.revenueIndexationPort &&
+        rows.some((r) => r.amountMode === "PERCENTAGE_OF_REVENUE")
+      ? await this.revenueIndexationPort.enrichEntryDtosInTx(
         tx,
         rows,
         todayInContextTz,
-      );
-      return applySettledAccountsToEntryDtos(enriched, settledMap);
-    }
-    return rows.map((r) =>
-      toEntryDto(r, todayInContextTz, settledMap.get(r.id))
-    );
+      )
+      : rows.map((r) => toEntryDto(r, todayInContextTz, settledMap.get(r.id)));
+    return await applySettledAccountsToEntryDtosInTx(tx, baseDtos, settledMap);
   }
 
   private async enrichSingleEntryInTx(
@@ -394,6 +417,12 @@ export class LedgerService {
         })
         .returning();
 
+      await seedDefaultPaymentMethodsForAccountInTx(tx, {
+        contextId,
+        accountId: id,
+        accountType: input.accountType as AccountType,
+      });
+
       await this.audit.log(tx, {
         contextId,
         action: "ACCOUNT_CREATED",
@@ -449,24 +478,36 @@ export class LedgerService {
 
       if (
         input.initialBalanceMinor !== undefined ||
-        input.initialBalanceDate !== undefined
+        input.initialBalanceDate !== undefined ||
+        (input.currencyCode !== undefined &&
+          input.currencyCode !== existing.currencyCode.trim())
       ) {
-        const movCount = await tx.db
-          .select({ count: sql<number>`count(*)::int` })
-          .from(ledgerMovements)
-          .where(
-            and(
-              eq(ledgerMovements.organizationId, tx.organizationId),
-              eq(ledgerMovements.accountId, accountId),
-            ),
+        const refCount = await this.countAccountReferencesInTx(tx, accountId);
+        if (
+          input.currencyCode !== undefined &&
+          input.currencyCode !== existing.currencyCode.trim() &&
+          refCount.total > 0
+        ) {
+          throw new DomainInvariantError(
+            `Não é permitido alterar a moeda da conta "${existing.name}" porque ela já possui ${refCount.total} vínculo(s) ou movimentação(ões).`,
+            "RESOURCE_HAS_MOVEMENTS",
           );
-        if ((movCount[0]?.count ?? 0) > 0) {
+        }
+        if (
+          (input.initialBalanceMinor !== undefined ||
+            input.initialBalanceDate !== undefined) &&
+          refCount.movements > 0
+        ) {
           throw new DomainInvariantError(
             "Não é permitido editar o saldo inicial após existirem movimentações confirmadas. Utilize a conciliação bancária.",
+            "RESOURCE_HAS_MOVEMENTS",
           );
         }
       }
 
+      const nextCurrencyCode = input.currencyCode
+        ? CurrencyRegistry.get(input.currencyCode).code
+        : existing.currencyCode.trim();
       const nextInitialMinor = input.initialBalanceMinor !== undefined
         ? BigInt(input.initialBalanceMinor)
         : existing.initialBalanceMinor;
@@ -479,6 +520,7 @@ export class LedgerService {
             ? input.institution
             : existing.institution,
           accountType: input.accountType ?? existing.accountType,
+          currencyCode: nextCurrencyCode,
           isLiquid: input.isLiquid ?? existing.isLiquid,
           initialBalanceMinor: nextInitialMinor,
           initialBalanceDate: input.initialBalanceDate ??
@@ -566,6 +608,114 @@ export class LedgerService {
     });
   }
 
+  async deleteAccount(
+    organizationId: string,
+    userId: string,
+    accountId: string,
+  ): Promise<DeleteAccountResponse> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const existing = await this.findAccountOrAuditAnomaly(
+        tx,
+        accountId,
+        true,
+      );
+      await this.authz.requireContextPermission(
+        tx,
+        existing.contextId,
+        "account:write",
+      );
+
+      const refs = await this.countAccountReferencesInTx(tx, accountId);
+      if (refs.total > 0) {
+        throw new DomainInvariantError(
+          `Não é possível excluir a conta "${existing.name}" porque ela possui ${refs.total} vínculo(s) ativo(s) ou histórico(s) (${refs.summary}). Arquive-a em vez de excluir.`,
+          "RESOURCE_HAS_MOVEMENTS",
+        );
+      }
+
+      await tx.db
+        .delete(financialAccounts)
+        .where(
+          and(
+            eq(financialAccounts.id, accountId),
+            eq(financialAccounts.organizationId, tx.organizationId),
+          ),
+        );
+
+      await this.audit.log(tx, {
+        contextId: existing.contextId,
+        action: "ACCOUNT_DELETED",
+        entityType: "financial_account",
+        entityId: accountId,
+        beforeState: {
+          name: existing.name,
+          accountType: existing.accountType,
+          currencyCode: existing.currencyCode.trim(),
+        },
+      });
+
+      return { deletedAccountId: accountId };
+    });
+  }
+
+  private async countAccountReferencesInTx(
+    tx: TenantTransaction,
+    accountId: string,
+  ): Promise<{ total: number; movements: number; summary: string }> {
+    const res = await tx.db.execute(sql`
+      SELECT
+        (SELECT COUNT(*)::int FROM ledger_movements WHERE organization_id = ${tx.organizationId} AND account_id = ${accountId}::uuid) AS movements,
+        (SELECT COUNT(*)::int FROM financial_entries WHERE organization_id = ${tx.organizationId} AND expected_account_id = ${accountId}::uuid) AS entries,
+        (SELECT COUNT(*)::int FROM transfers WHERE organization_id = ${tx.organizationId} AND (source_account_id = ${accountId}::uuid OR target_account_id = ${accountId}::uuid)) AS transfers,
+        (SELECT COUNT(*)::int FROM bank_reconciliations WHERE organization_id = ${tx.organizationId} AND account_id = ${accountId}::uuid) AS reconciliations,
+        (SELECT COUNT(*)::int FROM credit_cards WHERE organization_id = ${tx.organizationId} AND default_payment_account_id = ${accountId}::uuid) AS cards,
+        (SELECT COUNT(*)::int FROM credit_card_payments WHERE organization_id = ${tx.organizationId} AND account_id = ${accountId}::uuid) AS card_payments,
+        (SELECT COUNT(*)::int FROM financial_reserves WHERE organization_id = ${tx.organizationId} AND linked_account_id = ${accountId}::uuid) AS reserves,
+        (SELECT COUNT(*)::int FROM reserve_schedules WHERE organization_id = ${tx.organizationId} AND suggested_source_account_id = ${accountId}::uuid) AS schedules,
+        (SELECT COUNT(*)::int FROM recurrence_rules WHERE organization_id = ${tx.organizationId} AND expected_account_id = ${accountId}::uuid) AS recurrences,
+        (SELECT COUNT(*)::int FROM financial_commitments WHERE organization_id = ${tx.organizationId} AND expected_account_id = ${accountId}::uuid) AS commitments
+    `);
+    const row = (res as unknown as Array<Record<string, number>>)[0] ?? {};
+    const movements = Number(row.movements ?? 0);
+    const total = movements +
+      Number(row.entries ?? 0) +
+      Number(row.transfers ?? 0) +
+      Number(row.reconciliations ?? 0) +
+      Number(row.cards ?? 0) +
+      Number(row.card_payments ?? 0) +
+      Number(row.reserves ?? 0) +
+      Number(row.schedules ?? 0) +
+      Number(row.recurrences ?? 0) +
+      Number(row.commitments ?? 0);
+    const parts: string[] = [];
+    if (movements > 0) parts.push(`${movements} movimentação(ões)`);
+    if (Number(row.entries ?? 0) > 0) {
+      parts.push(`${row.entries} lançamento(s)`);
+    }
+    if (Number(row.transfers ?? 0) > 0) {
+      parts.push(`${row.transfers} transferência(s)`);
+    }
+    if (Number(row.reserves ?? 0) > 0) parts.push(`${row.reserves} reserva(s)`);
+    if (Number(row.cards ?? 0) + Number(row.card_payments ?? 0) > 0) {
+      parts.push(
+        `${
+          Number(row.cards ?? 0) + Number(row.card_payments ?? 0)
+        } cartão(ões)`,
+      );
+    }
+    if (Number(row.recurrences ?? 0) + Number(row.commitments ?? 0) > 0) {
+      parts.push(
+        `${
+          Number(row.recurrences ?? 0) + Number(row.commitments ?? 0)
+        } recorrência(s)/compromisso(s)`,
+      );
+    }
+    if (Number(row.reconciliations ?? 0) > 0) {
+      parts.push(`${row.reconciliations} conciliação(ões)`);
+    }
+    return { total, movements, summary: parts.join(", ") };
+  }
+
   async getAccountBalance(
     organizationId: string,
     userId: string,
@@ -605,6 +755,7 @@ export class LedgerService {
       from?: string;
       to?: string;
       movementType?: string;
+      paymentMethodId?: string;
       search?: string;
       page: number;
       pageSize: number;
@@ -662,11 +813,19 @@ export class LedgerService {
           asc(ledgerMovements.createdAt),
         );
 
+      const pmNames = await loadPaymentMethodNamesByIdsInTx(
+        tx,
+        allInRange.map((m) => m.paymentMethodId),
+      );
+
       let running = openingBalance;
       const withRunning: StatementMovementLineDto[] = allInRange.map((m) => {
         running += m.direction === "IN" ? m.amountMinor : -m.amountMinor;
+        const pmName = m.paymentMethodId
+          ? (pmNames.get(m.paymentMethodId) ?? null)
+          : null;
         return {
-          ...toMovementDto(m),
+          ...toMovementDto(m, pmName),
           runningBalanceMinor: Number(running),
         };
       });
@@ -677,8 +836,17 @@ export class LedgerService {
           return false;
         }
         if (
+          query.paymentMethodId &&
+          line.paymentMethodId !== query.paymentMethodId
+        ) {
+          return false;
+        }
+        if (
           normalizedSearch &&
-          !line.description.toLowerCase().includes(normalizedSearch)
+          !line.description.toLowerCase().includes(normalizedSearch) &&
+          !(line.paymentMethodName ?? "").toLowerCase().includes(
+            normalizedSearch,
+          )
         ) {
           return false;
         }
@@ -747,23 +915,81 @@ export class LedgerService {
       if (query.categoryId) {
         conditions.push(eq(financialEntries.categoryId, query.categoryId));
       }
+      if (query.subcategoryId) {
+        conditions.push(
+          eq(financialEntries.subcategoryId, query.subcategoryId),
+        );
+      }
       if (query.accountId) {
         conditions.push(
           eq(financialEntries.expectedAccountId, query.accountId),
         );
       }
-      if (query.search) {
+      if (query.paymentMethodId) {
         conditions.push(
-          ilike(financialEntries.description, `%${query.search}%`),
+          or(
+            eq(
+              financialEntries.expectedPaymentMethodId,
+              query.paymentMethodId,
+            ),
+            sql`EXISTS (
+              SELECT 1 FROM ledger_movements lm
+              WHERE lm.organization_id = ${tx.organizationId}
+                AND lm.financial_entry_id = ${financialEntries.id}
+                AND lm.movement_type = 'ENTRY_SETTLEMENT'
+                AND lm.reversed_by_movement_id IS NULL
+                AND lm.payment_method_id = ${query.paymentMethodId}::uuid
+            )`,
+          )!,
+        );
+      }
+      if (query.search) {
+        const pattern = `%${query.search}%`;
+        conditions.push(
+          or(
+            ilike(financialEntries.description, pattern),
+            ilike(financialEntries.notes, pattern),
+            sql`EXISTS (
+              SELECT 1 FROM categories c
+              WHERE c.organization_id = ${tx.organizationId}
+                AND (c.id = ${financialEntries.categoryId} OR c.id = ${financialEntries.subcategoryId})
+                AND c.name ILIKE ${pattern}
+            )`,
+            sql`EXISTS (
+              SELECT 1 FROM account_payment_methods apm
+              WHERE apm.organization_id = ${tx.organizationId}
+                AND apm.id = ${financialEntries.expectedPaymentMethodId}
+                AND apm.name ILIKE ${pattern}
+            )`,
+            sql`EXISTS (
+              SELECT 1 FROM ledger_movements lm
+              JOIN account_payment_methods apm ON apm.id = lm.payment_method_id
+              WHERE lm.organization_id = ${tx.organizationId}
+                AND lm.financial_entry_id = ${financialEntries.id}
+                AND lm.reversed_by_movement_id IS NULL
+                AND apm.name ILIKE ${pattern}
+            )`,
+          )!,
         );
       }
 
-      if (query.status === "OVERDUE") {
-        conditions.push(
-          sql`${financialEntries.status} IN ('PENDING', 'PARTIALLY_SETTLED') AND ${financialEntries.dueDate} < ${today}`,
-        );
-      } else if (query.status) {
-        conditions.push(eq(financialEntries.status, query.status));
+      if (query.status) {
+        const statuses = parseEntryStatusFilter(query.status);
+        const hasOverdue = statuses.includes("OVERDUE");
+        const statusPredicates = statuses.map((s) => {
+          if (s === "OVERDUE") {
+            return sql`${financialEntries.status} IN ('PENDING', 'PARTIALLY_SETTLED') AND ${financialEntries.dueDate} < ${today}`;
+          }
+          if (s === "PENDING" && hasOverdue) {
+            return sql`${financialEntries.status} = 'PENDING' AND ${financialEntries.dueDate} >= ${today}`;
+          }
+          return eq(financialEntries.status, s);
+        });
+        if (statusPredicates.length === 1) {
+          conditions.push(statusPredicates[0]);
+        } else if (statusPredicates.length > 1) {
+          conditions.push(or(...statusPredicates)!);
+        }
       }
 
       const whereClause = and(...conditions);
@@ -808,10 +1034,83 @@ export class LedgerService {
     input: CreateEntryRequest,
     warningsOut?: FinancialWarning[],
   ): Promise<FinancialEntryDto> {
+    if (input.isUnplannedExtra && input.matchPendingEntryId) {
+      throw new DomainInvariantError(
+        "Não é possível combinar lançamento extra com baixa de previsão existente.",
+        "VALIDATION_ERROR",
+      );
+    }
+
+    if (input.matchPendingEntryId) {
+      await this.authz.requireContextPermission(tx, contextId, "entry:settle");
+      if (!input.immediateSettlement) {
+        throw new DomainInvariantError(
+          "Informe os dados de liquidação para dar baixa na previsão selecionada.",
+          "VALIDATION_ERROR",
+        );
+      }
+      const matched = await this.findEntryOrAuditAnomaly(
+        tx,
+        input.matchPendingEntryId,
+        true,
+      );
+      if (matched.contextId !== contextId) {
+        throw new DomainInvariantError(
+          "A previsão selecionada não pertence ao perfil financeiro atual.",
+          "VALIDATION_ERROR",
+        );
+      }
+      if (matched.entryKind !== input.entryKind) {
+        throw new DomainInvariantError(
+          "A previsão selecionada possui tipo diferente (Receita/Despesa) do lançamento informado.",
+          "VALIDATION_ERROR",
+        );
+      }
+      if (
+        matched.status !== "PLANNED" &&
+        matched.status !== "PENDING" &&
+        matched.status !== "PARTIALLY_SETTLED"
+      ) {
+        throw new DomainInvariantError(
+          "Esta previsão já foi liquidada ou cancelada por outra operação.",
+          "IMMUTABLE_SETTLED_ENTRY",
+        );
+      }
+      const settled = await this.settleEntryInTx(
+        tx,
+        matched.id,
+        {
+          accountId: input.immediateSettlement.accountId,
+          paymentMethodId: input.immediateSettlement.paymentMethodId ?? null,
+          amountMinor: input.immediateSettlement.settledAmountMinor,
+          settlementDate: input.immediateSettlement.settlementDate,
+          mode: input.settlementMode ?? "FINAL",
+          exchangeRateOverride: input.immediateSettlement.exchangeRateOverride,
+          notes: input.notes?.trim() || undefined,
+        },
+        warningsOut,
+      );
+      return settled.entry;
+    }
+
     const currencyCode = CurrencyRegistry.get(input.currencyCode).code;
     const amountMode = input.amountMode ?? "FIXED";
+    const isUnplannedExtra = Boolean(input.isUnplannedExtra);
 
-    if (amountMode === "FIXED") {
+    if (isUnplannedExtra) {
+      if (!input.immediateSettlement) {
+        throw new DomainInvariantError(
+          "Lançamento extra exige liquidação imediata (pago/recebido).",
+          "VALIDATION_ERROR",
+        );
+      }
+      if (amountMode === "PERCENTAGE_OF_REVENUE") {
+        throw new DomainInvariantError(
+          "Lançamento extra não pode ser vinculado a percentual sobre receita.",
+          "VALIDATION_ERROR",
+        );
+      }
+    } else if (amountMode === "FIXED") {
       if (input.plannedAmountMinor === undefined) {
         throw new DomainInvariantError(
           "Informe o valor planejado do lançamento.",
@@ -829,7 +1128,7 @@ export class LedgerService {
     await this.authz.requireContextPermission(tx, contextId, "entry:create");
     const today = await this.getContextTodayInTx(tx, contextId);
 
-    await this.validateCategoryForEntryInTx(
+    const catNames = await this.validateCategoryForEntryInTx(
       tx,
       contextId,
       input.entryKind,
@@ -849,11 +1148,30 @@ export class LedgerService {
         contextId,
       );
     }
+    const validatedExpectedPm = await resolveOptionalExpectedPaymentMethodInTx(
+      tx,
+      {
+        contextId,
+        expectedAccountId: input.expectedAccountId ?? null,
+        expectedPaymentMethodId: input.expectedPaymentMethodId ?? null,
+      },
+    );
+
+    const rawDesc = input.description?.trim() ?? "";
+    const isDescriptionAutoDerived = rawDesc.length === 0;
+    const effectiveDescription = isDescriptionAutoDerived
+      ? deriveEntryDescription(catNames.categoryName, catNames.subcategoryName)
+      : rawDesc;
 
     const entryId = generateUuidV7();
-    let plannedAmountMinor = amountMode === "FIXED"
+    let plannedAmountMinor = isUnplannedExtra
+      ? 0n
+      : amountMode === "FIXED"
       ? BigInt(input.plannedAmountMinor!)
       : 0n;
+    const effectiveInitialStatus = isUnplannedExtra
+      ? "PENDING"
+      : input.initialStatus;
     let lastComputedBaseMinor: bigint | null = null;
     let lastComputedAt: Date | null = null;
 
@@ -903,7 +1221,8 @@ export class LedgerService {
         contextId,
         entryKind: input.entryKind,
         originType: "MANUAL",
-        description: input.description,
+        description: effectiveDescription,
+        isDescriptionAutoDerived,
         notes: input.notes ?? null,
         currencyCode,
         plannedAmountMinor,
@@ -912,9 +1231,10 @@ export class LedgerService {
         subcategoryId: input.subcategoryId ?? null,
         costCenterId: input.costCenterId ?? null,
         expectedAccountId: input.expectedAccountId ?? null,
+        expectedPaymentMethodId: validatedExpectedPm?.id ?? null,
         competenceDate: input.competenceDate,
         dueDate: input.dueDate,
-        status: input.initialStatus,
+        status: effectiveInitialStatus,
         dreEligible: true,
         annualCycleId: cycleCheck.cycleId,
         closedCycleOverrideReason: cycleCheck.isClosedCycle
@@ -953,8 +1273,15 @@ export class LedgerService {
         contextId,
         "entry:settle",
       );
+      const immPmId = input.immediateSettlement.paymentMethodId !== undefined
+        ? input.immediateSettlement.paymentMethodId
+        : (input.immediateSettlement.accountId ===
+            (input.expectedAccountId ?? null)
+          ? (validatedExpectedPm?.id ?? null)
+          : null);
       const settled = await this.applySettlementInTx(tx, finalEntry, {
         accountId: input.immediateSettlement.accountId,
+        paymentMethodId: immPmId,
         amountMinor: input.immediateSettlement.settledAmountMinor,
         settlementDate: input.immediateSettlement.settlementDate,
         mode: "FINAL",
@@ -981,6 +1308,7 @@ export class LedgerService {
       afterState: {
         entryKind: input.entryKind,
         amountMode,
+        ...(isUnplannedExtra ? { isUnplannedExtra: true } : {}),
         ...(amountMode === "PERCENTAGE_OF_REVENUE" && input.indexation
           ? {
             percentageBps: input.indexation.percentageBps,
@@ -1040,8 +1368,31 @@ export class LedgerService {
         );
       }
 
+      const nextEntryKind = (input.entryKind ?? existing.entryKind) as
+        | "INCOME"
+        | "EXPENSE";
+      const nextCurrencyCode = input.currencyCode
+        ? CurrencyRegistry.get(input.currencyCode).code
+        : existing.currencyCode.trim();
+
       if (
-        existing.entryKind === "INCOME" &&
+        existing.settledAmountMinor > 0n &&
+        ((input.amountMode !== undefined &&
+          input.amountMode !== existing.amountMode) ||
+          input.indexation !== undefined ||
+          (input.entryKind !== undefined &&
+            input.entryKind !== existing.entryKind) ||
+          (input.currencyCode !== undefined &&
+            nextCurrencyCode !== existing.currencyCode.trim()))
+      ) {
+        throw new DomainInvariantError(
+          "Lançamentos com liquidação ativa não podem alterar tipo, moeda ou fórmula percentual.",
+          "IMMUTABLE_SETTLED_ENTRY",
+        );
+      }
+
+      if (
+        nextEntryKind === "INCOME" &&
         (input.amountMode === "PERCENTAGE_OF_REVENUE" || input.indexation)
       ) {
         throw new DomainInvariantError(
@@ -1050,29 +1401,18 @@ export class LedgerService {
         );
       }
 
-      if (
-        existing.settledAmountMinor > 0n &&
-        ((input.amountMode !== undefined &&
-          input.amountMode !== existing.amountMode) ||
-          input.indexation !== undefined)
-      ) {
-        throw new DomainInvariantError(
-          "Lançamentos com liquidação ativa não podem ter a fórmula percentual alterada.",
-          "IMMUTABLE_SETTLED_ENTRY",
-        );
-      }
+      const nextCategoryId = input.categoryId ?? existing.categoryId;
+      const nextSubcategoryId = input.subcategoryId !== undefined
+        ? input.subcategoryId
+        : existing.subcategoryId;
 
-      if (input.categoryId) {
-        await this.validateCategoryForEntryInTx(
-          tx,
-          existing.contextId,
-          existing.entryKind as "INCOME" | "EXPENSE",
-          input.categoryId,
-          input.subcategoryId !== undefined
-            ? input.subcategoryId
-            : existing.subcategoryId,
-        );
-      }
+      const catNames = await this.validateCategoryForEntryInTx(
+        tx,
+        existing.contextId,
+        nextEntryKind,
+        nextCategoryId,
+        nextSubcategoryId,
+      );
 
       if (input.costCenterId !== undefined && input.costCenterId !== null) {
         await validateCostCenterInContextInTx(
@@ -1080,6 +1420,39 @@ export class LedgerService {
           existing.contextId,
           input.costCenterId,
         );
+      }
+
+      const nextExpectedAccountId = input.expectedAccountId !== undefined
+        ? input.expectedAccountId
+        : existing.expectedAccountId;
+      if (
+        input.expectedAccountId !== undefined &&
+        input.expectedAccountId !== null
+      ) {
+        await this.ensureAccountActiveInContextInTx(
+          tx,
+          input.expectedAccountId,
+          existing.contextId,
+        );
+      }
+
+      let nextExpectedPaymentMethodId = existing.expectedPaymentMethodId;
+      if (input.expectedPaymentMethodId !== undefined) {
+        const pm = await resolveOptionalExpectedPaymentMethodInTx(tx, {
+          contextId: existing.contextId,
+          expectedAccountId: nextExpectedAccountId,
+          expectedPaymentMethodId: input.expectedPaymentMethodId,
+        });
+        nextExpectedPaymentMethodId = pm?.id ?? null;
+      } else if (
+        input.expectedAccountId !== undefined &&
+        input.expectedAccountId !== existing.expectedAccountId
+      ) {
+        nextExpectedPaymentMethodId = null;
+      }
+
+      if (input.plannedAmountMinor !== undefined) {
+        Money.fromMinor(input.plannedAmountMinor, nextCurrencyCode);
       }
 
       const nextCompetenceDate = input.competenceDate ??
@@ -1102,7 +1475,7 @@ export class LedgerService {
       const warnings: FinancialWarning[] = [];
 
       if (
-        existing.entryKind === "EXPENSE" &&
+        nextEntryKind === "EXPENSE" &&
         existing.settledAmountMinor === 0n
       ) {
         if (nextAmountMode === "PERCENTAGE_OF_REVENUE") {
@@ -1134,7 +1507,7 @@ export class LedgerService {
             .validateAndComputeForEntryInTx(tx, {
               contextId: existing.contextId,
               entryKind: "EXPENSE",
-              currencyCode: existing.currencyCode.trim(),
+              currencyCode: nextCurrencyCode,
               competenceDate: nextCompetenceDate,
               indexation: spec,
               selfEntryId: entryId,
@@ -1162,6 +1535,32 @@ export class LedgerService {
         }
       }
 
+      let nextDescription = existing.description;
+      let nextIsDescriptionAutoDerived = existing.isDescriptionAutoDerived;
+      if (input.description !== undefined) {
+        const trimmed = input.description?.trim() ?? "";
+        if (trimmed.length === 0) {
+          nextDescription = deriveEntryDescription(
+            catNames.categoryName,
+            catNames.subcategoryName,
+          );
+          nextIsDescriptionAutoDerived = true;
+        } else {
+          nextDescription = trimmed;
+          nextIsDescriptionAutoDerived = false;
+        }
+      } else if (
+        input.autoDeriveDescription === true ||
+        (existing.isDescriptionAutoDerived &&
+          (input.categoryId !== undefined || input.subcategoryId !== undefined))
+      ) {
+        nextDescription = deriveEntryDescription(
+          catNames.categoryName,
+          catNames.subcategoryName,
+        );
+        nextIsDescriptionAutoDerived = true;
+      }
+
       if (this.closedCycleGuard) {
         await this.closedCycleGuard.assertPeriodWritable(tx, {
           contextId: existing.contextId,
@@ -1178,7 +1577,7 @@ export class LedgerService {
           afterState: {
             plannedAmountMinor: Number(nextPlannedAmountMinor),
             competenceDate: nextCompetenceDate,
-            description: input.description ?? existing.description,
+            description: nextDescription,
           },
         });
 
@@ -1203,7 +1602,10 @@ export class LedgerService {
       const [updated] = await tx.db
         .update(financialEntries)
         .set({
-          description: input.description ?? existing.description,
+          entryKind: nextEntryKind,
+          currencyCode: nextCurrencyCode,
+          description: nextDescription,
+          isDescriptionAutoDerived: nextIsDescriptionAutoDerived,
           plannedAmountMinor: nextPlannedAmountMinor,
           amountMode: nextAmountMode,
           indexPercentageBps: nextIndexPercentageBps,
@@ -1214,16 +1616,13 @@ export class LedgerService {
           indexBaseSubcategoryId: nextIndexBaseSubcategoryId,
           lastComputedBaseMinor: nextLastComputedBaseMinor,
           lastComputedAt: nextLastComputedAt,
-          categoryId: input.categoryId ?? existing.categoryId,
-          subcategoryId: input.subcategoryId !== undefined
-            ? input.subcategoryId
-            : existing.subcategoryId,
+          categoryId: nextCategoryId,
+          subcategoryId: nextSubcategoryId,
           costCenterId: input.costCenterId !== undefined
             ? input.costCenterId
             : existing.costCenterId,
-          expectedAccountId: input.expectedAccountId !== undefined
-            ? input.expectedAccountId
-            : existing.expectedAccountId,
+          expectedAccountId: nextExpectedAccountId,
+          expectedPaymentMethodId: nextExpectedPaymentMethodId,
           competenceDate: nextCompetenceDate,
           dueDate: input.dueDate ?? existing.dueDate,
           notes: input.notes !== undefined ? input.notes : existing.notes,
@@ -1237,12 +1636,15 @@ export class LedgerService {
         .where(eq(financialEntries.id, entryId))
         .returning();
 
-      const incomeAffectsIndexation = existing.entryKind === "INCOME" && (
-        existing.plannedAmountMinor !== updated.plannedAmountMinor ||
-        existing.competenceDate !== updated.competenceDate ||
-        existing.categoryId !== updated.categoryId ||
-        existing.subcategoryId !== updated.subcategoryId
-      );
+      const incomeAffectsIndexation =
+        (existing.entryKind === "INCOME" || updated.entryKind === "INCOME") && (
+          existing.entryKind !== updated.entryKind ||
+          existing.currencyCode.trim() !== updated.currencyCode.trim() ||
+          existing.plannedAmountMinor !== updated.plannedAmountMinor ||
+          existing.competenceDate !== updated.competenceDate ||
+          existing.categoryId !== updated.categoryId ||
+          existing.subcategoryId !== updated.subcategoryId
+        );
 
       if (incomeAffectsIndexation && this.revenueIndexationPort) {
         const cascadeWarnings = await this.revenueIndexationPort
@@ -1399,10 +1801,16 @@ export class LedgerService {
       applied.rawEntry,
       today,
     );
+    const pmNames = await loadPaymentMethodNamesByIdsInTx(tx, [
+      applied.movement.paymentMethodId,
+    ]);
+    const movPmName = applied.movement.paymentMethodId
+      ? (pmNames.get(applied.movement.paymentMethodId) ?? null)
+      : null;
 
     return {
       entry: entryDto,
-      movement: toMovementDto(applied.movement),
+      movement: toMovementDto(applied.movement, movPmName),
       variance: {
         absoluteMinor: variance.absolute.toSafeNumber(),
         percentageBps: variance.percentageBps,
@@ -1586,6 +1994,7 @@ export class LedgerService {
         movementDate: today,
         financialEntryId: entryId,
         reversesMovementId: original.id,
+        paymentMethodId: original.paymentMethodId ?? null,
         description: `Estorno: ${entry.description} (${input.reason})`,
         createdByUserId: tx.userId,
       })
@@ -1810,6 +2219,138 @@ export class LedgerService {
       const entry = await this.enrichSingleEntryInTx(tx, updated, today);
       return { entry, warnings };
     });
+  }
+
+  async deleteEntry(
+    organizationId: string,
+    userId: string,
+    entryId: string,
+    closedCycleOverrideReason?: string,
+  ): Promise<{ result: DeleteEntryResponse; warnings: FinancialWarning[] }> {
+    let attachmentKeysToDelete: string[] = [];
+    const outcome = await this.uow.withTenant(
+      organizationId,
+      userId,
+      async (tx) => {
+        const existing = await this.findEntryOrAuditAnomaly(tx, entryId, true);
+        await this.authz.requireContextPermission(
+          tx,
+          existing.contextId,
+          "entry:cancel",
+        );
+
+        const refsRes = await tx.db.execute(sql`
+        SELECT
+          (SELECT COUNT(*)::int FROM ledger_movements WHERE organization_id = ${tx.organizationId} AND financial_entry_id = ${entryId}::uuid) AS ledger_movs,
+          (SELECT COUNT(*)::int FROM reserve_movements WHERE organization_id = ${tx.organizationId} AND linked_entry_id = ${entryId}::uuid) AS reserve_movs,
+          (SELECT COUNT(*)::int FROM financial_entries WHERE organization_id = ${tx.organizationId} AND index_base_entry_id = ${entryId}::uuid) AS indexed_dependents
+      `);
+        const refs = (refsRes as unknown as Array<Record<string, number>>)[0] ??
+          {};
+        const movsCount = Number(refs.ledger_movs ?? 0) +
+          Number(refs.reserve_movs ?? 0);
+        if (existing.settledAmountMinor > 0n || movsCount > 0) {
+          throw new DomainInvariantError(
+            `Não é possível excluir este lançamento porque ele já possui ${
+              movsCount || 1
+            } movimentação(ões) ou liquidação(ões) associada(s). Realize o estorno e cancele em vez de excluir.`,
+            "RESOURCE_HAS_MOVEMENTS",
+          );
+        }
+
+        if (Number(refs.indexed_dependents ?? 0) > 0) {
+          throw new DomainInvariantError(
+            `Não é possível excluir esta receita porque ${refs.indexed_dependents} despesa(s) variável(is) depende(m) dela por indexação percentual.`,
+            "RESOURCE_HAS_LINKS",
+          );
+        }
+
+        if (this.closedCycleGuard) {
+          await this.closedCycleGuard.assertPeriodWritable(tx, {
+            contextId: existing.contextId,
+            competenceDate: existing.competenceDate,
+            overrideReason: closedCycleOverrideReason,
+            entityType: "financial_entry",
+            entityId: entryId,
+            actionSummary: "Exclusão definitiva de lançamento financeiro",
+            beforeState: {
+              description: existing.description,
+              plannedAmountMinor: Number(existing.plannedAmountMinor),
+              status: existing.status,
+            },
+          });
+        }
+
+        const attachmentRows = await tx.db
+          .select({ storageKey: entryAttachments.storageKey })
+          .from(entryAttachments)
+          .where(
+            and(
+              eq(entryAttachments.organizationId, tx.organizationId),
+              eq(entryAttachments.financialEntryId, entryId),
+            ),
+          );
+        attachmentKeysToDelete = attachmentRows.map((row) => row.storageKey);
+
+        await tx.db.execute(sql`
+        UPDATE indexed_expense_divergences
+        SET trigger_entry_id = NULL, updated_at = now()
+        WHERE organization_id = ${tx.organizationId}
+          AND trigger_entry_id = ${entryId}::uuid
+      `);
+        await tx.db.execute(sql`
+        UPDATE indexed_expense_divergences
+        SET complementary_entry_id = NULL, status = 'OPEN', updated_at = now()
+        WHERE organization_id = ${tx.organizationId}
+          AND complementary_entry_id = ${entryId}::uuid
+      `);
+
+        await tx.db
+          .delete(financialEntries)
+          .where(
+            and(
+              eq(financialEntries.id, entryId),
+              eq(financialEntries.organizationId, tx.organizationId),
+            ),
+          );
+
+        const warnings: FinancialWarning[] = [];
+        if (existing.entryKind === "INCOME" && this.revenueIndexationPort) {
+          const cascadeWarnings = await this.revenueIndexationPort
+            .recalculateForRevenueMutationInTx(
+              tx,
+              [extractAffectedScopeFromEntry(existing)],
+              { triggerEntryId: existing.id },
+            );
+          warnings.push(...cascadeWarnings);
+        }
+
+        await this.audit.log(tx, {
+          contextId: existing.contextId,
+          action: "ENTRY_DELETED",
+          entityType: "financial_entry",
+          entityId: entryId,
+          beforeState: {
+            entryKind: existing.entryKind,
+            description: existing.description,
+            plannedAmountMinor: Number(existing.plannedAmountMinor),
+            status: existing.status,
+          },
+        });
+
+        return { result: { deletedEntryId: entryId }, warnings };
+      },
+    );
+
+    for (const storageKey of attachmentKeysToDelete) {
+      try {
+        await this.attachmentStorage.delete(storageKey);
+      } catch {
+        // Best-effort cleanup after commit so orphan files are not left on disk.
+      }
+    }
+
+    return outcome;
   }
 
   async listAttachments(
@@ -2138,6 +2679,17 @@ export class LedgerService {
       );
     }
 
+    const srcPm = await resolveValidPaymentMethodForAccountInTx(tx, {
+      contextId: sourceAcc.contextId,
+      accountId: sourceAcc.id,
+      paymentMethodId: input.sourcePaymentMethodId ?? null,
+    });
+    const dstPm = await resolveValidPaymentMethodForAccountInTx(tx, {
+      contextId: targetAcc.contextId,
+      accountId: targetAcc.id,
+      paymentMethodId: input.destinationPaymentMethodId ?? null,
+    });
+
     const isIntercontext = sourceAcc.contextId !== targetAcc.contextId;
     const trimmedDescription = input.description.trim();
     if (isIntercontext && trimmedDescription.length === 0) {
@@ -2220,6 +2772,8 @@ export class LedgerService {
         targetContextId: targetAcc.contextId,
         sourceAccountId: sourceAcc.id,
         targetAccountId: targetAcc.id,
+        sourcePaymentMethodId: srcPm?.id ?? null,
+        destinationPaymentMethodId: dstPm?.id ?? null,
         sourceAmountMinor: sourceMoney.amountMinor,
         sourceCurrencyCode: sourceCurrency,
         targetAmountMinor: targetMoney.amountMinor,
@@ -2257,6 +2811,7 @@ export class LedgerService {
           appliedExchangeRate: sourceBase.rate,
           movementDate: input.transferDate,
           transferId,
+          paymentMethodId: srcPm?.id ?? null,
           description: effectiveDesc,
           createdByUserId: tx.userId,
         },
@@ -2276,6 +2831,7 @@ export class LedgerService {
           appliedExchangeRate: targetBase.rate,
           movementDate: input.transferDate,
           transferId,
+          paymentMethodId: dstPm?.id ?? null,
           description: effectiveDesc,
           createdByUserId: tx.userId,
         },
@@ -2296,9 +2852,20 @@ export class LedgerService {
       },
     });
 
+    const transferPmNames = new Map<string, string>();
+    if (srcPm) transferPmNames.set(srcPm.id, srcPm.name);
+    if (dstPm) transferPmNames.set(dstPm.id, dstPm.name);
+
     return {
-      transfer: toTransferDto(createdTransfer),
-      movements: insertedMovements.map(toMovementDto),
+      transfer: toTransferDto(createdTransfer, transferPmNames),
+      movements: insertedMovements.map((m) =>
+        toMovementDto(
+          m,
+          m.paymentMethodId
+            ? (transferPmNames.get(m.paymentMethodId) ?? null)
+            : null,
+        )
+      ),
     };
   }
 
@@ -2416,6 +2983,7 @@ export class LedgerService {
           movementDate: today,
           transferId,
           reversesMovementId: m.id,
+          paymentMethodId: m.paymentMethodId ?? null,
           description:
             `Estorno transferência: ${transfer.description} (${input.reason})`,
           createdByUserId: tx.userId,
@@ -2905,6 +3473,29 @@ export class LedgerService {
       entry.contextId,
     );
 
+    let resolvedPaymentMethodId: string | null = null;
+    if (input.paymentMethodId !== undefined) {
+      const pm = await resolveValidPaymentMethodForAccountInTx(tx, {
+        contextId: entry.contextId,
+        accountId: account.id,
+        paymentMethodId: input.paymentMethodId,
+      });
+      resolvedPaymentMethodId = pm?.id ?? null;
+    } else if (
+      entry.expectedPaymentMethodId &&
+      entry.expectedAccountId === account.id
+    ) {
+      const inheritedPm = await resolveValidPaymentMethodForAccountInTx(tx, {
+        contextId: entry.contextId,
+        accountId: account.id,
+        paymentMethodId: entry.expectedPaymentMethodId,
+        allowInactive: true,
+      });
+      if (inheritedPm?.isActive) {
+        resolvedPaymentMethodId = inheritedPm.id;
+      }
+    }
+
     const transition = computeEntrySettlementTransition({
       currentStatus: entry.status as EntryStatus,
       plannedAmountMinor: entry.plannedAmountMinor,
@@ -2980,6 +3571,7 @@ export class LedgerService {
         appliedExchangeRate: appliedRate,
         movementDate: input.settlementDate,
         financialEntryId: entry.id,
+        paymentMethodId: resolvedPaymentMethodId,
         description: input.notes
           ? `${entry.description} (${input.notes})`
           : entry.description,
@@ -3131,7 +3723,7 @@ export class LedgerService {
     entryKind: "INCOME" | "EXPENSE",
     categoryId: string,
     subcategoryId: string | null,
-  ) {
+  ): Promise<{ categoryName: string; subcategoryName: string | null }> {
     const catRows = await tx.db
       .select()
       .from(categories)
@@ -3158,6 +3750,7 @@ export class LedgerService {
       );
     }
 
+    let subcategoryName: string | null = null;
     if (subcategoryId) {
       const subRows = await tx.db
         .select()
@@ -3176,7 +3769,10 @@ export class LedgerService {
           "Subcategoria inválida ou não pertence à categoria principal informada.",
         );
       }
+      subcategoryName = sub.name;
     }
+
+    return { categoryName: cat.name, subcategoryName };
   }
 
   private async getContextTodayInTx(
@@ -3243,6 +3839,7 @@ export class LedgerService {
     params: {
       contextId: string;
       accountId: string;
+      paymentMethodId?: string | null;
       creditCardPaymentId: string;
       amountMinor: bigint;
       currencyCode: string;
@@ -3255,6 +3852,11 @@ export class LedgerService {
       params.accountId,
       params.contextId,
     );
+    const pm = await resolveValidPaymentMethodForAccountInTx(tx, {
+      contextId: params.contextId,
+      accountId: account.id,
+      paymentMethodId: params.paymentMethodId ?? null,
+    });
     const accountCurrency = account.currencyCode.trim();
     const invoiceCurrency = params.currencyCode.trim();
     if (accountCurrency !== invoiceCurrency) {
@@ -3291,12 +3893,13 @@ export class LedgerService {
         appliedExchangeRate: baseConv.rate,
         movementDate: params.paymentDate,
         creditCardPaymentId: params.creditCardPaymentId,
+        paymentMethodId: pm?.id ?? null,
         description: params.description,
         createdByUserId: tx.userId,
       })
       .returning();
 
-    return toMovementDto(created);
+    return toMovementDto(created, pm?.name ?? null);
   }
 
   /**
@@ -3349,6 +3952,7 @@ export class LedgerService {
         movementDate: reversalDate,
         creditCardPaymentId: original.creditCardPaymentId,
         reversesMovementId: original.id,
+        paymentMethodId: original.paymentMethodId ?? null,
         description:
           `Estorno pagamento de fatura: ${original.description} (${reason})`,
         createdByUserId: tx.userId,

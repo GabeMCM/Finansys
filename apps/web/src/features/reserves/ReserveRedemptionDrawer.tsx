@@ -24,6 +24,7 @@ import {
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 import { HelpTip } from "@/shared/ui/HelpTip.tsx";
+import { PaymentMethodSelector } from "@/shared/ui/PaymentMethodSelector.tsx";
 
 export interface ReserveRedemptionDrawerProps {
   reserve: ReserveDto | null;
@@ -74,7 +75,13 @@ export function ReserveRedemptionDrawer({
   const [freeNotes, setFreeNotes] = useState("");
   const [doTransferBack, setDoTransferBack] = useState(false);
   const [transferSourceId, setTransferSourceId] = useState("");
+  const [transferSourcePaymentMethodId, setTransferSourcePaymentMethodId] =
+    useState("");
   const [transferTargetId, setTransferTargetId] = useState("");
+  const [
+    transferDestinationPaymentMethodId,
+    setTransferDestinationPaymentMethodId,
+  ] = useState("");
   const [transferRateInput, setTransferRateInput] = useState("");
   const [needTransferRate, setNeedTransferRate] = useState(false);
 
@@ -96,6 +103,7 @@ export function ReserveRedemptionDrawer({
     number | null
   >(null);
   const [paymentAccountId, setPaymentAccountId] = useState("");
+  const [expensePaymentMethodId, setExpensePaymentMethodId] = useState("");
   const [settlementDate, setSettlementDate] = useState(today);
   const [settlementMode, setSettlementMode] = useState<"FINAL" | "PARTIAL">(
     "FINAL",
@@ -135,7 +143,9 @@ export function ReserveRedemptionDrawer({
     const defaultDst =
       activeAccounts.find((a) => a.id !== defaultSrc)?.id ?? "";
     setTransferSourceId(defaultSrc);
+    setTransferSourcePaymentMethodId("");
     setTransferTargetId(defaultDst);
+    setTransferDestinationPaymentMethodId("");
     setTransferRateInput("");
 
     // Reset aba EXPENSE
@@ -157,6 +167,7 @@ export function ReserveRedemptionDrawer({
       activeAccounts[0]?.id ??
       "";
     setPaymentAccountId(defaultPayAcc);
+    setExpensePaymentMethodId("");
 
     if (prefilledEntry) {
       const rem = prefilledEntry.remainingAmountMinor;
@@ -311,6 +322,9 @@ export function ReserveRedemptionDrawer({
         optionalTransfer = {
           sourceAccountId: transferSourceId,
           targetAccountId: transferTargetId,
+          sourcePaymentMethodId: transferSourcePaymentMethodId || null,
+          destinationPaymentMethodId:
+            transferDestinationPaymentMethodId || null,
           exchangeRate: normalizedRate,
           isCustomRate: Boolean(normalizedRate),
         };
@@ -398,6 +412,7 @@ export function ReserveRedemptionDrawer({
           ? effectiveTotalSettlement
           : reserveUseMinor,
         paymentAccountId,
+        paymentMethodId: expensePaymentMethodId || null,
         settlementDate,
         mode: settlementMode,
         exchangeRateOverride: normalizedFx,
@@ -631,6 +646,49 @@ export function ReserveRedemptionDrawer({
                         </select>
                       </div>
                     </div>
+
+                    {(transferSourceId || transferTargetId) && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {transferSourceId && (
+                          <PaymentMethodSelector
+                            contextId={reserve.contextId}
+                            accountId={transferSourceId}
+                            accountName={
+                              activeAccounts.find(
+                                (a) => a.id === transferSourceId,
+                              )?.name
+                            }
+                            value={transferSourcePaymentMethodId}
+                            onChange={setTransferSourcePaymentMethodId}
+                            label="Forma na origem (opcional)"
+                            allowEmptyOption
+                            emptyOptionLabel="Não informar"
+                            helpId="transfer.paymentMethods"
+                            selectId="redeem-src-pm"
+                            compact
+                          />
+                        )}
+                        {transferTargetId && (
+                          <PaymentMethodSelector
+                            contextId={reserve.contextId}
+                            accountId={transferTargetId}
+                            accountName={
+                              activeAccounts.find(
+                                (a) => a.id === transferTargetId,
+                              )?.name
+                            }
+                            value={transferDestinationPaymentMethodId}
+                            onChange={setTransferDestinationPaymentMethodId}
+                            label="Forma no destino (opcional)"
+                            allowEmptyOption
+                            emptyOptionLabel="Não informar"
+                            helpId="transfer.paymentMethods"
+                            selectId="redeem-dst-pm"
+                            compact
+                          />
+                        )}
+                      </div>
+                    )}
 
                     {(crossCurrencyTransfer || needTransferRate) && (
                       <div>
@@ -914,6 +972,24 @@ export function ReserveRedemptionDrawer({
                 />
               </div>
             </div>
+
+            {paymentAccountId && (
+              <PaymentMethodSelector
+                contextId={reserve.contextId}
+                accountId={paymentAccountId}
+                accountName={
+                  activeAccounts.find((a) => a.id === paymentAccountId)?.name
+                }
+                value={expensePaymentMethodId}
+                onChange={setExpensePaymentMethodId}
+                label="Forma de pagamento"
+                allowEmptyOption
+                emptyOptionLabel="Não informar"
+                autoSelectDefault
+                helpId="entry.paymentMethod"
+                selectId="utilize-payment-method"
+              />
+            )}
 
             {/* Valores + Pagamento Misto */}
             <div className="space-y-3 border border-[var(--border-hairline)] rounded-[var(--radius-sm)] p-3">

@@ -63,8 +63,13 @@ export function InlineAccountCreateModal({
   onClose,
   onCreated,
 }: InlineAccountCreateModalProps) {
-  const { currencies, upsertAccountInContext, refreshWorkspace, notifyDataChanged } =
-    useFinanceWorkspace();
+  const {
+    currencies,
+    upsertAccountInContext,
+    loadAccountPaymentMethods,
+    refreshWorkspace,
+    notifyDataChanged,
+  } = useFinanceWorkspace();
   const { pushToast } = useToast();
 
   const titleId = useId();
@@ -157,6 +162,7 @@ export function InlineAccountCreateModal({
       });
 
       upsertAccountInContext(contextId, created);
+      await loadAccountPaymentMethods(created.id, true);
       onCreated(created);
       onCloseRef.current();
       pushToast({

@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
-import { Pencil, Plus, Tag } from "lucide-react";
-import type { CostCenterDto, DistributionSliceDto } from "@finance/contracts";
+import { Pencil, Plus, Tag, Trash2 } from "lucide-react";
+import type { DistributionSliceDto } from "@finance/contracts";
 import { useAuth } from "@/app/providers/AuthProvider.tsx";
 import { useFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
-import { costCentersApi, reportingApi } from "@/shared/api/services.ts";
+import {
+  costCentersApi,
+  type CostCenterViewDto,
+  reportingApi,
+} from "@/shared/api/services.ts";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import {
   formatMinor,
@@ -13,6 +17,7 @@ import {
 import { ToneBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
+import { SafeDeleteConfirmModal } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
 import { currentYearMonth } from "../reporting/reportingHelpers.ts";
 import { CostCenterDrawer } from "./CostCenterDrawer.tsx";
 
@@ -23,14 +28,17 @@ export function CostCentersPage() {
 
   const [selectedCtxId, setSelectedCtxId] = useState(activeContext?.id ?? "");
   const [includeInactive, setIncludeInactive] = useState(false);
-  const [costCenters, setCostCenters] = useState<CostCenterDto[]>([]);
+  const [costCenters, setCostCenters] = useState<CostCenterViewDto[]>([]);
   const [spentByCostCenter, setSpentByCostCenter] = useState<
     Record<string, number>
   >({});
   const [loading, setLoading] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [editing, setEditing] = useState<CostCenterDto | null>(null);
+  const [editing, setEditing] = useState<CostCenterViewDto | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<CostCenterViewDto | null>(
+    null,
+  );
 
   useEffect(() => {
     if (!selectedCtxId && contexts[0]) {
@@ -279,19 +287,30 @@ export function CostCentersPage() {
                       </td>
                       {canManage && (
                         <td className="py-3 px-4 text-right">
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            iconLeft={
-                              <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
-                            }
-                            onClick={() => {
-                              setEditing(cc);
-                              setDrawerOpen(true);
-                            }}
-                          >
-                            Editar
-                          </Button>
+                          <div className="inline-flex items-center gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              iconLeft={
+                                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                              }
+                              onClick={() => {
+                                setEditing(cc);
+                                setDrawerOpen(true);
+                              }}
+                            >
+                              Editar
+                            </Button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(cc)}
+                              aria-label={`Excluir ${cc.name}`}
+                              title="Excluir definitivamente"
+                              className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:text-[var(--semantic-expense)] hover:bg-[var(--semantic-expense-bg)] cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
                         </td>
                       )}
                     </tr>
@@ -312,8 +331,50 @@ export function CostCentersPage() {
           editingCostCenter={editing}
           onClose={() => setDrawerOpen(false)}
           onSaved={loadData}
+          onRequestDelete={(cc) => setDeleteTarget(cc)}
         />
       )}
+
+      <SafeDeleteConfirmModal
+        open={Boolean(deleteTarget)}
+        entityLabel="centro de custo"
+        itemName={deleteTarget?.name ?? ""}
+        itemSummary={deleteTarget?.code ? `Código ${deleteTarget.code}` : undefined}
+        blockedReason={
+          deleteTarget && (deleteTarget.usageCount ?? 0) > 0
+            ? `Existem ${deleteTarget.usageCount} lançamento(s), compras no cartão ou planejamentos vinculados a este centro de custo.`
+            : null
+        }
+        alternatives={
+          deleteTarget && deleteTarget.isActive
+            ? [
+                {
+                  label: "Arquivar em vez de excluir",
+                  onClick: async () => {
+                    await costCentersApi.updateCostCenter(deleteTarget.id, {
+                      isActive: false,
+                    });
+                    pushToast({
+                      tone: "info",
+                      message: `Centro de custo "${deleteTarget.name}" arquivado.`,
+                    });
+                    await loadData();
+                  },
+                },
+              ]
+            : []
+        }
+        onClose={() => setDeleteTarget(null)}
+        onConfirmDelete={async () => {
+          if (!deleteTarget) return;
+          await costCentersApi.deleteCostCenter(deleteTarget.id);
+          pushToast({
+            tone: "success",
+            message: `Centro de custo "${deleteTarget.name}" excluído definitivamente.`,
+          });
+          await loadData();
+        }}
+      />
     </div>
   );
 }

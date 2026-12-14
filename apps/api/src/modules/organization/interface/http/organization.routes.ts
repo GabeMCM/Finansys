@@ -96,6 +96,17 @@ export function createOrganizationRoutes(
     return jsonSuccess(c, updated);
   });
 
+  router.delete("/contexts/:contextId", async (c) => {
+    const auth = requireAuth(c);
+    const contextId = parseUuidParam(c, "contextId");
+    const res = await orgService.deleteContext(
+      auth.organizationId,
+      auth.userId,
+      contextId,
+    );
+    return jsonSuccess(c, res);
+  });
+
   router.get("/contexts/:contextId/categories", async (c) => {
     const auth = requireAuth(c);
     const contextId = parseUuidParam(c, "contextId");
@@ -237,6 +248,17 @@ export function createOrganizationRoutes(
       body,
     );
     return jsonSuccess(c, updated);
+  });
+
+  router.delete("/cost-centers/:costCenterId", async (c) => {
+    const auth = requireAuth(c);
+    const costCenterId = parseUuidParam(c, "costCenterId");
+    const res = await orgService.deleteCostCenter(
+      auth.organizationId,
+      auth.userId,
+      costCenterId,
+    );
+    return jsonSuccess(c, res);
   });
 
   return router;

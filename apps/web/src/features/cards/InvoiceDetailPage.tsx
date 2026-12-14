@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowLeft,
+  Ban,
   CheckCircle2,
   FastForward,
   Globe,
+  Pencil,
   PiggyBank,
   Plus,
   RotateCcw,
@@ -15,6 +17,7 @@ import type {
   CreditCardInvoiceItemDto,
   CreditCardInvoiceSummaryDto,
   CreditCardPaymentDto,
+  CreditCardPurchaseDto,
 } from "@finance/contracts";
 import { useAuth } from "@/app/providers/AuthProvider.tsx";
 import { useFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
@@ -34,6 +37,7 @@ import { NeutralDreBadge, ToneBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
+import { SafeDeleteConfirmModal } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
 import { AnticipateInstallmentsModal } from "./AnticipateInstallmentsModal.tsx";
 import {
   formatInvoiceMonthLabel,
@@ -74,6 +78,11 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
 
   // Modais e Drawers
   const [purchaseDrawerOpen, setPurchaseDrawerOpen] = useState(false);
+  const [editingPurchase, setEditingPurchase] =
+    useState<CreditCardPurchaseDto | null>(null);
+  const [purchasesById, setPurchasesById] = useState<
+    Record<string, CreditCardPurchaseDto>
+  >({});
   const [payDrawerOpen, setPayDrawerOpen] = useState(false);
   const [fxModalOpen, setFxModalOpen] = useState(false);
   const [anticipateTarget, setAnticipateTarget] = useState<{
@@ -90,8 +99,10 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
     } | null;
   }>({ open: false, mode: "INVOICE_CREDIT" });
 
-  // Cancelamento de compra em fatura OPEN
+  // Cancelamento ou exclusão definitiva de compra em fatura OPEN
   const [cancelPurchaseTarget, setCancelPurchaseTarget] =
+    useState<CreditCardInvoiceItemDto | null>(null);
+  const [deletePurchaseTarget, setDeletePurchaseTarget] =
     useState<CreditCardInvoiceItemDto | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [cancellingPurchase, setCancellingPurchase] = useState(false);
@@ -107,8 +118,22 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
     try {
       const detailRes = await cardsApi.getInvoiceDetail(invoiceId);
       setDetail(detailRes.data);
-      const invRes = await cardsApi.listInvoices(detailRes.data.card.id);
+      const [invRes, purchasesRes] = await Promise.all([
+        cardsApi.listInvoices(detailRes.data.card.id),
+        cardsApi
+          .listPurchases(detailRes.data.card.id, { page: 1, pageSize: 100 })
+          .catch(() => null),
+      ]);
       setRibbonInvoices(invRes.data);
+      if (purchasesRes?.data) {
+        const mapped: Record<string, CreditCardPurchaseDto> = {};
+        for (const p of purchasesRes.data) {
+          mapped[p.id] = p;
+        }
+        setPurchasesById(mapped);
+      } else {
+        setPurchasesById({});
+      }
     } catch (err) {
       pushToast({
         tone: "error",
@@ -410,7 +435,10 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
               variant="secondary"
               size="md"
               iconLeft={<Plus className="w-4 h-4" aria-hidden="true" />}
-              onClick={() => setPurchaseDrawerOpen(true)}
+              onClick={() => {
+                setEditingPurchase(null);
+                setPurchaseDrawerOpen(true);
+              }}
             >
               + Compra
             </Button>
@@ -688,13 +716,17 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
                       item.itemType === "PURCHASE_INSTALLMENT" &&
                       item.purchaseId,
                   );
-                  const canCancelItem = Boolean(
+                  const isPurchaseItem = Boolean(
                     canManage &&
                       item.itemType === "PURCHASE_INSTALLMENT" &&
-                      item.purchaseId &&
+                      item.purchaseId,
+                  );
+                  const canEditOrDeletePurchase = Boolean(
+                    isPurchaseItem &&
                       invoice.status === "OPEN" &&
                       invoice.paidAmountMinor === 0,
                   );
+                  const canCancelItem = canEditOrDeletePurchase;
 
                   return (
                     <tr
@@ -826,14 +858,86 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
                                 Estornar
                               </button>
                             )}
+                            {canEditOrDeletePurchase && (
+                              <button
+                                type="button"
+                                aria-label={`Editar compra ${item.description}`}
+                                title="Editar compra"
+                                onClick={() => {
+                                  const existing = item.purchaseId
+                                    ? purchasesById[item.purchaseId]
+                                    : undefined;
+                                  const installments =
+                                    item.totalInstallments ?? 1;
+                                  const fallbackPurchase: CreditCardPurchaseDto =
+                                    existing ?? {
+                                      id: item.purchaseId!,
+                                      organizationId: item.organizationId,
+                                      contextId: item.contextId,
+                                      creditCardId: item.creditCardId,
+                                      categoryId: item.categoryId ?? "",
+                                      subcategoryId: item.subcategoryId ?? null,
+                                      costCenterId: item.costCenterId ?? null,
+                                      description: item.description,
+                                      notes: null,
+                                      purchaseDate: item.occurredDate,
+                                      currencyCode: item.currencyCode,
+                                      totalAmountMinor:
+                                        item.amountMinor * installments,
+                                      originalAmountMinor:
+                                        item.originalAmountMinor ??
+                                        item.amountMinor * installments,
+                                      originalCurrencyCode:
+                                        item.originalCurrencyCode ??
+                                        item.currencyCode,
+                                      initialExchangeRate:
+                                        item.initialExchangeRate ?? "1",
+                                      exchangeRateId: null,
+                                      isInternational: Boolean(
+                                        item.isInternational,
+                                      ),
+                                      installmentsCount: installments,
+                                      status: item.status,
+                                      cancelledAt: null,
+                                      cancellationReason: null,
+                                      createdByUserId: card.createdByUserId,
+                                      createdAt: item.createdAt,
+                                      updatedAt: item.createdAt,
+                                    };
+                                  setEditingPurchase(fallbackPurchase);
+                                  setPurchaseDrawerOpen(true);
+                                }}
+                                className="p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                              >
+                                <Pencil
+                                  className="w-3.5 h-3.5"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            )}
                             {canCancelItem && (
                               <button
                                 type="button"
                                 aria-label={`Cancelar compra ${item.description}`}
+                                title="Cancelar compra (mantém histórico)"
                                 onClick={() => {
                                   setCancelPurchaseTarget(item);
                                   setCancelReason("");
                                 }}
+                                className="p-1 text-[var(--text-muted)] hover:text-[var(--semantic-warning)] cursor-pointer"
+                              >
+                                <Ban
+                                  className="w-3.5 h-3.5"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            )}
+                            {isPurchaseItem && (
+                              <button
+                                type="button"
+                                aria-label={`Excluir compra ${item.description}`}
+                                title="Excluir compra definitivamente"
+                                onClick={() => setDeletePurchaseTarget(item)}
                                 className="p-1 text-[var(--text-muted)] hover:text-[var(--semantic-expense)] cursor-pointer"
                               >
                                 <Trash2
@@ -884,6 +988,9 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
                     </span>
                     <span className="font-medium text-[var(--text-primary)]">
                       {pay.accountName ?? "Conta bancária"}
+                      {pay.paymentMethodName
+                        ? ` (${pay.paymentMethodName})`
+                        : ""}
                     </span>
                     <ToneBadge tone="flow">
                       {humanizePaymentKind(pay.paymentKind)}
@@ -935,7 +1042,10 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
       {/* Drawers & Modais */}
       <CardPurchaseDrawer
         open={purchaseDrawerOpen}
-        onClose={() => setPurchaseDrawerOpen(false)}
+        onClose={() => {
+          setPurchaseDrawerOpen(false);
+          setEditingPurchase(null);
+        }}
         cards={[card]}
         categories={contextCategories}
         currencies={currencies}
@@ -945,6 +1055,7 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
         }
         contextTimezone={activeContext?.timezone}
         canManageCards={canManage}
+        editingPurchase={editingPurchase}
         onSuccess={() => {
           void refreshWorkspace();
           notifyDataChanged();
@@ -1140,6 +1251,79 @@ export function InvoiceDetailPage({ invoiceId }: { invoiceId: string }) {
           />
         </div>
       </Modal>
+
+      <SafeDeleteConfirmModal
+        open={Boolean(deletePurchaseTarget)}
+        entityLabel="compra no cartão"
+        itemName={deletePurchaseTarget?.description ?? ""}
+        itemSummary={
+          deletePurchaseTarget
+            ? `${formatMinor(deletePurchaseTarget.amountMinor, deletePurchaseTarget.currencyCode)}${deletePurchaseTarget.totalInstallments && deletePurchaseTarget.totalInstallments > 1 ? ` · Parcela ${deletePurchaseTarget.installmentNo}/${deletePurchaseTarget.totalInstallments}` : ""}`
+            : undefined
+        }
+        blockedReason={
+          deletePurchaseTarget &&
+          (invoice.status !== "OPEN" || invoice.paidAmountMinor > 0)
+            ? "Esta compra já compõe uma fatura fechada, paga ou rolada. Você pode estorná-la na fatura atual."
+            : null
+        }
+        alternatives={
+          deletePurchaseTarget
+            ? [
+                ...(invoice.status === "OPEN" && invoice.paidAmountMinor === 0
+                  ? [
+                      {
+                        label: "Cancelar compra (mantém histórico)",
+                        variant: "secondary" as const,
+                        onClick: () => {
+                          const target = deletePurchaseTarget;
+                          setDeletePurchaseTarget(null);
+                          setCancelPurchaseTarget(target);
+                          setCancelReason("");
+                        },
+                      },
+                    ]
+                  : []),
+                ...(deletePurchaseTarget.purchaseId
+                  ? [
+                      {
+                        label: "Estornar compra na fatura",
+                        variant: "secondary" as const,
+                        onClick: () => {
+                          const target = deletePurchaseTarget;
+                          setDeletePurchaseTarget(null);
+                          setRefundModalState({
+                            open: true,
+                            mode: "PURCHASE_REFUND",
+                            purchase: {
+                              purchaseId: target.purchaseId!,
+                              description: target.description,
+                              suggestedAmountMinor: target.amountMinor,
+                            },
+                          });
+                        },
+                      },
+                    ]
+                  : []),
+              ]
+            : []
+        }
+        onClose={() => setDeletePurchaseTarget(null)}
+        onConfirmDelete={async () => {
+          if (!deletePurchaseTarget?.purchaseId) return;
+          const desc = deletePurchaseTarget.description;
+          await cardsApi.deletePurchase(deletePurchaseTarget.purchaseId);
+          pushToast({
+            tone: "success",
+            title: "Compra excluída",
+            message: `A compra "${desc}" e suas parcelas abertas foram excluídas e o limite do cartão foi recomposto.`,
+          });
+          setDeletePurchaseTarget(null);
+          void refreshWorkspace();
+          notifyDataChanged();
+          void loadDetail();
+        }}
+      />
     </div>
   );
 }

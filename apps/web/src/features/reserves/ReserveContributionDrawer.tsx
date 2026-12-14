@@ -18,6 +18,7 @@ import { Button } from "@/shared/ui/Button.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 import { HelpTip } from "@/shared/ui/HelpTip.tsx";
+import { PaymentMethodSelector } from "@/shared/ui/PaymentMethodSelector.tsx";
 
 export interface ReserveContributionDrawerProps {
   reserve: ReserveDto | null;
@@ -50,7 +51,10 @@ export function ReserveContributionDrawer({
     todayCivilDate(contextTimezone)
   );
   const [sourceAccountId, setSourceAccountId] = useState("");
+  const [sourcePaymentMethodId, setSourcePaymentMethodId] = useState("");
   const [targetAccountId, setTargetAccountId] = useState("");
+  const [destinationPaymentMethodId, setDestinationPaymentMethodId] =
+    useState("");
   const [showCustomRate, setShowCustomRate] = useState(false);
   const [exchangeRateInput, setExchangeRateInput] = useState("");
   const [notes, setNotes] = useState("");
@@ -78,11 +82,13 @@ export function ReserveContributionDrawer({
       (a) => a.id !== reserve.linkedAccountId,
     ) ?? activeAccounts[0];
     setSourceAccountId(defaultSource?.id ?? "");
+    setSourcePaymentMethodId("");
     setTargetAccountId(
       reserve.linkedAccountId ??
         activeAccounts.find((a) => a.id !== defaultSource?.id)?.id ??
         "",
     );
+    setDestinationPaymentMethodId("");
   }, [reserve, activeAccounts, contextTimezone]);
 
   if (!reserve) return null;
@@ -156,6 +162,10 @@ export function ReserveContributionDrawer({
         targetAccountId: mode === "TRANSFER"
           ? (reserve.linkedAccountId ?? (targetAccountId || undefined))
           : undefined,
+        sourcePaymentMethodId:
+          mode === "TRANSFER" ? sourcePaymentMethodId || null : null,
+        destinationPaymentMethodId:
+          mode === "TRANSFER" ? destinationPaymentMethodId || null : null,
         exchangeRate: normalizedRate,
         isCustomRate: Boolean(normalizedRate),
         notes: notes.trim() || null,
@@ -318,6 +328,24 @@ export function ReserveContributionDrawer({
                     </option>
                   ))}
               </select>
+              {sourceAccountId && (
+                <div className="mt-2">
+                  <PaymentMethodSelector
+                    contextId={reserve.contextId}
+                    accountId={sourceAccountId}
+                    accountName={sourceAcc?.name}
+                    value={sourcePaymentMethodId}
+                    onChange={setSourcePaymentMethodId}
+                    label="Forma de saída na origem (opcional)"
+                    allowEmptyOption
+                    emptyOptionLabel="Não informar"
+                    autoSelectDefault
+                    helpId="transfer.paymentMethods"
+                    selectId="contrib-source-pm"
+                    compact
+                  />
+                </div>
+              )}
             </div>
 
             <div>
@@ -362,6 +390,23 @@ export function ReserveContributionDrawer({
                       </option>
                     ))}
                 </select>
+              )}
+              {(reserve.linkedAccountId ?? targetAccountId) && (
+                <div className="mt-2">
+                  <PaymentMethodSelector
+                    contextId={reserve.contextId}
+                    accountId={reserve.linkedAccountId ?? targetAccountId}
+                    accountName={targetAcc?.name}
+                    value={destinationPaymentMethodId}
+                    onChange={setDestinationPaymentMethodId}
+                    label="Forma de entrada no destino (opcional)"
+                    allowEmptyOption
+                    emptyOptionLabel="Não informar"
+                    helpId="transfer.paymentMethods"
+                    selectId="contrib-target-pm"
+                    compact
+                  />
+                </div>
               )}
             </div>
 

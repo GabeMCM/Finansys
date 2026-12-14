@@ -271,6 +271,8 @@ export const RecurrenceRuleDtoSchema = z.object({
   pausedAt: IsoTimestampSchema.nullable(),
   endedAt: CivilDateSchema.nullable(),
   expectedAccountId: UuidSchema.nullable(),
+  expectedPaymentMethodId: UuidSchema.nullable().optional(),
+  expectedPaymentMethodName: z.string().nullable().optional(),
   categoryId: UuidSchema.nullable(),
   subcategoryId: UuidSchema.nullable(),
   costCenterId: UuidSchema.nullable().optional(),
@@ -314,6 +316,7 @@ export const CreateRecurrenceRequestSchema = z
     startDate: CivilDateSchema,
     endDate: CivilDateSchema.nullable().optional(),
     expectedAccountId: UuidSchema.nullable().optional(),
+    expectedPaymentMethodId: UuidSchema.nullable().optional(),
     categoryId: UuidSchema.nullable().optional(),
     subcategoryId: UuidSchema.nullable().optional(),
     costCenterId: UuidSchema.nullable().optional(),
@@ -387,11 +390,21 @@ export type CreateRecurrenceRequest = z.infer<
 export const UpdateRecurrenceRequestSchema = z
   .object({
     description: z.string().trim().min(1).max(200).optional(),
+    entryKind: RecurrenceEntryKindSchema.optional(),
     accountNature: AccountNatureSchema.optional(),
     defaultAmountMinor: NonNegativeAmountMinorSchema.optional(),
     amountMode: AmountModeSchema.optional(),
     indexation: RecurrenceIndexationInputSchema.nullable().optional(),
+    currencyCode: CurrencyCodeSchema.optional(),
+    frequency: RecurrenceFrequencySchema.optional(),
+    customIntervalUnit: CustomIntervalUnitSchema.nullable().optional(),
+    customIntervalValue: z.number().int().min(1).max(366).nullable().optional(),
+    nominalDay: z.number().int().min(1).max(31).nullable().optional(),
+    semiMonthlySecondDay: z.number().int().min(1).max(31).nullable().optional(),
+    weekday: z.number().int().min(0).max(6).nullable().optional(),
+    startDate: CivilDateSchema.optional(),
     expectedAccountId: UuidSchema.nullable().optional(),
+    expectedPaymentMethodId: UuidSchema.nullable().optional(),
     categoryId: UuidSchema.optional(),
     subcategoryId: UuidSchema.nullable().optional(),
     costCenterId: UuidSchema.nullable().optional(),
@@ -410,7 +423,9 @@ export const UpdateRecurrenceRequestSchema = z
           "Ao converter para valor fixo, não informe dados de indexação percentual.",
       });
     }
-    if (d.amountMode === "PERCENTAGE_OF_REVENUE" && d.indexation === null) {
+    if (
+      d.amountMode === "PERCENTAGE_OF_REVENUE" && d.indexation === null
+    ) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["indexation"],
@@ -420,6 +435,14 @@ export const UpdateRecurrenceRequestSchema = z
   });
 export type UpdateRecurrenceRequest = z.infer<
   typeof UpdateRecurrenceRequestSchema
+>;
+
+export const DeleteRecurrenceResponseSchema = z.object({
+  deletedRecurrenceId: UuidSchema,
+  deletedOpenEntriesCount: z.number().int().nonnegative(),
+});
+export type DeleteRecurrenceResponse = z.infer<
+  typeof DeleteRecurrenceResponseSchema
 >;
 
 export const PauseRecurrenceRequestSchema = z.object({
@@ -686,6 +709,8 @@ export const FinancialCommitmentDtoSchema = z.object({
   startDate: CivilDateSchema,
   endDate: CivilDateSchema,
   expectedAccountId: UuidSchema.nullable(),
+  expectedPaymentMethodId: UuidSchema.nullable().optional(),
+  expectedPaymentMethodName: z.string().nullable().optional(),
   categoryId: UuidSchema,
   subcategoryId: UuidSchema.nullable(),
   costCenterId: UuidSchema.nullable().optional(),
@@ -738,6 +763,7 @@ export const CreateCommitmentRequestSchema = z.object({
   weekendPolicy: WeekendPolicySchema.optional().default("KEEP"),
   startDate: CivilDateSchema,
   expectedAccountId: UuidSchema.nullable().optional(),
+  expectedPaymentMethodId: UuidSchema.nullable().optional(),
   categoryId: UuidSchema,
   subcategoryId: UuidSchema.nullable().optional(),
   costCenterId: UuidSchema.nullable().optional(),
@@ -748,9 +774,54 @@ export type CreateCommitmentRequest = z.infer<
   typeof CreateCommitmentRequestSchema
 >;
 
+export const UpdateCommitmentRequestSchema = z.object({
+  name: z.string().trim().min(1).max(200).optional(),
+  commitmentType: CommitmentTypeSchema.optional(),
+  direction: CommitmentDirectionSchema.optional(),
+  currencyCode: CurrencyCodeSchema.optional(),
+  totalAmountMinor: PositiveAmountMinorSchema.optional(),
+  installmentsCount: z.number().int().min(1).max(600).optional(),
+  frequency: z
+    .enum([
+      "MONTHLY",
+      "BIWEEKLY_14D",
+      "SEMI_MONTHLY",
+      "BIMONTHLY",
+      "QUARTERLY",
+      "SEMIANNUAL",
+      "ANNUAL",
+      "CUSTOM",
+    ])
+    .optional(),
+  customIntervalUnit: CustomIntervalUnitSchema.nullable().optional(),
+  customIntervalValue: z.number().int().min(1).max(366).nullable().optional(),
+  nominalDay: z.number().int().min(1).max(31).optional(),
+  shortMonthPolicy: ShortMonthPolicySchema.optional(),
+  weekendPolicy: WeekendPolicySchema.optional(),
+  startDate: CivilDateSchema.optional(),
+  expectedAccountId: UuidSchema.nullable().optional(),
+  expectedPaymentMethodId: UuidSchema.nullable().optional(),
+  categoryId: UuidSchema.optional(),
+  subcategoryId: UuidSchema.nullable().optional(),
+  costCenterId: UuidSchema.nullable().optional(),
+  customInstallmentsMinor: z.array(PositiveAmountMinorSchema).optional(),
+  notes: z.string().trim().max(1000).nullable().optional(),
+});
+export type UpdateCommitmentRequest = z.infer<
+  typeof UpdateCommitmentRequestSchema
+>;
+
+export const DeleteCommitmentResponseSchema = z.object({
+  deletedCommitmentId: UuidSchema,
+});
+export type DeleteCommitmentResponse = z.infer<
+  typeof DeleteCommitmentResponseSchema
+>;
+
 export const AnticipateInstallmentsRequestSchema = z.object({
   installmentEntryIds: z.array(UuidSchema).min(1),
   accountId: UuidSchema,
+  paymentMethodId: UuidSchema.nullable().optional(),
   settlementDate: CivilDateSchema,
   customAmountsMinor: z.record(UuidSchema, PositiveAmountMinorSchema)
     .optional(),
@@ -763,6 +834,7 @@ export type AnticipateInstallmentsRequest = z.infer<
 
 export const EarlyPayoffCommitmentRequestSchema = z.object({
   accountId: UuidSchema,
+  paymentMethodId: UuidSchema.nullable().optional(),
   payoffAmountMinor: PositiveAmountMinorSchema,
   settlementDate: CivilDateSchema,
   reason: z.string().trim().min(3).max(500),

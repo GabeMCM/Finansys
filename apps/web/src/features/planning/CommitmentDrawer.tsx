@@ -1,7 +1,8 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { CalendarClock, Info } from "lucide-react";
+import { CalendarClock, Info, Trash2 } from "lucide-react";
 import {
   CivilDate,
+  CurrencyRegistry,
   generateRecurrenceSlots,
   InstallmentSplitter,
 } from "@finance/money";
@@ -16,7 +17,10 @@ import type {
   WeekendPolicy,
 } from "@finance/contracts";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
-import { planningApi } from "@/shared/api/services.ts";
+import {
+  type FinancialCommitmentViewDto,
+  planningApi,
+} from "@/shared/api/services.ts";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import {
   formatCivilDateBR,
@@ -31,6 +35,8 @@ import {
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
+import { PaymentMethodSelector } from "@/shared/ui/PaymentMethodSelector.tsx";
+import { ProtectedFieldNotice } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
 
 type CommitmentFreqOption =
   | "MONTHLY"
@@ -47,21 +53,29 @@ export function CommitmentDrawer({
   context,
   categories,
   accounts,
+  editingCommitment = null,
   onClose,
   onSuccess,
+  onRequestDelete,
 }: {
   open: boolean;
   context: FinancialContextDto;
   categories: CategoryDto[];
   accounts: FinancialAccountDto[];
+  editingCommitment?: FinancialCommitmentViewDto | null;
   onClose: () => void;
   onSuccess: () => void;
+  onRequestDelete?: (commitment: FinancialCommitmentViewDto) => void;
 }) {
   const { pushToast } = useToast();
+  const isEditing = Boolean(editingCommitment);
+  const availableCurrencies = useMemo(() => CurrencyRegistry.list(true), []);
 
   const [commitmentType, setCommitmentType] =
     useState<CommitmentType>("FINANCING");
   const [direction, setDirection] = useState<CommitmentDirection>("PAYABLE");
+  const [currencyCode, setCurrencyCode] = useState(context.defaultCurrencyCode);
+  const [hasPaidInstallments, setHasPaidInstallments] = useState(false);
   const [name, setName] = useState("");
   const [totalAmountMinor, setTotalAmountMinor] = useState<number | null>(null);
   const [installmentsCount, setInstallmentsCount] = useState(12);
@@ -79,19 +93,62 @@ export function CommitmentDrawer({
   const [categoryId, setCategoryId] = useState("");
   const [subcategoryId, setSubcategoryId] = useState("");
   const [expectedAccountId, setExpectedAccountId] = useState("");
+  const [expectedPaymentMethodId, setExpectedPaymentMethodId] = useState("");
   const [notes, setNotes] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const prevOpenRef = useRef(false);
+  const lastInitKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    const wasOpen = prevOpenRef.current;
-    prevOpenRef.current = open;
-    if (!open || wasOpen) return;
+    if (!open) {
+      lastInitKeyRef.current = null;
+      return;
+    }
+    const initKey = editingCommitment
+      ? `EDIT:${editingCommitment.id}`
+      : "CREATE";
+    if (lastInitKeyRef.current === initKey) return;
+    lastInitKeyRef.current = initKey;
+
+    if (editingCommitment) {
+      setCommitmentType(editingCommitment.commitmentType);
+      setDirection(editingCommitment.direction);
+      setCurrencyCode(editingCommitment.currencyCode);
+      setHasPaidInstallments(
+        (editingCommitment.paidInstallmentsCount ?? 0) > 0,
+      );
+      setName(editingCommitment.name);
+      setTotalAmountMinor(editingCommitment.totalAmountMinor);
+      setInstallmentsCount(editingCommitment.installmentsCount);
+      setFrequency(
+        (editingCommitment.frequency === "DAILY" ||
+        editingCommitment.frequency === "WEEKLY"
+          ? "MONTHLY"
+          : editingCommitment.frequency) as CommitmentFreqOption,
+      );
+      setCustomIntervalUnit(editingCommitment.customIntervalUnit ?? "MONTH");
+      setCustomIntervalValue(editingCommitment.customIntervalValue ?? 1);
+      setStartDate(editingCommitment.startDate);
+      setNominalDay(editingCommitment.nominalDay);
+      setShortMonthPolicy(editingCommitment.shortMonthPolicy);
+      setWeekendPolicy(editingCommitment.weekendPolicy);
+      setCategoryId(editingCommitment.categoryId);
+      setSubcategoryId(editingCommitment.subcategoryId ?? "");
+      setExpectedAccountId(editingCommitment.expectedAccountId ?? "");
+      setExpectedPaymentMethodId(
+        editingCommitment.expectedPaymentMethodId ?? "",
+      );
+      setNotes(editingCommitment.notes ?? "");
+      setErrorMsg(null);
+      return;
+    }
+
     const today = todayCivilDate(context.timezone);
     setCommitmentType("FINANCING");
     setDirection("PAYABLE");
+    setCurrencyCode(context.defaultCurrencyCode);
+    setHasPaidInstallments(false);
     setName("");
     setTotalAmountMinor(null);
     setInstallmentsCount(12);
@@ -103,9 +160,42 @@ export function CommitmentDrawer({
     setShortMonthPolicy("LAST_CALENDAR_DAY");
     setWeekendPolicy("KEEP");
     setExpectedAccountId("");
+    setExpectedPaymentMethodId("");
     setNotes("");
     setErrorMsg(null);
-  }, [open, context.timezone]);
+  }, [
+    open,
+    editingCommitment,
+    context.timezone,
+    context.defaultCurrencyCode,
+  ]);
+
+  useEffect(() => {
+    if (!open || !editingCommitment) return;
+    let cancelled = false;
+    void planningApi
+      .getCommitmentDetail(editingCommitment.id)
+      .then((res) => {
+        if (cancelled) return;
+        const anyPaid =
+          (res.data.commitment.paidInstallmentsCount ?? 0) > 0 ||
+          res.data.installments.some(
+            (i) =>
+              i.settledAmountMinor > 0 ||
+              i.effectiveStatus === "SETTLED" ||
+              i.effectiveStatus === "PARTIALLY_SETTLED",
+          );
+        setHasPaidInstallments(anyPaid);
+      })
+      .catch(() => {
+        // Fallback conservador já calculado pelo resumo
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, editingCommitment]);
+
+  const canEditStructural = !editingCommitment || !hasPaidInstallments;
 
   const activeAccounts = useMemo(
     () => accounts.filter((a) => a.status === "ACTIVE"),
@@ -225,33 +315,72 @@ export function CommitmentDrawer({
 
     setSubmitting(true);
     try {
-      await planningApi.createCommitment(context.id, {
-        name: name.trim(),
-        commitmentType,
-        direction,
-        currencyCode: context.defaultCurrencyCode,
-        totalAmountMinor,
-        installmentsCount,
-        frequency,
-        customIntervalUnit: frequency === "CUSTOM" ? customIntervalUnit : null,
-        customIntervalValue:
-          frequency === "CUSTOM" ? customIntervalValue : null,
-        nominalDay,
-        shortMonthPolicy,
-        weekendPolicy,
-        startDate,
-        expectedAccountId: expectedAccountId || null,
-        categoryId,
-        subcategoryId: subcategoryId || null,
-        notes: notes.trim() || null,
-      });
-      pushToast({
-        tone: "success",
-        title: "Financiamento / parcelamento cadastrado",
-        message: `${installmentsCount} parcela(s) geradas com soma exata de ${
-          formatMinor(totalAmountMinor, context.defaultCurrencyCode)
-        }.`,
-      });
+      if (editingCommitment) {
+        await planningApi.updateCommitment(editingCommitment.id, {
+          name: name.trim(),
+          ...(canEditStructural
+            ? {
+                commitmentType,
+                direction,
+                currencyCode,
+                totalAmountMinor,
+                installmentsCount,
+                frequency,
+                customIntervalUnit:
+                  frequency === "CUSTOM" ? customIntervalUnit : null,
+                customIntervalValue:
+                  frequency === "CUSTOM" ? customIntervalValue : null,
+                nominalDay,
+                shortMonthPolicy,
+                weekendPolicy,
+                startDate,
+                categoryId,
+                subcategoryId: subcategoryId || null,
+              }
+            : {}),
+          expectedAccountId: expectedAccountId || null,
+          expectedPaymentMethodId: expectedAccountId
+            ? expectedPaymentMethodId || null
+            : null,
+          notes: notes.trim() || null,
+        });
+        pushToast({
+          tone: "success",
+          title: "Financiamento / parcelamento atualizado",
+          message: `Os dados e parcelas de "${name.trim()}" foram atualizados com sucesso.`,
+        });
+      } else {
+        await planningApi.createCommitment(context.id, {
+          name: name.trim(),
+          commitmentType,
+          direction,
+          currencyCode,
+          totalAmountMinor,
+          installmentsCount,
+          frequency,
+          customIntervalUnit: frequency === "CUSTOM" ? customIntervalUnit : null,
+          customIntervalValue:
+            frequency === "CUSTOM" ? customIntervalValue : null,
+          nominalDay,
+          shortMonthPolicy,
+          weekendPolicy,
+          startDate,
+          expectedAccountId: expectedAccountId || null,
+          expectedPaymentMethodId: expectedAccountId
+            ? expectedPaymentMethodId || null
+            : null,
+          categoryId,
+          subcategoryId: subcategoryId || null,
+          notes: notes.trim() || null,
+        });
+        pushToast({
+          tone: "success",
+          title: "Financiamento / parcelamento cadastrado",
+          message: `${installmentsCount} parcela(s) geradas com soma exata de ${
+            formatMinor(totalAmountMinor, currencyCode)
+          }.`,
+        });
+      }
       onSuccess();
       onClose();
     } catch (err) {
@@ -265,22 +394,43 @@ export function CommitmentDrawer({
     <Drawer
       open={open}
       onClose={onClose}
-      title="Novo financiamento / parcelamento"
-      subtitle={`${context.name} (${context.defaultCurrencyCode})`}
+      title={
+        isEditing
+          ? `Editar financiamento · ${editingCommitment?.name}`
+          : "Novo financiamento / parcelamento"
+      }
+      subtitle={`${context.name} (${currencyCode})`}
       widthClass="w-full sm:w-[500px]"
       footer={
-        <>
-          <Button variant="secondary" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button
-            variant="primary"
-            loading={submitting}
-            onClick={(e) => void handleSubmit(e)}
-          >
-            Cadastrar financiamento
-          </Button>
-        </>
+        <div className="flex w-full flex-wrap items-center justify-between gap-2">
+          <div>
+            {isEditing && editingCommitment && onRequestDelete && (
+              <Button
+                variant="danger"
+                size="sm"
+                iconLeft={<Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={() => {
+                  onClose();
+                  onRequestDelete(editingCommitment);
+                }}
+              >
+                Excluir definitivamente
+              </Button>
+            )}
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="secondary" onClick={onClose}>
+              Cancelar
+            </Button>
+            <Button
+              variant="primary"
+              loading={submitting}
+              onClick={(e) => void handleSubmit(e)}
+            >
+              {isEditing ? "Salvar alterações" : "Cadastrar financiamento"}
+            </Button>
+          </div>
+        </div>
       }
     >
       <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
@@ -292,6 +442,10 @@ export function CommitmentDrawer({
             módulo próprio na etapa de Cartões.
           </span>
         </div>
+
+        {isEditing && !canEditStructural && (
+          <ProtectedFieldNotice message="Este financiamento já possui parcelas liquidadas. Valores, datas e moeda ficam protegidos; use Renegociar para alterar o restante ou edite nome, conta prevista e forma de pagamento." />
+        )}
 
         <div className="space-y-1.5">
           <div className="flex items-center gap-1.5">
@@ -310,8 +464,9 @@ export function CommitmentDrawer({
               <button
                 key={opt.id}
                 type="button"
+                disabled={!canEditStructural}
                 onClick={() => setDirection(opt.id)}
-                className={`py-1.5 text-[12px] font-medium rounded-[4px] cursor-pointer ${
+                className={`py-1.5 text-[12px] font-medium rounded-[4px] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
                   direction === opt.id
                     ? "bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs"
                     : "text-[var(--text-secondary)]"
@@ -333,6 +488,7 @@ export function CommitmentDrawer({
             <select
               id="comm-type"
               value={commitmentType}
+              disabled={!canEditStructural}
               onChange={(e) =>
                 setCommitmentType(e.target.value as CommitmentType)}
               className="ledger-input text-[13px]"
@@ -364,12 +520,36 @@ export function CommitmentDrawer({
           </div>
         </div>
 
+        {canEditStructural && (
+          <div>
+            <label
+              htmlFor="comm-currency"
+              className="block text-[12px] font-medium text-[var(--text-secondary)] mb-1"
+            >
+              Moeda do contrato
+            </label>
+            <select
+              id="comm-currency"
+              value={currencyCode}
+              onChange={(e) => setCurrencyCode(e.target.value)}
+              className="ledger-input text-[13px] font-mono-ledger"
+            >
+              {availableCurrencies.map((c) => (
+                <option key={c.code} value={c.code}>
+                  {c.code} · {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <CurrencyInput
             id="comm-total"
             label="Valor total contratado"
             required
-            currencyCode={context.defaultCurrencyCode}
+            disabled={!canEditStructural}
+            currencyCode={currencyCode}
             valueMinor={totalAmountMinor}
             onChangeMinor={setTotalAmountMinor}
           />
@@ -386,6 +566,7 @@ export function CommitmentDrawer({
               type="number"
               min={1}
               max={600}
+              disabled={!canEditStructural}
               value={installmentsCount}
               onChange={(e) =>
                 setInstallmentsCount(
@@ -407,12 +588,12 @@ export function CommitmentDrawer({
               <p className="text-[var(--text-secondary)]">
                 Parcela <strong>1/{installmentsCount}</strong>:{" "}
                 <strong className="tabular-nums text-[var(--text-primary)]">
-                  {formatMinor(splitPreview.first, context.defaultCurrencyCode)}
+                  {formatMinor(splitPreview.first, currencyCode)}
                 </strong>{" "}
                 (inclui{" "}
                 {formatMinor(
                   Math.abs(splitPreview.residual),
-                  context.defaultCurrencyCode,
+                  currencyCode,
                 )}{" "}
                 residual) · Demais{" "}
                 <strong>
@@ -422,7 +603,7 @@ export function CommitmentDrawer({
                 <strong className="tabular-nums text-[var(--text-primary)]">
                   {formatMinor(
                     splitPreview.regular,
-                    context.defaultCurrencyCode,
+                    currencyCode,
                   )}
                 </strong>
                 .
@@ -433,13 +614,13 @@ export function CommitmentDrawer({
                 <strong className="tabular-nums text-[var(--text-primary)]">
                   {formatMinor(
                     splitPreview.regular,
-                    context.defaultCurrencyCode,
+                    currencyCode,
                   )}
                 </strong>{" "}
                 (total exato:{" "}
                 {formatMinor(
                   totalAmountMinor ?? 0,
-                  context.defaultCurrencyCode,
+                  currencyCode,
                 )}
                 ).
               </p>
@@ -472,6 +653,7 @@ export function CommitmentDrawer({
             <select
               id="comm-freq"
               value={frequency}
+              disabled={!canEditStructural}
               onChange={(e) =>
                 setFrequency(e.target.value as CommitmentFreqOption)}
               className="ledger-input text-[13px]"
@@ -498,6 +680,7 @@ export function CommitmentDrawer({
               id="comm-start"
               type="date"
               value={startDate}
+              disabled={!canEditStructural}
               onChange={(e) => {
                 const v = e.target.value;
                 setStartDate(v);
@@ -521,6 +704,7 @@ export function CommitmentDrawer({
               type="number"
               min={1}
               max={31}
+              disabled={!canEditStructural}
               value={nominalDay}
               onChange={(e) =>
                 setNominalDay(
@@ -545,6 +729,7 @@ export function CommitmentDrawer({
                 type="number"
                 min={1}
                 max={366}
+                disabled={!canEditStructural}
                 value={customIntervalValue}
                 onChange={(e) =>
                   setCustomIntervalValue(Math.max(1, Number(e.target.value)))}
@@ -561,6 +746,7 @@ export function CommitmentDrawer({
               <select
                 id="comm-cust-unit"
                 value={customIntervalUnit}
+                disabled={!canEditStructural}
                 onChange={(e) =>
                   setCustomIntervalUnit(e.target.value as CustomIntervalUnit)}
                 className="ledger-input text-[13px]"
@@ -615,6 +801,23 @@ export function CommitmentDrawer({
           </select>
         </div>
 
+        {expectedAccountId && (
+          <PaymentMethodSelector
+            contextId={context.id}
+            accountId={expectedAccountId}
+            accountName={
+              activeAccounts.find((a) => a.id === expectedAccountId)?.name
+            }
+            value={expectedPaymentMethodId}
+            onChange={setExpectedPaymentMethodId}
+            label="Forma de pagamento prevista (opcional)"
+            allowEmptyOption
+            emptyOptionLabel="Definir ao pagar / receber"
+            helpId="entry.paymentMethod"
+            selectId="comm-expected-pm"
+          />
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
             <label
@@ -626,6 +829,7 @@ export function CommitmentDrawer({
             <select
               id="comm-short-month"
               value={shortMonthPolicy}
+              disabled={!canEditStructural}
               onChange={(e) =>
                 setShortMonthPolicy(e.target.value as ShortMonthPolicy)}
               className="ledger-input text-[13px]"
@@ -645,6 +849,7 @@ export function CommitmentDrawer({
             <select
               id="comm-weekend"
               value={weekendPolicy}
+              disabled={!canEditStructural}
               onChange={(e) =>
                 setWeekendPolicy(e.target.value as WeekendPolicy)}
               className="ledger-input text-[13px]"
