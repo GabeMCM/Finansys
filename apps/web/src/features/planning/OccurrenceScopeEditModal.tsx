@@ -25,6 +25,7 @@ import {
   useMergedInlineCategories,
 } from "@/shared/ui/CategorySubcategorySelector.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
+import { formatEntryDisplayHeader } from "@/shared/ui/entryDisplayLabel.ts";
 import { HelpTip } from "@/shared/ui/HelpTip.tsx";
 import { Modal } from "@/shared/ui/Modal.tsx";
 import { IndexedExpenseConfigFields } from "./IndexedExpenseConfigFields.tsx";
@@ -50,7 +51,6 @@ export function OccurrenceScopeEditModal({
 
   const [scope, setScope] = useState<OccurrenceEditScope>("ONLY_THIS");
   const [overwriteOverrides, setOverwriteOverrides] = useState(false);
-  const [description, setDescription] = useState("");
   const [plannedAmountMinor, setPlannedAmountMinor] = useState<number | null>(
     null,
   );
@@ -92,7 +92,6 @@ export function OccurrenceScopeEditModal({
       : "FIXED";
     setScope("ONLY_THIS");
     setOverwriteOverrides(false);
-    setDescription(entry.description);
     setPlannedAmountMinor(entry.plannedAmountMinor);
     setAmountMode(entryMode);
     if (entryMode === "PERCENTAGE_OF_REVENUE" && entry.indexation) {
@@ -177,10 +176,6 @@ export function OccurrenceScopeEditModal({
       );
       return;
     }
-    if (!description.trim()) {
-      setErrorMsg("Informe uma descrição válida.");
-      return;
-    }
 
     let resolvedIndexation: ExpenseIndexationInput | null = null;
     if (isIndexedExpense) {
@@ -254,7 +249,6 @@ export function OccurrenceScopeEditModal({
         scope,
         overwriteFutureManualOverrides:
           scope === "ONLY_THIS" ? false : overwriteOverrides,
-        description: description.trim(),
         plannedAmountMinor: isIndexedExpense
           ? undefined
           : (plannedAmountMinor ?? 0),
@@ -314,7 +308,7 @@ export function OccurrenceScopeEditModal({
       open={Boolean(entry)}
       onClose={onClose}
       title="Editar ocorrência da recorrência"
-      subtitle={`${entry.description} · Vencimento ${formatCivilDateBR(entry.dueDate)}`}
+      subtitle={`${formatEntryDisplayHeader(entry, categories).title} · Vencimento ${formatCivilDateBR(entry.dueDate)}`}
       maxWidthClass="max-w-[560px]"
       footer={
         <>
@@ -555,22 +549,6 @@ export function OccurrenceScopeEditModal({
                   </p>
                 )}
               </div>
-            </div>
-
-            <div>
-              <label
-                htmlFor="occ-edit-desc"
-                className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-              >
-                Descrição
-              </label>
-              <input
-                id="occ-edit-desc"
-                type="text"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                className="ledger-input"
-              />
             </div>
 
             <CategorySubcategorySelector

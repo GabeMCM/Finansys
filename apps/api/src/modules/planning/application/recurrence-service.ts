@@ -45,6 +45,8 @@ import {
   loadSettledAccountsByEntryIdsInTx,
 } from "../../ledger/infrastructure/entry-settlement-queries.ts";
 import {
+  deriveEntryDescription,
+  loadCategoryNamesByIdsInTx,
   loadPaymentMethodNamesByIdsInTx,
   resolveOptionalExpectedPaymentMethodInTx,
 } from "../../ledger/application/payment-method-helper.ts";
@@ -57,6 +59,7 @@ import {
   categories,
   financialContexts,
 } from "../../organization/infrastructure/schema.ts";
+import { financialReserves } from "../../reserves/infrastructure/schema.ts";
 import { evaluateRecurrenceDeviation } from "../domain/deviation-detector.ts";
 import { planOccurrencesForRange } from "../domain/recurrence-calculator.ts";
 import { annualCycles, recurrenceRules } from "../infrastructure/schema.ts";
@@ -344,6 +347,7 @@ export class RecurrenceService {
         categoryId: input.categoryId ?? null,
         subcategoryId: input.subcategoryId ?? null,
         expectedAccountId: input.expectedAccountId ?? null,
+        reserveId: input.reserveId ?? null,
       });
       const validatedExpectedPm =
         await resolveOptionalExpectedPaymentMethodInTx(
@@ -383,6 +387,17 @@ export class RecurrenceService {
         }
       }
 
+      const rawDesc = input.description?.trim() ?? "";
+      const effectiveDescription = rawDesc.length > 0
+        ? rawDesc
+        : await this.deriveRecurrenceDescriptionInTx(tx, {
+          contextId,
+          entryKind: input.entryKind,
+          categoryId: input.categoryId ?? null,
+          subcategoryId: input.subcategoryId ?? null,
+          reserveId: input.reserveId ?? null,
+        });
+
       const id = generateUuidV7();
       const [created] = await tx.db
         .insert(recurrenceRules)
@@ -390,7 +405,7 @@ export class RecurrenceService {
           id,
           organizationId: tx.organizationId,
           contextId,
-          description: input.description,
+          description: effectiveDescription,
           entryKind: input.entryKind,
           accountNature: input.accountNature,
           defaultAmountMinor,
@@ -584,6 +599,7 @@ export class RecurrenceService {
         categoryId: nextCategoryId,
         subcategoryId: nextSubcategoryId,
         expectedAccountId: nextAccountId,
+        reserveId: input.reserveId,
       });
 
       let nextExpectedPaymentMethodId = rule.expectedPaymentMethodId;
@@ -675,10 +691,22 @@ export class RecurrenceService {
         nextIndexBaseSubcategoryId = null;
       }
 
+      const nextDescription = await this.resolveNextRecurrenceDescriptionInTx(
+        tx,
+        {
+          rule,
+          requestedDescription: input.description,
+          nextEntryKind,
+          nextCategoryId,
+          nextSubcategoryId,
+          reserveId: input.reserveId,
+        },
+      );
+
       const [updated] = await tx.db
         .update(recurrenceRules)
         .set({
-          description: input.description ?? rule.description,
+          description: nextDescription,
           entryKind: nextEntryKind,
           accountNature: input.accountNature ?? rule.accountNature,
           defaultAmountMinor: nextDefaultAmountMinor,
@@ -1431,10 +1459,56 @@ export class RecurrenceService {
           nextLastComputedAt = null;
         }
 
+        const nextEntryCatId = input.categoryId ?? entry.categoryId;
+        const nextEntrySubcatId = input.subcategoryId !== undefined
+          ? input.subcategoryId
+          : entry.subcategoryId;
+        let nextEntryDescription = entry.description;
+        let nextEntryIsAutoDerived = entry.isDescriptionAutoDerived;
+        if (input.description !== undefined) {
+          const trimmed = input.description?.trim() ?? "";
+          if (trimmed.length === 0) {
+            nextEntryDescription = await this.deriveRecurrenceDescriptionInTx(
+              tx,
+              {
+                contextId: entry.contextId,
+                entryKind: rule.entryKind as
+                  | "INCOME"
+                  | "EXPENSE"
+                  | "PLANNED_RESERVE",
+                categoryId: nextEntryCatId,
+                subcategoryId: nextEntrySubcatId,
+              },
+            );
+            nextEntryIsAutoDerived = true;
+          } else {
+            nextEntryDescription = trimmed;
+            nextEntryIsAutoDerived = false;
+          }
+        } else if (
+          entry.isDescriptionAutoDerived &&
+          (input.categoryId !== undefined || input.subcategoryId !== undefined)
+        ) {
+          nextEntryDescription = await this.deriveRecurrenceDescriptionInTx(
+            tx,
+            {
+              contextId: entry.contextId,
+              entryKind: rule.entryKind as
+                | "INCOME"
+                | "EXPENSE"
+                | "PLANNED_RESERVE",
+              categoryId: nextEntryCatId,
+              subcategoryId: nextEntrySubcatId,
+            },
+          );
+          nextEntryIsAutoDerived = true;
+        }
+
         const [updatedEntry] = await tx.db
           .update(financialEntries)
           .set({
-            description: input.description ?? entry.description,
+            description: nextEntryDescription,
+            isDescriptionAutoDerived: nextEntryIsAutoDerived,
             plannedAmountMinor: nextPlannedAmountMinor,
             amountMode: nextAmountMode,
             indexPercentageBps: nextIndexPercentageBps,
@@ -1446,10 +1520,8 @@ export class RecurrenceService {
             lastComputedBaseMinor: nextLastComputedBaseMinor,
             lastComputedAt: nextLastComputedAt,
             dueDate: input.dueDate ?? entry.dueDate,
-            categoryId: input.categoryId ?? entry.categoryId,
-            subcategoryId: input.subcategoryId !== undefined
-              ? input.subcategoryId
-              : entry.subcategoryId,
+            categoryId: nextEntryCatId,
+            subcategoryId: nextEntrySubcatId,
             expectedAccountId: input.expectedAccountId !== undefined
               ? input.expectedAccountId
               : entry.expectedAccountId,
@@ -1607,10 +1679,29 @@ export class RecurrenceService {
         nextRuleBaseSubcatId = null;
       }
 
+      const nextRuleCategoryId = input.categoryId ?? rule.categoryId;
+      const nextRuleSubcategoryId = input.subcategoryId !== undefined
+        ? input.subcategoryId
+        : rule.subcategoryId;
+      const nextRuleDescription = await this
+        .resolveNextRecurrenceDescriptionInTx(
+          tx,
+          {
+            rule,
+            requestedDescription: input.description,
+            nextEntryKind: rule.entryKind as
+              | "INCOME"
+              | "EXPENSE"
+              | "PLANNED_RESERVE",
+            nextCategoryId: nextRuleCategoryId,
+            nextSubcategoryId: nextRuleSubcategoryId,
+          },
+        );
+
       const [updatedRule] = await tx.db
         .update(recurrenceRules)
         .set({
-          description: input.description ?? rule.description,
+          description: nextRuleDescription,
           defaultAmountMinor: nextRuleDefaultMinor,
           amountMode: nextRuleAmountMode,
           indexPercentageBps: nextRulePctBps,
@@ -1618,10 +1709,8 @@ export class RecurrenceService {
           indexBaseRecurrenceRuleId: nextRuleBaseRuleId,
           indexBaseCategoryId: nextRuleBaseCatId,
           indexBaseSubcategoryId: nextRuleBaseSubcatId,
-          categoryId: input.categoryId ?? rule.categoryId,
-          subcategoryId: input.subcategoryId !== undefined
-            ? input.subcategoryId
-            : rule.subcategoryId,
+          categoryId: nextRuleCategoryId,
+          subcategoryId: nextRuleSubcategoryId,
           expectedAccountId: input.expectedAccountId !== undefined
             ? input.expectedAccountId
             : rule.expectedAccountId,
@@ -1999,6 +2088,9 @@ export class RecurrenceService {
       }
     }
 
+    const isDescriptionAutoDerived = await this
+      .isRuleDescriptionAutoDerivedInTx(tx, rule);
+
     const valuesToInsert = writableSlots.map((slot) => {
       const yr = Number(slot.competenceDate.slice(0, 4));
       const matchedCycle = explicitCycleId ?? cycleByYear.get(yr)?.id ?? null;
@@ -2011,6 +2103,7 @@ export class RecurrenceService {
         entryKind: rule.entryKind as "INCOME" | "EXPENSE",
         originType: "RECURRENCE",
         description: rule.description,
+        isDescriptionAutoDerived,
         notes: rule.notes,
         currencyCode: rule.currencyCode.trim(),
         plannedAmountMinor: calc
@@ -2130,6 +2223,8 @@ export class RecurrenceService {
 
     const updatedEntries: (typeof financialEntries.$inferSelect)[] = [];
     if (toUpdateEntries.length > 0 && rule.categoryId) {
+      const isDescriptionAutoDerived = await this
+        .isRuleDescriptionAutoDerivedInTx(tx, rule);
       const isIndexedExpense = rule.entryKind === "EXPENSE" &&
         rule.amountMode === "PERCENTAGE_OF_REVENUE" &&
         Boolean(rule.indexPercentageBps) &&
@@ -2166,6 +2261,7 @@ export class RecurrenceService {
             .update(financialEntries)
             .set({
               description: rule.description,
+              isDescriptionAutoDerived,
               entryKind: rule.entryKind as "INCOME" | "EXPENSE",
               currencyCode: rule.currencyCode.trim(),
               plannedAmountMinor: calc.computedAmountMinor,
@@ -2197,6 +2293,7 @@ export class RecurrenceService {
           .update(financialEntries)
           .set({
             description: rule.description,
+            isDescriptionAutoDerived,
             entryKind: rule.entryKind as "INCOME" | "EXPENSE",
             currencyCode: rule.currencyCode.trim(),
             plannedAmountMinor: rule.defaultAmountMinor,
@@ -2307,6 +2404,7 @@ export class RecurrenceService {
       categoryId: string | null;
       subcategoryId: string | null;
       expectedAccountId: string | null;
+      reserveId?: string | null;
     },
   ) {
     const ctxRows = await tx.db
@@ -2403,6 +2501,37 @@ export class RecurrenceService {
         );
       }
     }
+
+    if (params.reserveId !== undefined && params.reserveId !== null) {
+      if (params.entryKind !== "PLANNED_RESERVE") {
+        throw new DomainInvariantError(
+          "Reserva vinculada só pode ser informada para recorrências do tipo Reserva planejada.",
+        );
+      }
+      const reserveRows = await tx.db
+        .select({ id: financialReserves.id })
+        .from(financialReserves)
+        .where(
+          and(
+            eq(financialReserves.id, params.reserveId),
+            eq(financialReserves.organizationId, tx.organizationId),
+            eq(financialReserves.contextId, params.contextId),
+          ),
+        )
+        .limit(1);
+      if (!reserveRows[0]) {
+        await this.audit.recordSecurityEvent({
+          organizationId: tx.organizationId,
+          actorUserId: tx.userId,
+          action: "ANOMALOUS_RESOURCE_ACCESS",
+          entityType: "financial_reserve",
+          entityId: params.reserveId,
+        });
+        throw new ResourceNotFoundError(
+          "Reserva financeira não encontrada neste contexto financeiro.",
+        );
+      }
+    }
   }
 
   private async getClosedYearsSetInTx(
@@ -2438,5 +2567,127 @@ export class RecurrenceService {
       .limit(1);
     return this.clock.today(rows[0]?.timezone ?? "America/Sao_Paulo")
       .toString();
+  }
+
+  private async deriveRecurrenceDescriptionInTx(
+    tx: TenantTransaction,
+    params: {
+      contextId: string;
+      entryKind: "INCOME" | "EXPENSE" | "PLANNED_RESERVE";
+      categoryId: string | null;
+      subcategoryId: string | null;
+      reserveId?: string | null;
+    },
+  ): Promise<string> {
+    if (params.categoryId) {
+      const names = await loadCategoryNamesByIdsInTx(tx, [
+        params.categoryId,
+        params.subcategoryId,
+      ]);
+      const catName = names.get(params.categoryId);
+      const subName = params.subcategoryId
+        ? names.get(params.subcategoryId)
+        : null;
+      if (catName) {
+        return deriveEntryDescription(catName, subName);
+      }
+    }
+    if (params.entryKind === "PLANNED_RESERVE") {
+      if (params.reserveId) {
+        const [reserve] = await tx.db
+          .select({ name: financialReserves.name })
+          .from(financialReserves)
+          .where(
+            and(
+              eq(financialReserves.id, params.reserveId),
+              eq(financialReserves.organizationId, tx.organizationId),
+              eq(financialReserves.contextId, params.contextId),
+            ),
+          )
+          .limit(1);
+        if (reserve) {
+          return `Reserva planejada: ${reserve.name.trim()}`;
+        }
+      }
+      return "Reserva planejada";
+    }
+    return params.entryKind === "INCOME" ? "Receita" : "Despesa";
+  }
+
+  private async resolveNextRecurrenceDescriptionInTx(
+    tx: TenantTransaction,
+    params: {
+      rule: typeof recurrenceRules.$inferSelect;
+      requestedDescription: string | null | undefined;
+      nextEntryKind: "INCOME" | "EXPENSE" | "PLANNED_RESERVE";
+      nextCategoryId: string | null;
+      nextSubcategoryId: string | null;
+      reserveId?: string | null;
+    },
+  ): Promise<string> {
+    const {
+      rule,
+      requestedDescription,
+      nextEntryKind,
+      nextCategoryId,
+      nextSubcategoryId,
+      reserveId,
+    } = params;
+
+    if (requestedDescription !== undefined) {
+      const trimmed = requestedDescription?.trim() ?? "";
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+      return await this.deriveRecurrenceDescriptionInTx(tx, {
+        contextId: rule.contextId,
+        entryKind: nextEntryKind,
+        categoryId: nextCategoryId,
+        subcategoryId: nextSubcategoryId,
+        reserveId: reserveId ?? null,
+      });
+    }
+
+    const previousDerived = await this.deriveRecurrenceDescriptionInTx(tx, {
+      contextId: rule.contextId,
+      entryKind: rule.entryKind as "INCOME" | "EXPENSE" | "PLANNED_RESERVE",
+      categoryId: rule.categoryId,
+      subcategoryId: rule.subcategoryId,
+    });
+    const currentTrimmed = rule.description.trim();
+    const wasAutoDerived = currentTrimmed === previousDerived ||
+      (rule.entryKind === "PLANNED_RESERVE" &&
+        !rule.categoryId &&
+        currentTrimmed.startsWith("Reserva planejada"));
+    const classificationChanged = nextCategoryId !== rule.categoryId ||
+      nextSubcategoryId !== rule.subcategoryId ||
+      nextEntryKind !== rule.entryKind ||
+      reserveId !== undefined;
+
+    if (wasAutoDerived && classificationChanged) {
+      return await this.deriveRecurrenceDescriptionInTx(tx, {
+        contextId: rule.contextId,
+        entryKind: nextEntryKind,
+        categoryId: nextCategoryId,
+        subcategoryId: nextSubcategoryId,
+        reserveId: reserveId ?? null,
+      });
+    }
+
+    return rule.description;
+  }
+
+  private async isRuleDescriptionAutoDerivedInTx(
+    tx: TenantTransaction,
+    rule: typeof recurrenceRules.$inferSelect,
+  ): Promise<boolean> {
+    if (!rule.categoryId) return false;
+    const derived = await this.deriveRecurrenceDescriptionInTx(tx, {
+      contextId: rule.contextId,
+      entryKind: rule.entryKind as "INCOME" | "EXPENSE" | "PLANNED_RESERVE",
+      categoryId: rule.categoryId,
+      subcategoryId: rule.subcategoryId,
+    });
+    return rule.description.trim() === derived;
   }
 }

@@ -34,6 +34,7 @@ import {
   UpdateCategoryRequestSchema,
   UpdateCommitmentRequestSchema,
   UpdateEntryRequestSchema,
+  UpdateRecurrenceRequestSchema,
 } from "../src/index.ts";
 
 const VALID_UUID_1 = "01937b50-1111-7000-8000-000000000001";
@@ -571,4 +572,37 @@ Deno.test("TASK-012 matchPendingEntryId, isUnplannedExtra and multi-status ListE
     isUnplannedExtra: true,
   });
   assertEquals(reserveExtra.isUnplannedExtra, true);
+});
+
+Deno.test("TASK-013 CreateRecurrenceRequestSchema and UpdateRecurrenceRequestSchema support optional/nullable description", () => {
+  const withoutDesc = CreateRecurrenceRequestSchema.parse({
+    entryKind: "EXPENSE",
+    accountNature: "FIXED_CONTRACT",
+    defaultAmountMinor: 15000,
+    currencyCode: "BRL",
+    frequency: "MONTHLY",
+    startDate: "2026-12-01",
+    categoryId: VALID_UUID_1,
+  });
+  assertEquals(withoutDesc.description, undefined);
+
+  const nullDesc = CreateRecurrenceRequestSchema.parse({
+    description: null,
+    entryKind: "PLANNED_RESERVE",
+    accountNature: "FIXED_CONTRACT",
+    defaultAmountMinor: 25000,
+    currencyCode: "BRL",
+    frequency: "MONTHLY",
+    startDate: "2026-12-01",
+    reserveId: VALID_UUID_2,
+  });
+  assertEquals(nullDesc.description, null);
+  assertEquals(nullDesc.reserveId, VALID_UUID_2);
+
+  const emptyUpdate = UpdateRecurrenceRequestSchema.parse({
+    description: "",
+    categoryId: VALID_UUID_1,
+    subcategoryId: VALID_UUID_2,
+  });
+  assertEquals(emptyUpdate.description, "");
 });

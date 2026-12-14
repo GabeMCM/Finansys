@@ -44,6 +44,7 @@ import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { DataLedgerTable, type LedgerColumn } from "@/shared/ui/DataLedgerTable.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
+import { formatRecurrenceDisplayHeader } from "@/shared/ui/entryDisplayLabel.ts";
 import { Modal } from "@/shared/ui/Modal.tsx";
 import { SafeDeleteConfirmModal } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
 import { ContextRequiredNotice } from "./ContextRequiredNotice.tsx";
@@ -59,11 +60,13 @@ import { RecurrenceRuleDrawer } from "./RecurrenceRuleDrawer.tsx";
 
 function DeviationReviewModal({
   rule,
+  ruleDisplayTitle,
   deviation,
   onClose,
   onSuccess,
 }: {
   rule: RecurrenceRuleDto | null;
+  ruleDisplayTitle?: string;
   deviation: PendingDeviationDto | null;
   onClose: () => void;
   onSuccess: () => void;
@@ -145,7 +148,7 @@ function DeviationReviewModal({
       open={Boolean(rule && deviation)}
       onClose={onClose}
       title="Revisar desvio recorrente detectado"
-      subtitle={rule.description}
+      subtitle={ruleDisplayTitle ?? rule.description}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2 w-full">
           <Button
@@ -351,17 +354,24 @@ export function RecurrencesPage() {
   }, [detailRuleId, loadDetail, dataRevision]);
 
   const filteredRules = useMemo(() => {
+    const needle = searchText.trim().toLowerCase();
     return rules.filter((r) => {
       if (natureFilter && r.accountNature !== natureFilter) return false;
-      if (
-        searchText.trim() &&
-        !r.description.toLowerCase().includes(searchText.trim().toLowerCase())
-      ) {
-        return false;
+      if (needle) {
+        const header = formatRecurrenceDisplayHeader(r, activeContextCategories);
+        const matches =
+          r.description.toLowerCase().includes(needle) ||
+          header.title.toLowerCase().includes(needle) ||
+          header.categoryLabel.toLowerCase().includes(needle);
+        if (!matches) return false;
       }
       return true;
     });
-  }, [rules, natureFilter, searchText]);
+  }, [rules, natureFilter, searchText, activeContextCategories]);
+
+  function resolveRuleTitle(rule: RecurrenceRuleDto): string {
+    return formatRecurrenceDisplayHeader(rule, activeContextCategories).title;
+  }
 
   const rulesWithDeviations = useMemo(
     () => rules.filter((r) => Boolean(r.pendingDeviation)),
@@ -425,7 +435,7 @@ export function RecurrencesPage() {
       await planningApi.resumeRecurrence(rule.id);
       pushToast({
         tone: "success",
-        message: `Recorrência "${rule.description}" retomada e ocorrências geradas.`,
+        message: `Recorrência "${resolveRuleTitle(rule)}" retomada e ocorrências geradas.`,
       });
       notifyDataChanged();
     } catch (err) {
@@ -461,7 +471,7 @@ export function RecurrencesPage() {
       });
       pushToast({
         tone: "info",
-        message: `Recorrência "${pauseTarget.description}" pausada.`,
+        message: `Recorrência "${resolveRuleTitle(pauseTarget)}" pausada.`,
       });
       setPauseTarget(null);
       notifyDataChanged();
@@ -485,7 +495,7 @@ export function RecurrencesPage() {
       });
       pushToast({
         tone: "info",
-        message: `Recorrência "${endTarget.description}" encerrada em ${
+        message: `Recorrência "${resolveRuleTitle(endTarget)}" encerrada em ${
           formatCivilDateBR(endDateInput)
         }.`,
       });
@@ -508,30 +518,42 @@ export function RecurrencesPage() {
   const columns: LedgerColumn<RecurrenceRuleDto>[] = [
     {
       key: "description",
-      header: "Descrição & Categoria",
-      renderCell: (row) => (
-        <div className="min-w-[190px]">
-          <button
-            type="button"
-            onClick={() => setDetailRuleId(row.id)}
-            className="text-left font-medium text-[var(--text-primary)] hover:text-[var(--accent-link)] cursor-pointer"
-          >
-            {row.description}
-          </button>
-          <div className="text-[11px] text-[var(--text-secondary)]">
-            {humanizeRecurrenceKind(row.entryKind)} ·{" "}
-            {resolveCategoryLabel(row.categoryId)}
-          </div>
-          {row.amountMode === "PERCENTAGE_OF_REVENUE" && row.indexation && (
-            <div className="mt-1">
-              <ToneBadge tone="accent">
-                <Percent className="w-2.5 h-2.5" aria-hidden="true" />
-                {row.indexation.formulaLabelPT}
-              </ToneBadge>
+      header: "Categoria / Identificação",
+      renderCell: (row) => {
+        const header = formatRecurrenceDisplayHeader(
+          row,
+          activeContextCategories,
+        );
+        return (
+          <div className="min-w-[190px]">
+            <button
+              type="button"
+              onClick={() => setDetailRuleId(row.id)}
+              className="text-left font-medium text-[var(--text-primary)] hover:text-[var(--accent-link)] cursor-pointer"
+            >
+              {header.title}
+            </button>
+            <div className="text-[11px] text-[var(--text-secondary)]">
+              {humanizeRecurrenceKind(row.entryKind)}
+              {header.secondaryCategoryLabel
+                ? ` · ${header.secondaryCategoryLabel}`
+                : row.entryKind !== "PLANNED_RESERVE" &&
+                    header.isAutoDerived &&
+                    !row.categoryId
+                  ? ` · ${resolveCategoryLabel(row.categoryId)}`
+                  : ""}
             </div>
-          )}
-        </div>
-      ),
+            {row.amountMode === "PERCENTAGE_OF_REVENUE" && row.indexation && (
+              <div className="mt-1">
+                <ToneBadge tone="accent">
+                  <Percent className="w-2.5 h-2.5" aria-hidden="true" />
+                  {row.indexation.formulaLabelPT}
+                </ToneBadge>
+              </div>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: "nature",
@@ -653,7 +675,7 @@ export function RecurrencesPage() {
                 setCancelFutureOnPause(false);
                 setPauseTarget(row);
               }}
-              aria-label={`Pausar ${row.description}`}
+              aria-label={`Pausar ${resolveRuleTitle(row)}`}
               title="Pausar recorrência"
               className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:text-[var(--semantic-warning)] hover:bg-[var(--semantic-warning-bg)] cursor-pointer"
             >
@@ -664,7 +686,7 @@ export function RecurrencesPage() {
             <button
               type="button"
               onClick={() => void handleResumeRule(row)}
-              aria-label={`Retomar ${row.description}`}
+              aria-label={`Retomar ${resolveRuleTitle(row)}`}
               title="Retomar recorrência"
               className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:text-[var(--semantic-income)] hover:bg-[var(--semantic-income-bg)] cursor-pointer"
             >
@@ -679,7 +701,7 @@ export function RecurrencesPage() {
                 setCancelAfterEndDate(true);
                 setEndTarget(row);
               }}
-              aria-label={`Encerrar ${row.description}`}
+              aria-label={`Encerrar ${resolveRuleTitle(row)}`}
               title="Encerrar recorrência"
               className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:text-[var(--semantic-expense)] hover:bg-[var(--semantic-expense-bg)] cursor-pointer"
             >
@@ -690,7 +712,7 @@ export function RecurrencesPage() {
             <button
               type="button"
               onClick={() => setDeleteTarget(row)}
-              aria-label={`Excluir ${row.description}`}
+              aria-label={`Excluir ${resolveRuleTitle(row)}`}
               title="Excluir recorrência definitivamente"
               className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:text-[var(--semantic-expense)] hover:bg-[var(--semantic-expense-bg)] cursor-pointer"
             >
@@ -764,7 +786,7 @@ export function RecurrencesPage() {
                     : "desvios recorrentes identificados"}
                 </strong>
                 <p className="text-[12px] mt-0.5">
-                  {rulesWithDeviations[0].description}:{" "}
+                  {resolveRuleTitle(rulesWithDeviations[0])}:{" "}
                   {rulesWithDeviations[0].pendingDeviation?.explanation}
                 </p>
               </div>
@@ -881,49 +903,58 @@ export function RecurrencesPage() {
         columns={columns}
         loading={loading}
         onRowClick={(r) => setDetailRuleId(r.id)}
-        renderMobileRow={(row) => (
-          <div className="space-y-1.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-[13px] font-medium text-[var(--text-primary)] truncate">
-                  {row.description}
-                </div>
-                <div className="text-[11px] text-[var(--text-secondary)]">
-                  {humanizeFrequencyLabel(row.frequency, row)}
-                </div>
-                {row.amountMode === "PERCENTAGE_OF_REVENUE" && row.indexation && (
-                  <div className="mt-1">
-                    <ToneBadge tone="accent">
-                      <Percent className="w-2.5 h-2.5" aria-hidden="true" />
-                      {row.indexation.formulaLabelPT}
-                    </ToneBadge>
+        renderMobileRow={(row) => {
+          const header = formatRecurrenceDisplayHeader(
+            row,
+            activeContextCategories,
+          );
+          return (
+            <div className="space-y-1.5">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[13px] font-medium text-[var(--text-primary)] truncate">
+                    {header.title}
                   </div>
+                  <div className="text-[11px] text-[var(--text-secondary)]">
+                    {header.secondaryCategoryLabel
+                      ? `${header.secondaryCategoryLabel} · `
+                      : ""}
+                    {humanizeFrequencyLabel(row.frequency, row)}
+                  </div>
+                  {row.amountMode === "PERCENTAGE_OF_REVENUE" && row.indexation && (
+                    <div className="mt-1">
+                      <ToneBadge tone="accent">
+                        <Percent className="w-2.5 h-2.5" aria-hidden="true" />
+                        {row.indexation.formulaLabelPT}
+                      </ToneBadge>
+                    </div>
+                  )}
+                </div>
+                <span className="text-[13px] font-semibold tabular-nums shrink-0 text-[var(--text-primary)]">
+                  {formatMinor(row.defaultAmountMinor, row.currencyCode)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[11px]">
+                <ToneBadge tone="neutral">
+                  {humanizeBudgetNature(row.accountNature)}
+                </ToneBadge>
+                {row.pendingDeviation && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDeviationTarget(row);
+                    }}
+                    className="text-[var(--semantic-warning)] font-medium underline cursor-pointer"
+                  >
+                    Desvio{" "}
+                    {formatBpsPercent(row.pendingDeviation.deviationPercentBps)}
+                  </button>
                 )}
               </div>
-              <span className="text-[13px] font-semibold tabular-nums shrink-0 text-[var(--text-primary)]">
-                {formatMinor(row.defaultAmountMinor, row.currencyCode)}
-              </span>
             </div>
-            <div className="flex items-center justify-between gap-2 text-[11px]">
-              <ToneBadge tone="neutral">
-                {humanizeBudgetNature(row.accountNature)}
-              </ToneBadge>
-              {row.pendingDeviation && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setDeviationTarget(row);
-                  }}
-                  className="text-[var(--semantic-warning)] font-medium underline cursor-pointer"
-                >
-                  Desvio{" "}
-                  {formatBpsPercent(row.pendingDeviation.deviationPercentBps)}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
+          );
+        }}
         emptyState={
           <EmptyState
             icon={<Repeat className="w-5 h-5" aria-hidden="true" />}
@@ -966,7 +997,11 @@ export function RecurrencesPage() {
       <Drawer
         open={Boolean(detailRuleId)}
         onClose={() => setDetailRuleId(null)}
-        title={ruleDetail?.rule.description ?? "Ocorrências da recorrência"}
+        title={
+          ruleDetail
+            ? resolveRuleTitle(ruleDetail.rule)
+            : "Ocorrências da recorrência"
+        }
         subtitle={
           ruleDetail
             ? `${humanizeFrequencyLabel(ruleDetail.rule.frequency, ruleDetail.rule)} · ${
@@ -1119,6 +1154,9 @@ export function RecurrencesPage() {
       {/* Modal Explicável de Desvio Recorrente */}
       <DeviationReviewModal
         rule={deviationTarget}
+        ruleDisplayTitle={
+          deviationTarget ? resolveRuleTitle(deviationTarget) : undefined
+        }
         deviation={deviationTarget?.pendingDeviation ?? null}
         onClose={() => setDeviationTarget(null)}
         onSuccess={() => notifyDataChanged()}
@@ -1129,7 +1167,7 @@ export function RecurrencesPage() {
         open={Boolean(pauseTarget)}
         onClose={() => setPauseTarget(null)}
         title="Pausar recorrência"
-        subtitle={pauseTarget?.description}
+        subtitle={pauseTarget ? resolveRuleTitle(pauseTarget) : undefined}
         footer={
           <>
             <Button variant="secondary" onClick={() => setPauseTarget(null)}>
@@ -1170,7 +1208,7 @@ export function RecurrencesPage() {
         open={Boolean(endTarget)}
         onClose={() => setEndTarget(null)}
         title="Encerrar recorrência"
-        subtitle={endTarget?.description}
+        subtitle={endTarget ? resolveRuleTitle(endTarget) : undefined}
         footer={
           <>
             <Button variant="secondary" onClick={() => setEndTarget(null)}>
@@ -1219,7 +1257,7 @@ export function RecurrencesPage() {
       <SafeDeleteConfirmModal
         open={Boolean(deleteTarget)}
         entityLabel="regra recorrente"
-        itemName={deleteTarget?.description ?? ""}
+        itemName={deleteTarget ? resolveRuleTitle(deleteTarget) : ""}
         itemSummary={
           deleteTarget
             ? `${humanizeFrequencyLabel(deleteTarget.frequency, deleteTarget)} · ${formatMinor(deleteTarget.defaultAmountMinor, deleteTarget.currencyCode)}`
@@ -1266,7 +1304,7 @@ export function RecurrencesPage() {
         onClose={() => setDeleteTarget(null)}
         onConfirmDelete={async () => {
           if (!deleteTarget) return;
-          const desc = deleteTarget.description;
+          const desc = resolveRuleTitle(deleteTarget);
           const res = await planningApi.deleteRecurrence(deleteTarget.id);
           const removedOpen =
             res.data &&

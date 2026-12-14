@@ -658,11 +658,20 @@ export type UtilizeReserveForExpensePayload =
     };
   };
 
-export type CreateRecurrencePayload = CreateRecurrenceRequest & {
+export type CreateRecurrencePayload = Omit<
+  CreateRecurrenceRequest,
+  "description"
+> & {
+  description?: string | null;
   expectedPaymentMethodId?: string | null;
 };
 
-export type UpdateRecurrencePayload = UpdateRecurrenceRequest & {
+export type UpdateRecurrencePayload = Omit<
+  UpdateRecurrenceRequest,
+  "description"
+> & {
+  description?: string | null;
+  autoDeriveDescription?: boolean;
   entryKind?: RecurrenceEntryKind;
   currencyCode?: string;
   frequency?: RecurrenceFrequency;
@@ -673,6 +682,13 @@ export type UpdateRecurrencePayload = UpdateRecurrenceRequest & {
   weekday?: number | null;
   startDate?: string;
   expectedPaymentMethodId?: string | null;
+};
+
+export type EditOccurrenceScopePayload = Omit<
+  EditOccurrenceInScopeRequest,
+  "description"
+> & {
+  description?: string | null;
 };
 
 export type CreateCommitmentPayload = CreateCommitmentRequest & {
@@ -1239,7 +1255,7 @@ export const planningApi = {
 
   editOccurrenceInScope: (
     entryId: string,
-    payload: EditOccurrenceInScopeRequest,
+    payload: EditOccurrenceScopePayload,
   ) =>
     apiRequest<EditOccurrenceInScopeResponse>(
       `/recurrences/occurrences/${encodeURIComponent(entryId)}`,

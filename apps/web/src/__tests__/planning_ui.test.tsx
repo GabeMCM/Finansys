@@ -9,6 +9,7 @@ import { AnnualCyclesPage } from "@/features/planning/AnnualCyclesPage.tsx";
 import { CommitmentsPage } from "@/features/planning/CommitmentsPage.tsx";
 import { CycleClosurePage } from "@/features/planning/CycleClosurePage.tsx";
 import { ProjectionsSimulatorPage } from "@/features/planning/ProjectionsSimulatorPage.tsx";
+import { RecurrenceRuleDrawer } from "@/features/planning/RecurrenceRuleDrawer.tsx";
 import { RecurrencesPage } from "@/features/planning/RecurrencesPage.tsx";
 import { AppShell } from "@/shared/layout/AppShell.tsx";
 
@@ -433,9 +434,10 @@ describe("Etapa 3 UI — Planejamento Financeiro", () => {
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /^Cancelar$/i }));
 
-    // Abre drawer de nova recorrência e valida desambiguação quinzenal + prévia 6 datas (PD-01, PD-02)
+    // Abre drawer de nova recorrência e valida remoção de Descrição + desambiguação quinzenal + prévia 6 datas (PD-01, PD-02, TASK-013)
     fireEvent.click(screen.getByRole("button", { name: /Nova recorrência/i }));
     const startInput = await screen.findByLabelText(/Data inicial/i);
+    expect(screen.queryByLabelText(/^Descrição/i)).toBeNull();
     fireEvent.change(startInput, { target: { value: "2026-01-31" } });
     expect(screen.getByText("28/02/2026")).toBeInTheDocument();
     expect(screen.getByText("31/03/2026")).toBeInTheDocument();
@@ -463,6 +465,7 @@ describe("Etapa 3 UI — Planejamento Financeiro", () => {
     expect(
       await screen.findByText(/Editar ocorrência da recorrência/i),
     ).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Descrição/i)).toBeNull();
     fireEvent.click(screen.getByText(/Esta e as próximas/i));
     expect(
       await screen.findByText(/1 ocorrência futura personalizada manualmente/i),
@@ -1155,5 +1158,179 @@ describe("Etapa 3 UI — Planejamento Financeiro", () => {
     expect(container.textContent).not.toMatch(
       /CLOSED_CYCLE_|UNPROCESSABLE|BIWEEKLY_14D|CONTINUOUS_VARIABLE|PLANNED_RESERVE/,
     );
+  });
+
+  it("TASK-013 — RecurrenceRuleDrawer cria recorrência sem campo Descrição e RecurrencesPage não repete categoria", async () => {
+    const subEnergiaId = "12121212-1212-4121-8121-121212121212";
+    const createdPayloads: Array<Record<string, unknown>> = [];
+
+    const existingDerivedRule = {
+      id: RULE_ID,
+      organizationId: ORG_ID,
+      contextId: CTX_ID,
+      description: "Moradia · Energia Elétrica",
+      entryKind: "EXPENSE",
+      accountNature: "FIXED_CONTRACT",
+      defaultAmountMinor: 35_000,
+      currencyCode: "BRL",
+      frequency: "MONTHLY",
+      customIntervalUnit: null,
+      customIntervalValue: null,
+      nominalDay: 10,
+      semiMonthlySecondDay: null,
+      weekday: null,
+      shortMonthPolicy: "LAST_CALENDAR_DAY",
+      weekendPolicy: "KEEP",
+      startDate: "2026-01-10",
+      endDate: null,
+      pausedAt: null,
+      endedAt: null,
+      expectedAccountId: ACC_ID,
+      categoryId: CAT_EXP_ID,
+      subcategoryId: subEnergiaId,
+      notes: null,
+      status: "ACTIVE",
+      amountMode: "FIXED",
+      indexation: null,
+      deviationDismissedUntil: null,
+      pendingDeviation: null,
+      createdByUserId: USER_ID,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? "GET").toUpperCase();
+
+        if (url.includes("/categories")) {
+          return ok([
+            {
+              id: CAT_EXP_ID,
+              organizationId: ORG_ID,
+              contextId: CTX_ID,
+              parentId: null,
+              name: "Moradia",
+              nature: "EXPENSE",
+              isSystem: false,
+              isActive: true,
+              createdAt: "2026-01-01T00:00:00.000Z",
+            },
+            {
+              id: subEnergiaId,
+              organizationId: ORG_ID,
+              contextId: CTX_ID,
+              parentId: CAT_EXP_ID,
+              name: "Energia Elétrica",
+              nature: "EXPENSE",
+              isSystem: false,
+              isActive: true,
+              createdAt: "2026-01-01T00:00:00.000Z",
+            },
+          ]);
+        }
+        if (url.includes(`/contexts/${CTX_ID}/recurrences`) && method === "GET") {
+          return ok([existingDerivedRule]);
+        }
+        if (url.includes(`/contexts/${CTX_ID}/recurrences`) && method === "POST") {
+          createdPayloads.push(JSON.parse(String(init?.body ?? "{}")));
+          return ok(existingDerivedRule, 201);
+        }
+
+        const base = mockBaseWorkspace(url, "OWNER");
+        if (base) return base;
+        return ok([]);
+      }),
+    );
+
+    renderWithProviders(<RecurrencesPage />);
+
+    // Exibe "Moradia · Energia Elétrica" sem repetir a categoria logo abaixo (1 desktop + 1 mobile = 2)
+    const derivedTitles = await screen.findAllByText("Moradia · Energia Elétrica");
+    expect(derivedTitles).toHaveLength(2);
+    expect(screen.queryByText(/Despesa · Moradia/i)).toBeNull();
+
+    // Abre Nova recorrência -> não existe campo Descrição
+    fireEvent.click(screen.getByRole("button", { name: /Nova recorrência/i }));
+    const drawer = await screen.findByRole("dialog", { name: /Nova recorrência/i });
+    expect(within(drawer).queryByLabelText(/^Descrição/i)).toBeNull();
+    expect(
+      within(drawer).getByText(/Identificação na série:/i),
+    ).toBeInTheDocument();
+
+    const amountInput = document.getElementById("rec-amount") as HTMLInputElement;
+    fireEvent.focus(amountInput);
+    fireEvent.change(amountInput, { target: { value: "250,00" } });
+    fireEvent.blur(amountInput);
+
+    fireEvent.click(
+      within(drawer).getByRole("button", { name: /Salvar recorrência/i }),
+    );
+
+    await vi.waitFor(() => expect(createdPayloads).toHaveLength(1));
+    expect(createdPayloads[0]).not.toHaveProperty("description");
+    expect(createdPayloads[0]).toMatchObject({
+      entryKind: "EXPENSE",
+      defaultAmountMinor: 25_000,
+      categoryId: CAT_EXP_ID,
+    });
+
+    // Edição de recorrência histórica com descrição customizada preserva identificação legada (BAIXO-01)
+    cleanup();
+    const legacyRule = {
+      ...existingDerivedRule,
+      description: "Internet Fibra Antiga",
+      isDescriptionAutoDerived: false,
+    };
+    renderWithProviders(
+      <RecurrenceRuleDrawer
+        open
+        context={{
+          id: CTX_ID,
+          organizationId: ORG_ID,
+          name: "Casa Principal",
+          contextType: "FAMILY",
+          description: null,
+          defaultCurrencyCode: "BRL",
+          timezone: "America/Sao_Paulo",
+          status: "ACTIVE",
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        }}
+        categories={[
+          {
+            id: CAT_EXP_ID,
+            organizationId: ORG_ID,
+            contextId: CTX_ID,
+            parentId: null,
+            name: "Moradia",
+            nature: "EXPENSE",
+            dreClassification: "OPERATIONAL_FIXED",
+            systemCode: null,
+            isActive: true,
+            colorToken: "teal",
+            iconName: "home",
+            sortOrder: 1,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ]}
+        accounts={[]}
+        editingRule={legacyRule as never}
+        onClose={vi.fn()}
+        onSuccess={vi.fn()}
+      />,
+    );
+    const editDrawer = await screen.findByRole("dialog", {
+      name: /Editar regra recorrente/i,
+    });
+    expect(
+      within(editDrawer).getByText(/Identificação histórica preservada:/i),
+    ).toBeInTheDocument();
+    expect(
+      within(editDrawer).getByText("Internet Fibra Antiga"),
+    ).toBeInTheDocument();
   });
 });

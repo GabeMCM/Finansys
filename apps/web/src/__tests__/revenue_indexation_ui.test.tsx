@@ -587,10 +587,10 @@ describe("TASK-007 — UI de Despesas Variáveis Indexadas a Percentual sobre Re
       }),
     ).not.toBeInTheDocument();
 
-    fireEvent.change(
-      within(drawerDialog).getByLabelText(/^Descrição/i),
-      { target: { value: "Pensão sobre Salário" } },
-    );
+    // TASK-013: RecurrenceRuleDrawer não exibe campo Descrição (identificação pela Categoria/Subcategoria)
+    expect(
+      within(drawerDialog).queryByLabelText(/^Descrição/i),
+    ).toBeNull();
     fireEvent.change(
       within(drawerDialog).getByLabelText(/Percentual \(%\)/i),
       { target: { value: "30,00" } },
@@ -614,6 +614,7 @@ describe("TASK-007 — UI de Despesas Variáveis Indexadas a Percentual sobre Re
           baseRecurrenceRuleId: INCOME_RULE_ID,
         },
       });
+      expect(createdRulePayload).not.toHaveProperty("description");
     });
 
     unmount();

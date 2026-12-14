@@ -1037,6 +1037,7 @@ describe("TASK-008 — Gestão Completa de Categorias e Subcategorias", () => {
       await screen.findByRole("button", { name: /\+ Nova categoria/i }),
     ).toBeInTheDocument();
     expect(screen.getByLabelText(/^Subcategoria/i)).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Descrição/i)).toBeNull();
     recView.unmount();
 
     const commView = renderWithProviders(

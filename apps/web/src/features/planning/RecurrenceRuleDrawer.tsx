@@ -41,6 +41,7 @@ import {
 } from "@/shared/ui/CategorySubcategorySelector.tsx";
 import { CurrencyInput } from "@/shared/ui/CurrencyInput.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
+import { formatRecurrenceDisplayHeader } from "@/shared/ui/entryDisplayLabel.ts";
 import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
 import { PaymentMethodSelector } from "@/shared/ui/PaymentMethodSelector.tsx";
 import { ProtectedFieldNotice } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
@@ -91,7 +92,6 @@ export function RecurrenceRuleDrawer({
   const [entryKind, setEntryKind] = useState<RecurrenceEntryKind>("EXPENSE");
   const [currencyCode, setCurrencyCode] = useState(context.defaultCurrencyCode);
   const [hasSettledOccurrences, setHasSettledOccurrences] = useState(false);
-  const [description, setDescription] = useState("");
   const [accountNature, setAccountNature] =
     useState<AccountNature>("FIXED_CONTRACT");
   const [defaultAmountMinor, setDefaultAmountMinor] = useState<number | null>(
@@ -154,7 +154,6 @@ export function RecurrenceRuleDrawer({
       setEntryKind(editingRule.entryKind);
       setCurrencyCode(editingRule.currencyCode);
       setHasSettledOccurrences(false);
-      setDescription(editingRule.description);
       setAccountNature(editingRule.accountNature);
       setDefaultAmountMinor(editingRule.defaultAmountMinor);
       setAmountMode(ruleMode);
@@ -210,7 +209,6 @@ export function RecurrenceRuleDrawer({
       setEntryKind("EXPENSE");
       setCurrencyCode(context.defaultCurrencyCode);
       setHasSettledOccurrences(false);
-      setDescription("");
       setAccountNature("FIXED_CONTRACT");
       setDefaultAmountMinor(null);
       setAmountMode("FIXED");
@@ -398,13 +396,6 @@ export function RecurrenceRuleDrawer({
     setErrorMsg(null);
     setFieldErrors({});
 
-    if (!description.trim()) {
-      setFieldErrors({
-        description: "Informe uma descrição clara para esta recorrência.",
-      });
-      return;
-    }
-
     let resolvedIndexation: RecurrenceIndexationInput | null = null;
     if (isIndexedExpense) {
       const parsedBps = safeParsePercentageBps(percentageText);
@@ -466,7 +457,6 @@ export function RecurrenceRuleDrawer({
         const { data, warnings: ruleWarnings } = await planningApi.updateRecurrence(
           editingRule.id,
           {
-            description: description.trim(),
             ...(canEditStructural
               ? {
                   entryKind,
@@ -531,7 +521,6 @@ export function RecurrenceRuleDrawer({
         const { warnings: ruleWarnings } = await planningApi.createRecurrence(
           context.id,
           {
-            description: description.trim(),
             entryKind,
             accountNature,
             defaultAmountMinor: isIndexedExpense
@@ -598,7 +587,16 @@ export function RecurrenceRuleDrawer({
       open={open}
       onClose={onClose}
       title={editingRule ? "Editar regra recorrente" : "Nova recorrência"}
-      subtitle={`${context.name} (${currencyCode})`}
+      subtitle={(() => {
+        if (!editingRule) return `${context.name} (${currencyCode})`;
+        const header = formatRecurrenceDisplayHeader(
+          editingRule,
+          mergedCategories,
+        );
+        return header.isAutoDerived
+          ? `${context.name} (${currencyCode})`
+          : `${context.name} (${currencyCode}) · ${header.title}`;
+      })()}
       widthClass="w-full sm:w-[500px]"
       footer={
         <div className="flex w-full flex-wrap items-center justify-between gap-2">
@@ -717,28 +715,6 @@ export function RecurrenceRuleDrawer({
             </div>
           )}
 
-          <div>
-            <label
-              htmlFor="rec-desc"
-              className="block text-[13px] font-medium text-[var(--text-primary)] mb-1"
-            >
-              Descrição <span className="text-[var(--semantic-expense)]">*</span>
-            </label>
-            <input
-              id="rec-desc"
-              type="text"
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Ex.: Aluguel Residencial, Energia Elétrica, Salário"
-              className="ledger-input"
-            />
-            {fieldErrors.description && (
-              <p className="mt-1 text-[12px] text-[var(--semantic-expense)]">
-                {fieldErrors.description}
-              </p>
-            )}
-          </div>
-
           {entryKind === "EXPENSE" && (
             <IndexedExpenseConfigFields
               contextId={context.id}
@@ -816,33 +792,76 @@ export function RecurrenceRuleDrawer({
             {ACCOUNT_NATURE_OPTIONS.find((o) => o.value === accountNature)?.hint}
           </p>
 
-          <CategorySubcategorySelector
-            contextId={context.id}
-            contextName={context.name}
-            nature={entryKind === "INCOME" ? "INCOME" : "EXPENSE"}
-            categories={mergedCategories}
-            categoryId={categoryId}
-            subcategoryId={subcategoryId}
-            onChangeCategoryId={(nextId) => {
-              setCategoryId(nextId);
-              setSubcategoryId("");
-            }}
-            onChangeSubcategoryId={setSubcategoryId}
-            onCategoryCreated={registerCreatedRecCategory}
-            categorySelectId="rec-cat"
-            subcategorySelectId="rec-subcat"
-            categoryLabel="Categoria"
-            subcategoryLabel="Subcategoria (opcional)"
-            emptySubcategoryOptionLabel="Nenhuma"
-            emptyCategoryOptionLabel={
-              entryKind === "PLANNED_RESERVE"
-                ? "Sem categoria (opcional)"
-                : undefined
-            }
-            required={entryKind !== "PLANNED_RESERVE"}
-            hideCreateButtons={entryKind === "PLANNED_RESERVE"}
-            categoryError={fieldErrors.categoryId}
-          />
+          <div className="space-y-1.5">
+            <CategorySubcategorySelector
+              contextId={context.id}
+              contextName={context.name}
+              nature={entryKind === "INCOME" ? "INCOME" : "EXPENSE"}
+              categories={mergedCategories}
+              categoryId={categoryId}
+              subcategoryId={subcategoryId}
+              onChangeCategoryId={(nextId) => {
+                setCategoryId(nextId);
+                setSubcategoryId("");
+              }}
+              onChangeSubcategoryId={setSubcategoryId}
+              onCategoryCreated={registerCreatedRecCategory}
+              categorySelectId="rec-cat"
+              subcategorySelectId="rec-subcat"
+              categoryLabel="Categoria"
+              subcategoryLabel="Subcategoria (opcional)"
+              categoryHelpId="entry.categoryAsTitle"
+              emptySubcategoryOptionLabel="Nenhuma"
+              emptyCategoryOptionLabel={
+                entryKind === "PLANNED_RESERVE"
+                  ? "Sem categoria (opcional)"
+                  : undefined
+              }
+              required={entryKind !== "PLANNED_RESERVE"}
+              hideCreateButtons={entryKind === "PLANNED_RESERVE"}
+              categoryError={fieldErrors.categoryId}
+            />
+            {(() => {
+              const editingHeader = editingRule
+                ? formatRecurrenceDisplayHeader(editingRule, mergedCategories)
+                : null;
+              if (
+                editingRule &&
+                editingHeader &&
+                !editingHeader.isAutoDerived
+              ) {
+                return (
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Identificação histórica preservada:{" "}
+                    <strong className="text-[var(--text-secondary)]">
+                      {editingHeader.title}
+                    </strong>
+                  </p>
+                );
+              }
+              if (!categoryId && entryKind !== "PLANNED_RESERVE") return null;
+              const cat = categoryId
+                ? mergedCategories.find((c) => c.id === categoryId)
+                : undefined;
+              const sub =
+                categoryId && subcategoryId
+                  ? mergedCategories.find((c) => c.id === subcategoryId)
+                  : undefined;
+              const derivedLabel = categoryId
+                ? sub
+                  ? `${cat?.name ?? "Categoria"} · ${sub.name}`
+                  : (cat?.name ?? "Categoria")
+                : "Reserva planejada";
+              return (
+                <p className="text-[11px] text-[var(--text-muted)]">
+                  Identificação na série:{" "}
+                  <strong className="text-[var(--text-secondary)]">
+                    {derivedLabel}
+                  </strong>
+                </p>
+              );
+            })()}
+          </div>
 
           <div>
             <LabelWithHelp

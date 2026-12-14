@@ -296,7 +296,7 @@ export type ListRecurrencesQuery = z.infer<typeof ListRecurrencesQuerySchema>;
 
 export const CreateRecurrenceRequestSchema = z
   .object({
-    description: z.string().trim().min(1).max(200),
+    description: z.string().trim().max(200).nullable().optional(),
     entryKind: RecurrenceEntryKindSchema,
     accountNature: AccountNatureSchema,
     defaultAmountMinor: NonNegativeAmountMinorSchema.optional(),
@@ -320,6 +320,7 @@ export const CreateRecurrenceRequestSchema = z
     categoryId: UuidSchema.nullable().optional(),
     subcategoryId: UuidSchema.nullable().optional(),
     costCenterId: UuidSchema.nullable().optional(),
+    reserveId: UuidSchema.nullable().optional(),
     notes: z.string().trim().max(1000).nullable().optional(),
     generateForActiveCycles: z.boolean().optional().default(true),
   })
@@ -389,7 +390,7 @@ export type CreateRecurrenceRequest = z.infer<
 
 export const UpdateRecurrenceRequestSchema = z
   .object({
-    description: z.string().trim().min(1).max(200).optional(),
+    description: z.string().trim().max(200).nullable().optional(),
     entryKind: RecurrenceEntryKindSchema.optional(),
     accountNature: AccountNatureSchema.optional(),
     defaultAmountMinor: NonNegativeAmountMinorSchema.optional(),
@@ -408,6 +409,7 @@ export const UpdateRecurrenceRequestSchema = z
     categoryId: UuidSchema.optional(),
     subcategoryId: UuidSchema.nullable().optional(),
     costCenterId: UuidSchema.nullable().optional(),
+    reserveId: UuidSchema.nullable().optional(),
     shortMonthPolicy: ShortMonthPolicySchema.optional(),
     weekendPolicy: WeekendPolicySchema.optional(),
     endDate: CivilDateSchema.nullable().optional(),
@@ -477,7 +479,7 @@ export type GenerateOccurrencesResponse = z.infer<
 export const EditOccurrenceInScopeRequestSchema = z.object({
   scope: OccurrenceEditScopeSchema,
   overwriteFutureManualOverrides: z.boolean().optional().default(false),
-  description: z.string().trim().min(1).max(200).optional(),
+  description: z.string().trim().max(200).nullable().optional(),
   plannedAmountMinor: NonNegativeAmountMinorSchema.optional(),
   amountMode: AmountModeSchema.optional(),
   indexation: ExpenseIndexationInputSchema.nullable().optional(),

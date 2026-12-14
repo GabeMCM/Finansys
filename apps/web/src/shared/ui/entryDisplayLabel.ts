@@ -60,3 +60,55 @@ export function formatEntryDisplayHeader(
     isAutoDerived: false,
   };
 }
+
+export function formatRecurrenceDisplayHeader(
+  rule: {
+    description?: string | null;
+    categoryId?: string | null;
+    subcategoryId?: string | null;
+    entryKind?: string;
+    isDescriptionAutoDerived?: boolean;
+  },
+  categories: readonly Pick<CategoryDto, "id" | "name">[],
+): EntryDisplayHeader {
+  const catName = rule.categoryId
+    ? categories.find((c) => c.id === rule.categoryId)?.name ?? null
+    : null;
+  const subName = rule.subcategoryId
+    ? categories.find((c) => c.id === rule.subcategoryId)?.name ?? null
+    : null;
+  const fullLabel = catName
+    ? subName
+      ? `${catName} · ${subName}`
+      : catName
+    : rule.entryKind === "PLANNED_RESERVE"
+    ? "Reserva planejada"
+    : null;
+
+  const rawDesc = (rule.description ?? "").trim();
+  const normalizedDesc = rawDesc.toLowerCase();
+  const matchesDerived =
+    !rawDesc ||
+    Boolean(fullLabel && normalizedDesc === fullLabel.toLowerCase()) ||
+    Boolean(catName && normalizedDesc === catName.toLowerCase()) ||
+    (rule.entryKind === "PLANNED_RESERVE" &&
+      normalizedDesc === "reserva planejada");
+  const isAutoDerived = Boolean(rule.isDescriptionAutoDerived) || matchesDerived;
+
+  if (isAutoDerived) {
+    const resolvedTitle = fullLabel ?? (rawDesc || "Recorrência");
+    return {
+      title: resolvedTitle,
+      secondaryCategoryLabel: null,
+      categoryLabel: resolvedTitle,
+      isAutoDerived: true,
+    };
+  }
+
+  return {
+    title: rawDesc,
+    secondaryCategoryLabel: fullLabel,
+    categoryLabel: fullLabel ?? rawDesc,
+    isAutoDerived: false,
+  };
+}

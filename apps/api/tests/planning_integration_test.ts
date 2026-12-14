@@ -1842,6 +1842,348 @@ Deno.test({
           assertExists(cyc2027Id);
         },
       );
+
+      await t.step(
+        "TASK-013: Criação e edição de recorrência sem description deriva Categoria · Subcategoria e mantém sincronizado",
+        async () => {
+          const catMoradia = await callApi(
+            app,
+            `/api/v1/contexts/${alfaContextId}/categories`,
+            {
+              method: "POST",
+              token: anaToken,
+              orgId: alfaOrgId,
+              body: {
+                name: "Moradia Auto",
+                nature: "EXPENSE",
+                dreClassification: "OPERATIONAL_FIXED",
+              },
+            },
+          );
+          assertEquals(catMoradia.status, 201);
+          const moradiaId = (catMoradia.json.data as Record<string, string>).id;
+
+          const subAluguel = await callApi(
+            app,
+            `/api/v1/contexts/${alfaContextId}/categories`,
+            {
+              method: "POST",
+              token: anaToken,
+              orgId: alfaOrgId,
+              body: {
+                name: "Aluguel Auto",
+                nature: "EXPENSE",
+                parentId: moradiaId,
+              },
+            },
+          );
+          assertEquals(subAluguel.status, 201);
+          const aluguelId = (subAluguel.json.data as Record<string, string>).id;
+
+          const catTransp = await callApi(
+            app,
+            `/api/v1/contexts/${alfaContextId}/categories`,
+            {
+              method: "POST",
+              token: anaToken,
+              orgId: alfaOrgId,
+              body: {
+                name: "Transporte Auto",
+                nature: "EXPENSE",
+                dreClassification: "OPERATIONAL_VARIABLE",
+              },
+            },
+          );
+          assertEquals(catTransp.status, 201);
+          const transpId = (catTransp.json.data as Record<string, string>).id;
+
+          // Create recurrence without description
+          const recNoDesc = await callApi(
+            app,
+            `/api/v1/contexts/${alfaContextId}/recurrences`,
+            {
+              method: "POST",
+              token: anaToken,
+              orgId: alfaOrgId,
+              body: {
+                entryKind: "EXPENSE",
+                accountNature: "FIXED_CONTRACT",
+                defaultAmountMinor: 180_000,
+                currencyCode: "BRL",
+                frequency: "MONTHLY",
+                nominalDay: 10,
+                startDate: "2028-01-10",
+                categoryId: moradiaId,
+                subcategoryId: aluguelId,
+              },
+            },
+          );
+          assertEquals(recNoDesc.status, 201);
+          const createdRule = recNoDesc.json.data as Record<string, unknown>;
+          assertEquals(createdRule.description, "Moradia Auto · Aluguel Auto");
+
+          const detailBefore = await callApi(
+            app,
+            `/api/v1/recurrences/${createdRule.id}`,
+            { token: anaToken, orgId: alfaOrgId },
+          );
+          assertEquals(detailBefore.status, 200);
+          const occsBefore = (detailBefore.json.data as {
+            occurrences: Array<Record<string, unknown>>;
+          }).occurrences;
+          assert(occsBefore.length > 0);
+          assertEquals(
+            occsBefore[0].description,
+            "Moradia Auto · Aluguel Auto",
+          );
+          assertEquals(occsBefore[0].isDescriptionAutoDerived, true);
+
+          // Update category without sending description -> stays synchronized
+          const updRule = await callApi(
+            app,
+            `/api/v1/recurrences/${createdRule.id}`,
+            {
+              method: "PATCH",
+              token: anaToken,
+              orgId: alfaOrgId,
+              body: {
+                categoryId: transpId,
+                subcategoryId: null,
+              },
+            },
+          );
+          assertEquals(updRule.status, 200);
+          const updatedRuleDto = (updRule.json.data as {
+            rule: Record<string, unknown>;
+          }).rule;
+          assertEquals(updatedRuleDto.description, "Transporte Auto");
+
+          const detailAfter = await callApi(
+            app,
+            `/api/v1/recurrences/${createdRule.id}`,
+            { token: anaToken, orgId: alfaOrgId },
+          );
+          const occsAfter = (detailAfter.json.data as {
+            occurrences: Array<Record<string, unknown>>;
+          }).occurrences;
+          assertEquals(occsAfter[0].description, "Transporte Auto");
+          assertEquals(occsAfter[0].isDescriptionAutoDerived, true);
+
+          // PLANNED_RESERVE without description or categoryId -> "Reserva planejada"
+          const plannedReserveDefault = await callApi(
+            app,
+            `/api/v1/contexts/${alfaContextId}/recurrences`,
+            {
+              method: "POST",
+              token: anaToken,
+              orgId: alfaOrgId,
+              body: {
+                entryKind: "PLANNED_RESERVE",
+                accountNature: "FIXED_CONTRACT",
+                defaultAmountMinor: 50_000,
+                currencyCode: "BRL",
+                frequency: "MONTHLY",
+                nominalDay: 5,
+                startDate: "2028-01-05",
+              },
+            },
+          );
+          assertEquals(plannedReserveDefault.status, 201);
+          assertEquals(
+            (plannedReserveDefault.json.data as Record<string, unknown>)
+              .description,
+            "Reserva planejada",
+          );
+
+          // PLANNED_RESERVE with reserveId -> "Reserva planejada: <Nome>"
+          const resCreate = await callApi(
+            app,
+            `/api/v1/contexts/${alfaContextId}/reserves`,
+            {
+              method: "POST",
+              token: anaToken,
+              orgId: alfaOrgId,
+              body: {
+                name: "Fundo Férias",
+                reserveKind: "SPECIFIC_PURPOSE",
+                currencyCode: "BRL",
+              },
+            },
+          );
+          assertEquals(resCreate.status, 201);
+          const reserveId = (resCreate.json.data as Record<string, string>).id;
+
+          const plannedReserveNamed = await callApi(
+            app,
+            `/api/v1/contexts/${alfaContextId}/recurrences`,
+            {
+              method: "POST",
+              token: anaToken,
+              orgId: alfaOrgId,
+              body: {
+                entryKind: "PLANNED_RESERVE",
+                accountNature: "FIXED_CONTRACT",
+                defaultAmountMinor: 75_000,
+                currencyCode: "BRL",
+                frequency: "MONTHLY",
+                nominalDay: 5,
+                startDate: "2028-01-05",
+                reserveId,
+              },
+            },
+          );
+          assertEquals(plannedReserveNamed.status, 201);
+          assertEquals(
+            (plannedReserveNamed.json.data as Record<string, unknown>)
+              .description,
+            "Reserva planejada: Fundo Férias",
+          );
+
+          // ALTO-01: Historical custom description must be preserved on category reclassification
+          const customRec = await callApi(
+            app,
+            `/api/v1/contexts/${alfaContextId}/recurrences`,
+            {
+              method: "POST",
+              token: anaToken,
+              orgId: alfaOrgId,
+              body: {
+                description: "Aluguel Histórico Apto 302",
+                entryKind: "EXPENSE",
+                accountNature: "FIXED_CONTRACT",
+                defaultAmountMinor: 220_000,
+                currencyCode: "BRL",
+                frequency: "MONTHLY",
+                nominalDay: 12,
+                startDate: "2028-01-12",
+                categoryId: moradiaId,
+                subcategoryId: aluguelId,
+              },
+            },
+          );
+          assertEquals(customRec.status, 201);
+          const customRuleId = (customRec.json.data as Record<string, string>)
+            .id;
+
+          const customPatchRule = await callApi(
+            app,
+            `/api/v1/recurrences/${customRuleId}`,
+            {
+              method: "PATCH",
+              token: anaToken,
+              orgId: alfaOrgId,
+              body: {
+                categoryId: transpId,
+                subcategoryId: null,
+              },
+            },
+          );
+          assertEquals(customPatchRule.status, 200);
+          assertEquals(
+            (customPatchRule.json.data as { rule: Record<string, unknown> })
+              .rule.description,
+            "Aluguel Histórico Apto 302",
+          );
+
+          const customDetail = await callApi(
+            app,
+            `/api/v1/recurrences/${customRuleId}`,
+            { token: anaToken, orgId: alfaOrgId },
+          );
+          const customOccs = (customDetail.json.data as {
+            occurrences: Array<Record<string, unknown>>;
+          }).occurrences;
+          assert(customOccs.length > 0);
+          assertEquals(customOccs[0].description, "Aluguel Histórico Apto 302");
+          assertEquals(customOccs[0].isDescriptionAutoDerived, false);
+
+          const customScopeEdit = await callApi(
+            app,
+            `/api/v1/recurrences/occurrences/${customOccs[0].id}`,
+            {
+              method: "PATCH",
+              token: anaToken,
+              orgId: alfaOrgId,
+              body: {
+                scope: "THIS_AND_FUTURE",
+                categoryId: moradiaId,
+                subcategoryId: aluguelId,
+              },
+            },
+          );
+          assertEquals(customScopeEdit.status, 200);
+          const scopeData = customScopeEdit.json.data as {
+            entry: Record<string, unknown>;
+            updatedRule: Record<string, unknown>;
+          };
+          assertEquals(
+            scopeData.updatedRule.description,
+            "Aluguel Histórico Apto 302",
+          );
+          assertEquals(
+            scopeData.entry.description,
+            "Aluguel Histórico Apto 302",
+          );
+          assertEquals(scopeData.entry.isDescriptionAutoDerived, false);
+
+          // MÉDIO-01: reserveId validation on EXPENSE and cross-tenant/non-existent reserveId
+          const expenseWithReserve = await callApi(
+            app,
+            `/api/v1/contexts/${alfaContextId}/recurrences`,
+            {
+              method: "POST",
+              token: anaToken,
+              orgId: alfaOrgId,
+              body: {
+                entryKind: "EXPENSE",
+                accountNature: "FIXED_CONTRACT",
+                defaultAmountMinor: 10_000,
+                currencyCode: "BRL",
+                frequency: "MONTHLY",
+                nominalDay: 10,
+                startDate: "2028-01-10",
+                categoryId: moradiaId,
+                reserveId,
+              },
+            },
+          );
+          assertEquals(expenseWithReserve.status, 422);
+          assertEquals(
+            (expenseWithReserve.json.error as Record<string, unknown>).code,
+            "BUSINESS_RULE_VIOLATION",
+          );
+
+          const missingReserveId = "01937b50-9999-7000-8000-000000009999";
+          const reserveNotFound = await callApi(
+            app,
+            `/api/v1/contexts/${alfaContextId}/recurrences`,
+            {
+              method: "POST",
+              token: anaToken,
+              orgId: alfaOrgId,
+              body: {
+                entryKind: "PLANNED_RESERVE",
+                accountNature: "FIXED_CONTRACT",
+                defaultAmountMinor: 10_000,
+                currencyCode: "BRL",
+                frequency: "MONTHLY",
+                nominalDay: 10,
+                startDate: "2028-01-10",
+                reserveId: missingReserveId,
+              },
+            },
+          );
+          assertEquals(reserveNotFound.status, 404);
+          const anomRows = await adminDb!.sql`
+            SELECT action, entity_id
+            FROM audit_logs
+            WHERE organization_id = ${alfaOrgId}
+              AND action = 'ANOMALOUS_RESOURCE_ACCESS'
+              AND entity_id = ${missingReserveId}
+          `;
+          assertEquals(anomRows.length, 1);
+        },
+      );
     } finally {
       await appDb?.close();
       await adminDb?.close();
