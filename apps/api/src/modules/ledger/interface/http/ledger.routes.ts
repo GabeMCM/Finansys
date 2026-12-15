@@ -8,6 +8,7 @@ import {
   CreateEntryRequestSchema,
   CreatePaymentMethodRequestSchema,
   CreateTransferRequestSchema,
+  EntryClassificationPrefillQuerySchema,
   ListAccountsQuerySchema,
   ListEntriesQuerySchema,
   ListPaymentMethodsQuerySchema,
@@ -218,6 +219,22 @@ export function createLedgerRoutes(
   });
 
   // Entries
+  router.get(
+    "/contexts/:contextId/entries/classification-prefill",
+    async (c) => {
+      const auth = requireAuth(c);
+      const contextId = parseUuidParam(c, "contextId");
+      const query = parseQuery(c, EntryClassificationPrefillQuerySchema);
+      const res = await ledgerService.getClassificationPrefill(
+        auth.organizationId,
+        auth.userId,
+        contextId,
+        query,
+      );
+      return jsonSuccess(c, res);
+    },
+  );
+
   router.get("/contexts/:contextId/entries", async (c) => {
     const auth = requireAuth(c);
     const contextId = parseUuidParam(c, "contextId");

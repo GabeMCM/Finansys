@@ -7,9 +7,12 @@ import {
   ChevronRight,
   CreditCard,
   Landmark,
+  Lock,
   Paperclip,
   PiggyBank,
+  RotateCcw,
   ShieldCheck,
+  Sparkles,
 } from "lucide-react";
 import type {
   AmountMode,
@@ -29,6 +32,7 @@ import { useFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.ts
 import { useToast } from "@/app/providers/ToastProvider.tsx";
 import { useRouter } from "@/app/router.tsx";
 import {
+  type ClassificationPrefillResponse,
   costCentersApi,
   currencyApi,
   type FinancialEntryViewDto,
@@ -64,9 +68,36 @@ import {
   useMergedInlineAccounts,
 } from "@/shared/ui/InlineAccountCreateModal.tsx";
 import { PaymentMethodSelector } from "@/shared/ui/PaymentMethodSelector.tsx";
+import { SafeDeleteConfirmModal } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
+import { EditEntryModal } from "@/features/ledger/EditEntryModal.tsx";
+import { ReasonActionModal, SettleEntryModal } from "@/features/ledger/EntryActionModals.tsx";
+import { EntryDetailDrawer } from "@/features/ledger/EntryDetailDrawer.tsx";
 import { IndexedExpenseConfigFields } from "@/features/planning/IndexedExpenseConfigFields.tsx";
 
 type DrawerTab = "EXPENSE" | "INCOME" | "TRANSFER";
+
+function formatYearMonthBR(monthKey: string): string {
+  const m = /^(\d{4})-(\d{2})$/.exec(monthKey);
+  if (!m) return monthKey;
+  return `${m[2]}/${m[1]}`;
+}
+
+function formatBpsForInput(percentageBps: number): string {
+  return (percentageBps / 100).toFixed(2).replace(".", ",");
+}
+
+function isValidClassificationPrefillResponse(
+  value: unknown,
+): value is ClassificationPrefillResponse {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return false;
+  }
+  const rec = value as Record<string, unknown>;
+  return (
+    typeof rec.state === "string" &&
+    Array.isArray(rec.openPendingCandidates)
+  );
+}
 
 function monthRangeFromCivilDate(
   civilDate: string,
@@ -175,7 +206,7 @@ export function QuickEntryDrawer() {
   const [selectedReserveId, setSelectedReserveId] = useState("");
   const [reserveUseMinor, setReserveUseMinor] = useState<number | null>(null);
 
-  // Integração TASK-012: Baixa automática em previsão em aberto vs Lançamento extra
+  // Integração TASK-012 & TASK-014: Auto-preenchimento por classificação + baixa automática vs extra
   const [rawPendingMatches, setRawPendingMatches] = useState<
     FinancialEntryViewDto[]
   >([]);
@@ -186,6 +217,30 @@ export function QuickEntryDrawer() {
   const [unplannedExtraWithoutMatch, setUnplannedExtraWithoutMatch] =
     useState(false);
   const manualMatchPickRef = useRef(false);
+  const [classificationPrefill, setClassificationPrefill] =
+    useState<ClassificationPrefillResponse | null>(null);
+  const [loadingPrefill, setLoadingPrefill] = useState(false);
+  const [prefillRefreshNonce, setPrefillRefreshNonce] = useState(0);
+  const [linkedDueDate, setLinkedDueDate] = useState<string | null>(null);
+  const [baselineSuggestedAmountMinor, setBaselineSuggestedAmountMinor] =
+    useState<number | null>(null);
+  const [baselineAmountLabel, setBaselineAmountLabel] = useState<
+    "previsto" | "sugerido"
+  >("previsto");
+
+  // Modais/drawers inline acionáveis diretamente do banner de duplicidade (TASK-014)
+  const [inlineEditEntry, setInlineEditEntry] =
+    useState<FinancialEntryViewDto | null>(null);
+  const [inlineDetailEntry, setInlineDetailEntry] =
+    useState<FinancialEntryViewDto | null>(null);
+  const [inlineSettleEntry, setInlineSettleEntry] =
+    useState<FinancialEntryViewDto | null>(null);
+  const [inlineReverseEntry, setInlineReverseEntry] =
+    useState<FinancialEntryViewDto | null>(null);
+  const [inlineCancelEntry, setInlineCancelEntry] =
+    useState<FinancialEntryViewDto | null>(null);
+  const [inlineDeleteEntry, setInlineDeleteEntry] =
+    useState<FinancialEntryViewDto | null>(null);
 
   // Campos de Transferência
   const [sourceAccountId, setSourceAccountId] = useState("");
@@ -206,12 +261,47 @@ export function QuickEntryDrawer() {
 
   const wasOpenRef = useRef(false);
   const lastPrefillKeyRef = useRef<string | null>(null);
+  const prefillRequestSeqRef = useRef(0);
+  const appliedPrefillClassKeyRef = useRef<string | null>(null);
+  const amountOriginRef = useRef<"EMPTY" | "MANUAL" | "AUTO_FILLED">("EMPTY");
+  const autoFilledModeRef = useRef(false);
+  const manualActionDateRef = useRef(false);
+  const manualNotesRef = useRef(false);
+  const manualCostCenterRef = useRef(false);
+  const lastAppliedActionDateDueRef = useRef<string | null>(null);
+  const pinnedOpenPrefillRef = useRef<{
+    accountId: boolean;
+    paymentMethodId: boolean;
+    amount: boolean;
+  }>({ accountId: false, paymentMethodId: false, amount: false });
 
   // Inicializa estado somente na abertura (sem descartar campos se refreshWorkspace rodar com o drawer aberto)
   useEffect(() => {
     if (!quickEntryOpen) {
       wasOpenRef.current = false;
       lastPrefillKeyRef.current = null;
+      appliedPrefillClassKeyRef.current = null;
+      amountOriginRef.current = "EMPTY";
+      autoFilledModeRef.current = false;
+      manualActionDateRef.current = false;
+      manualNotesRef.current = false;
+      manualCostCenterRef.current = false;
+      lastAppliedActionDateDueRef.current = null;
+      pinnedOpenPrefillRef.current = {
+        accountId: false,
+        paymentMethodId: false,
+        amount: false,
+      };
+      setClassificationPrefill(null);
+      setLoadingPrefill(false);
+      setLinkedDueDate(null);
+      setBaselineSuggestedAmountMinor(null);
+      setInlineEditEntry(null);
+      setInlineDetailEntry(null);
+      setInlineSettleEntry(null);
+      setInlineReverseEntry(null);
+      setInlineCancelEntry(null);
+      setInlineDeleteEntry(null);
       return;
     }
 
@@ -236,6 +326,34 @@ export function QuickEntryDrawer() {
 
     wasOpenRef.current = true;
     lastPrefillKeyRef.current = prefillKey;
+    appliedPrefillClassKeyRef.current = null;
+    pinnedOpenPrefillRef.current = {
+      accountId: Boolean(quickEntryPrefill?.accountId),
+      paymentMethodId: Boolean(quickEntryPrefill?.paymentMethodId),
+      amount:
+        quickEntryPrefill?.amountMinor !== undefined &&
+        quickEntryPrefill?.amountMinor !== null,
+    };
+    amountOriginRef.current =
+      quickEntryPrefill?.amountMinor !== undefined &&
+      quickEntryPrefill?.amountMinor !== null
+        ? "MANUAL"
+        : "EMPTY";
+    autoFilledModeRef.current = false;
+    manualActionDateRef.current = false;
+    manualNotesRef.current = false;
+    manualCostCenterRef.current = false;
+    lastAppliedActionDateDueRef.current = null;
+    setClassificationPrefill(null);
+    setLoadingPrefill(false);
+    setLinkedDueDate(null);
+    setBaselineSuggestedAmountMinor(null);
+    setInlineEditEntry(null);
+    setInlineDetailEntry(null);
+    setInlineSettleEntry(null);
+    setInlineReverseEntry(null);
+    setInlineCancelEntry(null);
+    setInlineDeleteEntry(null);
 
     const prefillAccount = quickEntryPrefill?.accountId
       ? allOrgAccounts.find((a) => a.id === quickEntryPrefill.accountId)
@@ -363,7 +481,7 @@ export function QuickEntryDrawer() {
   }, [quickEntryOpen, targetContextId]);
 
   useEffect(() => {
-    if (!quickEntryOpen || !showMoreOptions || !targetContextId) {
+    if (!quickEntryOpen || !targetContextId || tab === "TRANSFER") {
       return;
     }
     let active = true;
@@ -380,7 +498,7 @@ export function QuickEntryDrawer() {
     return () => {
       active = false;
     };
-  }, [quickEntryOpen, showMoreOptions, targetContextId]);
+  }, [quickEntryOpen, targetContextId, tab]);
 
   const effectiveCompetenceYear = Number(
     (competenceDate || actionDate).slice(0, 4),
@@ -396,6 +514,18 @@ export function QuickEntryDrawer() {
     : false;
   const canCreateAccount = targetContextId
     ? hasPermission(targetContextId, "account:write")
+    : false;
+  const canUpdateEntry = targetContextId
+    ? hasPermission(targetContextId, "entry:update")
+    : false;
+  const canSettleEntry = targetContextId
+    ? hasPermission(targetContextId, "entry:settle")
+    : false;
+  const canReverseEntry = targetContextId
+    ? hasPermission(targetContextId, "entry:reverse")
+    : false;
+  const canCancelEntry = targetContextId
+    ? hasPermission(targetContextId, "entry:cancel")
     : false;
 
   useEffect(() => {
@@ -635,43 +765,309 @@ export function QuickEntryDrawer() {
     [effectiveCompetenceRefDate],
   );
 
-  // Consulta previsões em aberto compatíveis na categoria e mês de referência (TASK-012)
+  const latestContextAccountsRef = useRef(contextAccounts);
+  latestContextAccountsRef.current = contextAccounts;
+  const latestAccountIdRef = useRef(accountId);
+  latestAccountIdRef.current = accountId;
+  const latestSettledNowRef = useRef(settledNow);
+  latestSettledNowRef.current = settledNow;
+  const latestActionDateRef = useRef(actionDate);
+  latestActionDateRef.current = actionDate;
+  const latestTimezoneRef = useRef(effectiveContext?.timezone);
+  latestTimezoneRef.current = effectiveContext?.timezone;
+
+  // Consulta unificada de auto-preenchimento por Categoria/Subcategoria e unicidade mensal (TASK-014)
   useEffect(() => {
     if (
       !quickEntryOpen ||
       tab === "TRANSFER" ||
-      !settledNow ||
-      isIndexedExpense ||
       !targetContextId ||
       !categoryId ||
       !matchMonthRange
     ) {
+      setClassificationPrefill(null);
       setRawPendingMatches([]);
+      setLoadingPrefill(false);
+      setLinkedDueDate(null);
+      setBaselineSuggestedAmountMinor(null);
       return;
     }
 
     let active = true;
+    const reqSeq = ++prefillRequestSeqRef.current;
+    const monthKey = matchMonthRange.monthKey;
+    const refreshKey = `${targetContextId}|${tab}|${categoryId}|${subcategoryId || "GERAL"}|${monthKey}#${prefillRefreshNonce}`;
+
     manualMatchPickRef.current = false;
     setMatchAction("MATCH");
     setPartialSettlementChoice("PARTIAL");
     setUnplannedExtraWithoutMatch(false);
+    setLoadingPrefill(true);
 
-    ledgerApi
-      .listEntries(targetContextId, {
-        entryKind: tab,
+    async function loadPrefill(): Promise<ClassificationPrefillResponse> {
+      try {
+        const res = await ledgerApi.getClassificationPrefill(targetContextId, {
+          entryKind: tab as EntryKind,
+          categoryId,
+          subcategoryId: subcategoryId || null,
+          competenceMonth: monthKey,
+        });
+        if (isValidClassificationPrefillResponse(res?.data)) {
+          return res.data;
+        }
+      } catch {
+        // Fallback compatível caso ambiente/mock ainda sirva apenas /entries
+      }
+
+      const fallbackRes = await ledgerApi.listEntries(targetContextId, {
+        entryKind: tab as EntryKind,
         categoryId,
         dateField: "competence",
-        from: matchMonthRange.from,
-        to: matchMonthRange.to,
+        from: matchMonthRange!.from,
+        to: matchMonthRange!.to,
         status: "PLANNED,PENDING,PARTIALLY_SETTLED,OVERDUE",
         pageSize: 20,
-      })
-      .then((res) => {
-        if (!active) return;
-        setRawPendingMatches(Array.isArray(res?.data) ? res.data : []);
+      });
+      const fallbackList = Array.isArray(fallbackRes?.data)
+        ? fallbackRes.data
+        : [];
+      const matchingSub = subcategoryId
+        ? fallbackList.filter((entry) => entry.subcategoryId === subcategoryId)
+        : fallbackList.filter((entry) => !entry.subcategoryId);
+      if (matchingSub.length > 0) {
+        return {
+          state: "OPEN_FORECAST",
+          competenceMonth: monthKey,
+          openPendingEntry: matchingSub[0],
+          openPendingCandidates: matchingSub,
+          existingActiveEntry: null,
+          suggestion: null,
+        };
+      }
+      return {
+        state: "NONE",
+        competenceMonth: monthKey,
+        openPendingEntry: null,
+        openPendingCandidates: [],
+        existingActiveEntry: null,
+        suggestion: null,
+      };
+    }
+
+    void loadPrefill()
+      .then((data) => {
+        if (!active || prefillRequestSeqRef.current !== reqSeq) return;
+        setClassificationPrefill(data);
+        setLoadingPrefill(false);
+
+        const openCandidates =
+          data.state === "OPEN_FORECAST"
+            ? data.openPendingCandidates.length > 0
+              ? data.openPendingCandidates
+              : data.openPendingEntry
+              ? [data.openPendingEntry]
+              : []
+            : [];
+        setRawPendingMatches(openCandidates);
+
+        const nextLinkedDue =
+          data.state === "OPEN_FORECAST"
+            ? (data.openPendingEntry ?? openCandidates[0] ?? null)?.dueDate ?? null
+            : data.state === "RECURRENCE_SUGGESTION" ||
+                data.state === "HISTORY_SUGGESTION"
+            ? data.suggestion?.dueDate ?? null
+            : null;
+        setLinkedDueDate(nextLinkedDue);
+
+        const isNewClassification = appliedPrefillClassKeyRef.current !== refreshKey;
+        if (!isNewClassification) return;
+        appliedPrefillClassKeyRef.current = refreshKey;
+
+        const currentAccounts = latestContextAccountsRef.current;
+        const currentSettledNow = latestSettledNowRef.current;
+        const currentActionDate = latestActionDateRef.current;
+        const today = todayCivilDate(latestTimezoneRef.current);
+
+        if (data.state === "NONE" || data.state === "SUBCATEGORY_OCCUPIED") {
+          setBaselineSuggestedAmountMinor(null);
+          if (data.state === "NONE") {
+            if (amountOriginRef.current === "AUTO_FILLED") {
+              setAmountMinor(null);
+              amountOriginRef.current = "EMPTY";
+            }
+            if (autoFilledModeRef.current) {
+              setAmountMode("FIXED");
+              setPercentageText("");
+              setIndexedPreview(null);
+              setManualIndexedPayOverride(false);
+              autoFilledModeRef.current = false;
+            }
+            if (!manualActionDateRef.current && lastAppliedActionDateDueRef.current) {
+              setActionDate(today);
+              lastAppliedActionDateDueRef.current = null;
+            }
+          }
+          return;
+        }
+
+        if (data.state === "OPEN_FORECAST") {
+          const target = data.openPendingEntry ?? openCandidates[0] ?? null;
+          if (!target) {
+            setBaselineSuggestedAmountMinor(null);
+            return;
+          }
+          if (autoFilledModeRef.current) {
+            setAmountMode("FIXED");
+            setPercentageText("");
+            setIndexedPreview(null);
+            setManualIndexedPayOverride(false);
+            autoFilledModeRef.current = false;
+          }
+          const rem = getEntryRemainingMinor(target);
+          const suggestedMinor = rem > 0 ? rem : target.plannedAmountMinor;
+          setBaselineSuggestedAmountMinor(
+            suggestedMinor > 0 ? suggestedMinor : null,
+          );
+          setBaselineAmountLabel("previsto");
+
+          if (!pinnedOpenPrefillRef.current.amount && suggestedMinor > 0) {
+            setAmountMinor(suggestedMinor);
+            amountOriginRef.current = "AUTO_FILLED";
+          }
+          const matchedOpenAcc = target.expectedAccountId
+            ? currentAccounts.find((a) => a.id === target.expectedAccountId)
+            : undefined;
+          if (!pinnedOpenPrefillRef.current.accountId && matchedOpenAcc) {
+            setAccountId(matchedOpenAcc.id);
+            setCurrencyCode(matchedOpenAcc.currencyCode);
+          }
+          if (
+            !pinnedOpenPrefillRef.current.paymentMethodId &&
+            target.expectedPaymentMethodId &&
+            matchedOpenAcc &&
+            (!pinnedOpenPrefillRef.current.accountId ||
+              latestAccountIdRef.current === matchedOpenAcc.id)
+          ) {
+            setPaymentMethodId(target.expectedPaymentMethodId);
+          }
+          if (!manualCostCenterRef.current) {
+            setCostCenterId(target.costCenterId ?? "");
+          }
+          if (!manualNotesRef.current) {
+            setNotes(target.notes ?? "");
+          }
+          if (
+            target.competenceDate &&
+            target.competenceDate.slice(0, 7) === monthKey
+          ) {
+            setCompetenceDate(target.competenceDate);
+          }
+
+          // PD-04: Em "Sim, já paguei" preserva Hoje; em "Ainda vou pagar" preenche vencimento
+          if (currentSettledNow) {
+            if (
+              !manualActionDateRef.current &&
+              lastAppliedActionDateDueRef.current &&
+              currentActionDate === lastAppliedActionDateDueRef.current
+            ) {
+              setActionDate(today);
+              lastAppliedActionDateDueRef.current = null;
+            }
+          } else if (target.dueDate && !manualActionDateRef.current) {
+            setActionDate(target.dueDate);
+            lastAppliedActionDateDueRef.current = target.dueDate;
+          }
+          return;
+        }
+
+        if (
+          (data.state === "RECURRENCE_SUGGESTION" ||
+            data.state === "HISTORY_SUGGESTION") &&
+          data.suggestion
+        ) {
+          const sug = data.suggestion;
+          setBaselineSuggestedAmountMinor(
+            sug.suggestedAmountMinor > 0 ? sug.suggestedAmountMinor : null,
+          );
+          setBaselineAmountLabel("sugerido");
+
+          if (!pinnedOpenPrefillRef.current.amount) {
+            if (sug.suggestedAmountMinor > 0) {
+              setAmountMinor(sug.suggestedAmountMinor);
+              amountOriginRef.current = "AUTO_FILLED";
+            } else if (amountOriginRef.current === "AUTO_FILLED") {
+              setAmountMinor(null);
+              amountOriginRef.current = "EMPTY";
+            }
+          }
+          const matchedSugAcc = sug.expectedAccountId
+            ? currentAccounts.find((a) => a.id === sug.expectedAccountId)
+            : undefined;
+          if (!pinnedOpenPrefillRef.current.accountId && matchedSugAcc) {
+            setAccountId(matchedSugAcc.id);
+            setCurrencyCode(matchedSugAcc.currencyCode);
+          }
+          if (
+            !pinnedOpenPrefillRef.current.paymentMethodId &&
+            sug.expectedPaymentMethodId &&
+            matchedSugAcc &&
+            (!pinnedOpenPrefillRef.current.accountId ||
+              latestAccountIdRef.current === matchedSugAcc.id)
+          ) {
+            setPaymentMethodId(sug.expectedPaymentMethodId);
+          }
+          if (!manualCostCenterRef.current) {
+            setCostCenterId(sug.costCenterId ?? "");
+          }
+          if (!manualNotesRef.current) {
+            setNotes(sug.notes ?? "");
+          }
+
+          if (
+            tab === "EXPENSE" &&
+            sug.amountMode === "PERCENTAGE_OF_REVENUE" &&
+            sug.indexation
+          ) {
+            const idx = sug.indexation;
+            setAmountMode("PERCENTAGE_OF_REVENUE");
+            setPercentageText(formatBpsForInput(idx.percentageBps));
+            setIndexTargetType(idx.targetType);
+            setBaseEntryId(idx.baseEntryId ?? "");
+            setBaseRecurrenceRuleId(idx.baseRecurrenceRuleId ?? "");
+            setBaseCategoryId(idx.baseCategoryId ?? "");
+            setBaseSubcategoryId(idx.baseSubcategoryId ?? "");
+            setManualIndexedPayOverride(false);
+            autoFilledModeRef.current = true;
+          } else if (autoFilledModeRef.current) {
+            setAmountMode("FIXED");
+            setPercentageText("");
+            setIndexedPreview(null);
+            setManualIndexedPayOverride(false);
+            autoFilledModeRef.current = false;
+          }
+
+          if (currentSettledNow) {
+            if (
+              !manualActionDateRef.current &&
+              lastAppliedActionDateDueRef.current &&
+              currentActionDate === lastAppliedActionDateDueRef.current
+            ) {
+              setActionDate(today);
+              lastAppliedActionDateDueRef.current = null;
+            }
+          } else if (sug.dueDate && !manualActionDateRef.current) {
+            setActionDate(sug.dueDate);
+            lastAppliedActionDateDueRef.current = sug.dueDate;
+          }
+        }
       })
       .catch(() => {
-        if (active) setRawPendingMatches([]);
+        if (!active || prefillRequestSeqRef.current !== reqSeq) return;
+        setClassificationPrefill(null);
+        setRawPendingMatches([]);
+        setLoadingPrefill(false);
+        setLinkedDueDate(null);
+        setBaselineSuggestedAmountMinor(null);
       });
 
     return () => {
@@ -680,11 +1076,11 @@ export function QuickEntryDrawer() {
   }, [
     quickEntryOpen,
     tab,
-    settledNow,
-    isIndexedExpense,
     targetContextId,
     categoryId,
+    subcategoryId,
     matchMonthRange,
+    prefillRefreshNonce,
   ]);
 
   useEffect(() => {
@@ -796,16 +1192,51 @@ export function QuickEntryDrawer() {
     [sortedPendingMatches, selectedMatchId],
   );
 
+  const isSubcategoryOccupied =
+    tab !== "TRANSFER" &&
+    Boolean(subcategoryId) &&
+    classificationPrefill?.state === "SUBCATEGORY_OCCUPIED" &&
+    Boolean(classificationPrefill.existingActiveEntry);
+
+  const openForecastFallbackEntry =
+    classificationPrefill?.state === "OPEN_FORECAST"
+      ? classificationPrefill.openPendingEntry ??
+        classificationPrefill.openPendingCandidates[0] ??
+        null
+      : null;
+
+  const isSubcategoryOpenDuplicateUnpaid =
+    tab !== "TRANSFER" &&
+    Boolean(subcategoryId) &&
+    classificationPrefill?.state === "OPEN_FORECAST" &&
+    !settledNow &&
+    Boolean(openForecastFallbackEntry);
+
+  const occupiedBlockingEntry: FinancialEntryViewDto | null =
+    isSubcategoryOccupied
+      ? classificationPrefill?.existingActiveEntry ?? null
+      : isSubcategoryOpenDuplicateUnpaid
+      ? openForecastFallbackEntry
+      : null;
+
+  const isSubmissionBlockedByUniqueness =
+    isSubcategoryOccupied || isSubcategoryOpenDuplicateUnpaid;
+
+  const effectiveLinkedDueDate =
+    (settledNow ? selectedMatch?.dueDate : null) ?? linkedDueDate;
+
   const isMatchSelected =
     tab !== "TRANSFER" &&
     !isIndexedExpense &&
     settledNow &&
     sortedPendingMatches.length > 0 &&
-    matchAction === "MATCH" &&
+    (Boolean(subcategoryId) || matchAction === "MATCH") &&
     Boolean(selectedMatch);
 
+  // PD-02: "É um lançamento extra" é permitido apenas na subcategoria Geral (!subcategoryId)
   const effectiveIsUnplannedExtra =
     tab !== "TRANSFER" &&
+    !subcategoryId &&
     !isIndexedExpense &&
     settledNow &&
     ((sortedPendingMatches.length > 0 && matchAction === "EXTRA") ||
@@ -825,6 +1256,15 @@ export function QuickEntryDrawer() {
     e?.preventDefault();
     setFormError(null);
     setFieldErrors({});
+
+    if (tab !== "TRANSFER" && isSubmissionBlockedByUniqueness) {
+      setFormError(
+        isSubcategoryOccupied
+          ? "Esta subcategoria já possui um lançamento ativo neste mês. Edite o lançamento existente ou use a subcategoria Geral."
+          : "Já existe uma previsão em aberto para esta subcategoria neste mês. Selecione \"Sim, já paguei\" para dar baixa nela ou edite a previsão existente.",
+      );
+      return;
+    }
 
     if (!isIndexedExpense && (amountMinor === null || amountMinor <= 0)) {
       setFieldErrors({
@@ -1182,9 +1622,99 @@ export function QuickEntryDrawer() {
     }
   }
 
+  const hasInlineChildOverlay = Boolean(
+    inlineEditEntry ||
+      inlineDetailEntry ||
+      inlineSettleEntry ||
+      inlineReverseEntry ||
+      inlineCancelEntry ||
+      inlineDeleteEntry,
+  );
+
+  const amountAndFxBlock = (!isIndexedExpense || settledNow) && (
+    <div>
+      <div className="flex items-end gap-2">
+        <div className="flex-1">
+          <CurrencyInput
+            id="qe-amount"
+            label={
+              tab === "TRANSFER"
+                ? "Valor a transferir"
+                : isIndexedExpense
+                ? "Valor pago agora (ajustável se divergir)"
+                : "Valor"
+            }
+            helpId="entry.amount"
+            required
+            size="lg"
+            currencyCode={activeCurrencyForInput}
+            valueMinor={amountMinor}
+            onChangeMinor={(val) => {
+              if (isIndexedExpense) setManualIndexedPayOverride(true);
+              amountOriginRef.current = val === null ? "EMPTY" : "MANUAL";
+              pinnedOpenPrefillRef.current.amount = false;
+              setAmountMinor(val);
+            }}
+            error={fieldErrors.amount}
+            hint={
+              isIndexedExpense
+                ? "Pré-preenchido pela fórmula percentual; edite livremente se o pagamento real diferir."
+                : undefined
+            }
+          />
+        </div>
+        <div className="flex items-center gap-1">
+          <Button
+            variant="subtle"
+            size="lg"
+            onClick={() =>
+              openFxConverter({
+                amountMinor: amountMinor ?? undefined,
+                fromCurrency: activeCurrencyForInput,
+              })}
+            title="Abrir conversor interno de moedas"
+            aria-label="Abrir conversor interno de moedas"
+          >
+            FX
+          </Button>
+          <HelpTip topicId="entry.fxConverter" />
+        </div>
+      </div>
+      {tab !== "TRANSFER" &&
+        !isIndexedExpense &&
+        baselineSuggestedAmountMinor !== null &&
+        amountMinor !== baselineSuggestedAmountMinor && (
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]">
+            <span>
+              Valor {baselineAmountLabel}:{" "}
+              <strong className="font-mono-ledger text-[var(--text-primary)]">
+                {formatMinor(
+                  baselineSuggestedAmountMinor,
+                  activeCurrencyForInput,
+                )}
+              </strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setAmountMinor(baselineSuggestedAmountMinor);
+                amountOriginRef.current = "AUTO_FILLED";
+              }}
+              className="font-semibold text-[var(--accent-link)] hover:underline cursor-pointer"
+            >
+              {baselineAmountLabel === "previsto"
+                ? "Restaurar valor previsto"
+                : "Restaurar valor sugerido"}
+            </button>
+          </div>
+        )}
+    </div>
+  );
+
   return (
+    <>
     <Drawer
-      open={quickEntryOpen}
+      open={quickEntryOpen && !hasInlineChildOverlay}
       onClose={closeQuickEntry}
       title={
         tab === "TRANSFER"
@@ -1206,6 +1736,7 @@ export function QuickEntryDrawer() {
           <Button
             variant="primary"
             loading={submitting}
+            disabled={tab !== "TRANSFER" && isSubmissionBlockedByUniqueness}
             onClick={() => void handleSubmit()}
           >
             {tab === "TRANSFER"
@@ -1277,6 +1808,15 @@ export function QuickEntryDrawer() {
                   setTab(key);
                   setFormError(null);
                   setFieldErrors({});
+                  pinnedOpenPrefillRef.current = {
+                    accountId: false,
+                    paymentMethodId: false,
+                    amount: false,
+                  };
+                  manualActionDateRef.current = false;
+                  manualNotesRef.current = false;
+                  manualCostCenterRef.current = false;
+                  lastAppliedActionDateDueRef.current = null;
                 }}
                 className={`py-1.5 text-[13px] font-medium rounded-[4px] transition-colors cursor-pointer ${
                   active
@@ -1309,7 +1849,18 @@ export function QuickEntryDrawer() {
               <select
                 id="qe-context"
                 value={targetContextId}
-                onChange={(e) => setTargetContextId(e.target.value)}
+                onChange={(e) => {
+                  setTargetContextId(e.target.value);
+                  pinnedOpenPrefillRef.current = {
+                    accountId: false,
+                    paymentMethodId: false,
+                    amount: false,
+                  };
+                  manualActionDateRef.current = false;
+                  manualNotesRef.current = false;
+                  manualCostCenterRef.current = false;
+                  lastAppliedActionDateDueRef.current = null;
+                }}
                 className="ledger-input text-[13px]"
               >
                 {contexts.map((ctx) => (
@@ -1322,308 +1873,9 @@ export function QuickEntryDrawer() {
           ) : null;
         })()}
 
-        {/* Destaque Principal (RF-110 / RNF-073): Já foi pago/recebido + Conta / Banco de saída ou entrada */}
-        {tab !== "TRANSFER" && (
-          <div className="p-3.5 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)]/70 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5">
-                <span className="text-[12px] font-semibold text-[var(--text-primary)]">
-                  {tab === "INCOME" ? "Já recebeu?" : "Já foi pago?"}
-                </span>
-                <HelpTip topicId="entry.settledNow" />
-              </div>
-              <div className="inline-flex rounded-[var(--radius-xs)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSettledNow(true);
-                    if (!accountId && contextAccounts[0]) {
-                      setAccountId(contextAccounts[0].id);
-                      setCurrencyCode(contextAccounts[0].currencyCode);
-                    }
-                  }}
-                  className={`px-2.5 py-1 text-[12px] font-medium rounded-[3px] cursor-pointer ${
-                    settledNow
-                      ? "bg-[var(--accent-primary)] text-white"
-                      : "text-[var(--text-secondary)]"
-                  }`}
-                >
-                  {tab === "INCOME" ? "Sim, já recebi" : "Sim, já paguei"}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSettledNow(false)}
-                  className={`px-2.5 py-1 text-[12px] font-medium rounded-[3px] cursor-pointer ${
-                    !settledNow
-                      ? "bg-[var(--accent-primary)] text-white"
-                      : "text-[var(--text-secondary)]"
-                  }`}
-                >
-                  {tab === "INCOME" ? "Ainda vou receber" : "Ainda vou pagar"}
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <LabelWithHelp
-                    htmlFor="qe-account"
-                    label={
-                      tab === "INCOME"
-                        ? settledNow
-                          ? "Conta / Banco de entrada"
-                          : "Conta / Banco previsto de entrada"
-                        : settledNow
-                        ? "Conta / Banco de saída"
-                        : "Conta / Banco previsto de saída"
-                    }
-                    required={settledNow}
-                    topicId="entry.account"
-                    className="flex items-center gap-1.5 min-w-0"
-                    labelClassName="block text-[12px] font-semibold text-[var(--text-primary)] truncate"
-                  />
-                  {canCreateAccount && targetContextId && (
-                    <button
-                      type="button"
-                      onClick={() => setCreateAccountOpen(true)}
-                      aria-label="Cadastrar nova conta bancária"
-                      className="text-[11px] font-semibold text-[var(--accent-link)] hover:underline cursor-pointer shrink-0"
-                    >
-                      + Nova
-                    </button>
-                  )}
-                </div>
-                <select
-                  id="qe-account"
-                  value={accountId}
-                  onChange={(e) => {
-                    const nextId = e.target.value;
-                    setAccountId(nextId);
-                    const found = contextAccounts.find((a) => a.id === nextId);
-                    if (found) {
-                      setCurrencyCode(found.currencyCode);
-                      if (
-                        useReserve &&
-                        selectedReserve &&
-                        selectedReserve.currencyCode !== found.currencyCode
-                      ) {
-                        setUseReserve(false);
-                        setReserveUseMinor(null);
-                      }
-                    }
-                  }}
-                  className="ledger-input text-[13px] font-medium"
-                >
-                  {!settledNow && contextAccounts.length > 0 && (
-                    <option value="">
-                      {tab === "INCOME"
-                        ? "Definir depois (no recebimento)"
-                        : "Definir depois (no pagamento)"}
-                    </option>
-                  )}
-                  {contextAccounts.length === 0 && (
-                    <option value="">Sem conta cadastrada</option>
-                  )}
-                  {contextAccounts.map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.name} ·{" "}
-                      {formatMinor(
-                        acc.derivedCurrentBalanceMinor,
-                        acc.currencyCode,
-                      )}
-                    </option>
-                  ))}
-                </select>
-                {fieldErrors.accountId && (
-                  <p className="mt-1 text-[12px] text-[var(--semantic-expense)]">
-                    {fieldErrors.accountId}
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <LabelWithHelp
-                  htmlFor="qe-action-date"
-                  label={
-                    settledNow
-                      ? tab === "INCOME"
-                        ? "Data do recebimento"
-                        : "Data do pagamento"
-                      : "Data de vencimento"
-                  }
-                  topicId="entry.dueDateOrSettlementDate"
-                  labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
-                />
-                <input
-                  id="qe-action-date"
-                  type="date"
-                  value={actionDate}
-                  onChange={(e) => setActionDate(e.target.value)}
-                  className="ledger-input font-mono-ledger text-[13px]"
-                />
-              </div>
-            </div>
-
-            {targetContextId && (
-              <PaymentMethodSelector
-                contextId={targetContextId}
-                accountId={accountId}
-                accountName={contextAccounts.find((a) => a.id === accountId)?.name}
-                value={paymentMethodId}
-                onChange={(nextPm) => {
-                  setPaymentMethodId(nextPm);
-                  if (fieldErrors.paymentMethodId) {
-                    setFieldErrors((prev) => {
-                      const next = { ...prev };
-                      delete next.paymentMethodId;
-                      return next;
-                    });
-                  }
-                }}
-                label={
-                  settledNow
-                    ? "Forma de pagamento"
-                    : "Forma de pagamento prevista"
-                }
-                required={settledNow}
-                autoSelectDefault={settledNow}
-                allowEmptyOption={!settledNow}
-                emptyOptionLabel={
-                  tab === "INCOME"
-                    ? "Definir depois (no recebimento)"
-                    : "Definir depois (no pagamento)"
-                }
-                helpId="entry.paymentMethod"
-                selectId="qe-payment-method"
-                error={fieldErrors.paymentMethodId}
-                onMethodsLoaded={(list) =>
-                  setHasActivePaymentMethods(list.length > 0)}
-              />
-            )}
-
-            {contextAccounts.length === 0 && targetContextId && (
-              <div className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-secondary)] space-y-2">
-                <p>
-                  {accountsLoadError
-                    ? "Não foi possível carregar as contas deste perfil."
-                    : "Você ainda não cadastrou uma conta ou carteira neste perfil."}
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  {canCreateAccount && (
-                    <Button
-                      type="button"
-                      variant="subtle"
-                      size="sm"
-                      iconLeft={<Landmark className="w-3.5 h-3.5" aria-hidden="true" />}
-                      onClick={() => setCreateAccountOpen(true)}
-                    >
-                      + Cadastrar conta / banco
-                    </Button>
-                  )}
-                  {accountsLoadError && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={() => void refreshWorkspace()}
-                    >
-                      Tentar recarregar contas
-                    </Button>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Seletor 1-clique Valor fixo vs % sobre receita (somente Despesa) */}
-        {tab === "EXPENSE" && targetContextId && (
-          <IndexedExpenseConfigFields
-            contextId={targetContextId}
-            currencyCode={currencyCode}
-            competenceDate={competenceDate || actionDate}
-            allowEntryTarget
-            categories={categoriesByContext[targetContextId] ?? []}
-            amountMode={amountMode}
-            onChangeAmountMode={(nextMode) => {
-              setAmountMode(nextMode);
-              setManualIndexedPayOverride(false);
-              setFieldErrors({});
-            }}
-            percentageText={percentageText}
-            onChangePercentageText={setPercentageText}
-            targetType={indexTargetType}
-            onChangeTargetType={setIndexTargetType}
-            baseEntryId={baseEntryId}
-            onChangeBaseEntryId={setBaseEntryId}
-            baseRecurrenceRuleId={baseRecurrenceRuleId}
-            onChangeBaseRecurrenceRuleId={setBaseRecurrenceRuleId}
-            baseCategoryId={baseCategoryId}
-            onChangeBaseCategoryId={setBaseCategoryId}
-            baseSubcategoryId={baseSubcategoryId}
-            onChangeBaseSubcategoryId={setBaseSubcategoryId}
-            onPreviewChange={setIndexedPreview}
-            percentageError={fieldErrors.percentage}
-            targetError={fieldErrors.indexTarget}
-            idPrefix="qe-idx"
-          />
-        )}
-
-        {/* Valor + Atalho Conversor FX */}
-        {(!isIndexedExpense || settledNow) && (
-          <div>
-            <div className="flex items-end gap-2">
-              <div className="flex-1">
-                <CurrencyInput
-                  id="qe-amount"
-                  label={
-                    tab === "TRANSFER"
-                      ? "Valor a transferir"
-                      : isIndexedExpense
-                      ? "Valor pago agora (ajustável se divergir)"
-                      : "Valor"
-                  }
-                  helpId="entry.amount"
-                  required
-                  size="lg"
-                  currencyCode={activeCurrencyForInput}
-                  valueMinor={amountMinor}
-                  onChangeMinor={(val) => {
-                    if (isIndexedExpense) setManualIndexedPayOverride(true);
-                    setAmountMinor(val);
-                  }}
-                  error={fieldErrors.amount}
-                  hint={
-                    isIndexedExpense
-                      ? "Pré-preenchido pela fórmula percentual; edite livremente se o pagamento real diferir."
-                      : undefined
-                  }
-                />
-              </div>
-              <div className="flex items-center gap-1">
-                <Button
-                  variant="subtle"
-                  size="lg"
-                  onClick={() =>
-                    openFxConverter({
-                      amountMinor: amountMinor ?? undefined,
-                      fromCurrency: activeCurrencyForInput,
-                    })}
-                  title="Abrir conversor interno de moedas"
-                  aria-label="Abrir conversor interno de moedas"
-                >
-                  FX
-                </Button>
-                <HelpTip topicId="entry.fxConverter" />
-              </div>
-            </div>
-          </div>
-        )}
-
         {tab !== "TRANSFER" ? (
           <>
-            {/* Categoria & Subcategoria (identificação principal sem campo Descrição - PD-04) */}
+            {/* 1. Categoria & Subcategoria no topo (Top-Down + identificação principal - PD-01 / PD-04) */}
             <div className="space-y-1.5">
               <CategorySubcategorySelector
                 contextId={targetContextId}
@@ -1635,21 +1887,42 @@ export function QuickEntryDrawer() {
                 onChangeCategoryId={(nextId) => {
                   setCategoryId(nextId);
                   setSubcategoryId("");
+                  pinnedOpenPrefillRef.current = {
+                    accountId: false,
+                    paymentMethodId: false,
+                    amount: false,
+                  };
+                  manualActionDateRef.current = false;
+                  manualNotesRef.current = false;
+                  manualCostCenterRef.current = false;
+                  lastAppliedActionDateDueRef.current = null;
                 }}
-                onChangeSubcategoryId={setSubcategoryId}
+                onChangeSubcategoryId={(nextSubId) => {
+                  setSubcategoryId(nextSubId);
+                  pinnedOpenPrefillRef.current = {
+                    accountId: false,
+                    paymentMethodId: false,
+                    amount: false,
+                  };
+                  manualActionDateRef.current = false;
+                  manualNotesRef.current = false;
+                  manualCostCenterRef.current = false;
+                  lastAppliedActionDateDueRef.current = null;
+                }}
                 onCategoryCreated={registerCreatedQuickCategory}
                 categorySelectId="qe-category"
                 subcategorySelectId="qe-subcategory"
                 categoryLabel="Categoria"
                 subcategoryLabel="Subcategoria"
                 categoryHelpId="entry.categoryAsTitle"
+                subcategoryHelpId="entry.subcategoryMonthlyUniqueness"
                 emptySubcategoryOptionLabel="Geral"
                 emptyCategoryOptionLabel={
                   rootCategories.length === 0
                     ? "Nenhuma categoria disponível"
                     : undefined
                 }
-                categoryError={fieldErrors.categoryId}
+                categoryError={fieldErrors.subcategoryId ?? fieldErrors.categoryId}
               />
               {categoryId && (
                 <p className="text-[11px] text-[var(--text-muted)]">
@@ -1672,6 +1945,691 @@ export function QuickEntryDrawer() {
                 </p>
               )}
             </div>
+
+            {/* Banner Contextual Imediato abaixo de Categoria/Subcategoria */}
+            {loadingPrefill && !classificationPrefill && (
+              <div
+                data-testid="classification-prefill-skeleton"
+                aria-hidden="true"
+                className="p-3 rounded-[var(--radius-md)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] animate-pulse space-y-2"
+              >
+                <div className="h-3 w-2/3 rounded bg-[var(--border-hairline)]" />
+                <div className="h-2.5 w-1/2 rounded bg-[var(--border-hairline)]" />
+              </div>
+            )}
+
+            {(isSubcategoryOccupied || isSubcategoryOpenDuplicateUnpaid) &&
+              occupiedBlockingEntry && (
+              <div
+                data-testid="subcategory-occupied-banner"
+                role="status"
+                className="p-3.5 rounded-[var(--radius-md)] border border-[var(--semantic-warning-border)] bg-[var(--semantic-warning-bg)] space-y-2.5"
+              >
+                <div className="flex items-start gap-2">
+                  {isSubcategoryOccupied
+                    ? (
+                      <Lock
+                        className="w-4 h-4 text-[var(--semantic-warning)] shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      />
+                    )
+                    : (
+                      <AlertTriangle
+                        className="w-4 h-4 text-[var(--semantic-warning)] shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      />
+                    )}
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-1.5">
+                      <p className="text-[12px] font-semibold text-[var(--text-primary)] leading-snug">
+                        {isSubcategoryOccupied
+                          ? `Esta subcategoria já possui um lançamento registrado em ${formatYearMonthBR(
+                              classificationPrefill?.competenceMonth ??
+                                matchMonthRange?.monthKey ??
+                                "",
+                            )}`
+                          : `Já existe uma previsão em aberto nesta subcategoria em ${formatYearMonthBR(
+                              classificationPrefill?.competenceMonth ??
+                                matchMonthRange?.monthKey ??
+                                "",
+                            )}`}
+                      </p>
+                      <HelpTip topicId="entry.subcategoryMonthlyUniqueness" />
+                    </div>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      {formatEntryDisplayHeader(
+                        occupiedBlockingEntry,
+                        mergedTargetCategories,
+                      ).title}{" "}
+                      ·{" "}
+                      <strong className="font-mono-ledger text-[var(--text-primary)]">
+                        {occupiedBlockingEntry.settledAmountMinor > 0
+                          ? `Pago: ${formatMinor(
+                              occupiedBlockingEntry.settledAmountMinor,
+                              occupiedBlockingEntry.currencyCode,
+                            )}`
+                          : `Previsto: ${formatMinor(
+                              occupiedBlockingEntry.plannedAmountMinor,
+                              occupiedBlockingEntry.currencyCode,
+                            )}`}
+                      </strong>{" "}
+                      ·{" "}
+                      {occupiedBlockingEntry.lastSettlementDate
+                        ? `Em ${formatCivilDateBR(occupiedBlockingEntry.lastSettlementDate)}`
+                        : `Vence em ${formatCivilDateBR(occupiedBlockingEntry.dueDate)}`}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-secondary)]">
+                      Cada subcategoria aceita apenas 1 lançamento ativo por mês para evitar duplicidade. Para múltiplos lançamentos no mesmo mês, utilize a subcategoria Geral ou ajuste o existente.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pl-6">
+                  {isSubcategoryOpenDuplicateUnpaid && (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      onClick={() => {
+                        setSettledNow(true);
+                        if (
+                          !manualActionDateRef.current &&
+                          lastAppliedActionDateDueRef.current &&
+                          actionDate === lastAppliedActionDateDueRef.current
+                        ) {
+                          setActionDate(todayCivilDate(effectiveContext?.timezone));
+                          lastAppliedActionDateDueRef.current = null;
+                        }
+                        if (!accountId && contextAccounts[0]) {
+                          setAccountId(contextAccounts[0].id);
+                          setCurrencyCode(contextAccounts[0].currencyCode);
+                        }
+                      }}
+                    >
+                      {tab === "INCOME"
+                        ? "Dar baixa (Receber agora)"
+                        : "Dar baixa (Pagar agora)"}
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="subtle"
+                    size="sm"
+                    onClick={() => setInlineEditEntry(occupiedBlockingEntry)}
+                  >
+                    Editar lançamento existente
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setInlineDetailEntry(occupiedBlockingEntry)}
+                  >
+                    Lançar pagamento complementar / Ver detalhes
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {/* Card de Baixa Automática em Previsão Existente vs Lançamento Extra (TASK-012 / TASK-014) */}
+            {!isSubcategoryOccupied &&
+              settledNow &&
+              !isIndexedExpense &&
+              sortedPendingMatches.length > 0 && (
+              <div
+                data-testid="pending-match-card"
+                className="p-3.5 rounded-[var(--radius-md)] border border-[var(--accent-primary)]/40 bg-[var(--bg-surface-subtle)] space-y-3"
+              >
+                <div className="space-y-0.5">
+                  <div className="flex items-start gap-1.5">
+                    <CheckCircle2
+                      className="w-4 h-4 text-[var(--accent-primary)] shrink-0 mt-0.5"
+                      aria-hidden="true"
+                    />
+                    <span className="text-[12px] font-semibold text-[var(--text-primary)] leading-snug flex-1">
+                      {sortedPendingMatches.length === 1
+                        ? `Encontramos uma previsão em aberto de ${formatMinor(
+                            getEntryRemainingMinor(sortedPendingMatches[0]),
+                            sortedPendingMatches[0].currencyCode,
+                          )} nesta categoria para este mês.`
+                        : `Encontramos ${sortedPendingMatches.length} previsões em aberto nesta categoria para este mês.`}
+                    </span>
+                    <HelpTip topicId="entry.matchPendingOrExtra" />
+                  </div>
+                  <p className="text-[11px] text-[var(--text-secondary)] pl-5">
+                    {subcategoryId
+                      ? "Os dados previstos foram preenchidos automaticamente. Confirme para dar baixa sem duplicar o Previsto do mês."
+                      : "Para não duplicar o Previsto do mês, dê baixa na previsão abaixo ou marque como lançamento extra."}
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  {/* Opção 1 (padrão): Dar baixa nesta previsão existente */}
+                  <div
+                    className={`p-2.5 rounded-[var(--radius-sm)] border ${
+                      Boolean(subcategoryId) || matchAction === "MATCH"
+                        ? "border-[var(--accent-primary)] bg-[var(--bg-surface)]"
+                        : "border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+                    }`}
+                  >
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="qe-pending-match-action"
+                        checked={Boolean(subcategoryId) || matchAction === "MATCH"}
+                        onChange={() => setMatchAction("MATCH")}
+                        className="mt-0.5 accent-[var(--accent-primary)]"
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[12px] font-semibold text-[var(--text-primary)]">
+                          Dar baixa nesta previsão existente
+                        </span>
+                        <span className="block text-[11px] text-[var(--text-muted)]">
+                          Mantém o Previsto do mês intacto e liquida a previsão encontrada.
+                        </span>
+                      </span>
+                    </label>
+
+                    {(Boolean(subcategoryId) || matchAction === "MATCH") && (
+                      <div className="mt-2.5 pl-6 space-y-2">
+                        {sortedPendingMatches.length === 1 && selectedMatch ? (
+                          <div className="p-2 rounded-[var(--radius-xs)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] text-[12px] flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <span className="font-medium text-[var(--text-primary)]">
+                                {formatEntryDisplayHeader(
+                                  selectedMatch,
+                                  mergedTargetCategories,
+                                ).title}
+                              </span>
+                              <span className="text-[11px] text-[var(--text-muted)] ml-1.5">
+                                · {humanizeEntryOriginBadge(selectedMatch)} · Vence em{" "}
+                                {formatCivilDateBR(selectedMatch.dueDate)}
+                              </span>
+                              {selectedMatch.effectiveStatus === "OVERDUE" && (
+                                <span className="ml-1.5 inline-block px-1.5 py-0.5 text-[10px] font-medium rounded bg-[var(--semantic-expense-bg)] text-[var(--semantic-expense)]">
+                                  Vencida
+                                </span>
+                              )}
+                            </div>
+                            <span className="font-mono-ledger font-semibold text-[var(--text-primary)] shrink-0">
+                              {selectedMatch.settledAmountMinor > 0
+                                ? `Restante: ${formatMinor(
+                                    getEntryRemainingMinor(selectedMatch),
+                                    selectedMatch.currencyCode,
+                                  )} (de ${formatMinor(
+                                    selectedMatch.plannedAmountMinor,
+                                    selectedMatch.currencyCode,
+                                  )})`
+                                : `Previsto: ${formatMinor(
+                                    selectedMatch.plannedAmountMinor,
+                                    selectedMatch.currencyCode,
+                                  )}`}
+                            </span>
+                          </div>
+                        ) : (
+                          <div
+                            className="space-y-1.5"
+                            role="radiogroup"
+                            aria-label="Escolha qual previsão baixar"
+                          >
+                            {sortedPendingMatches.map((candidate) => {
+                              const candidateRemaining = getEntryRemainingMinor(candidate);
+                              const candidateHeader = formatEntryDisplayHeader(
+                                candidate,
+                                mergedTargetCategories,
+                              );
+                              const isPicked = candidate.id === selectedMatchId;
+                              return (
+                                <label
+                                  key={candidate.id}
+                                  className={`flex items-center justify-between gap-2 p-2 rounded-[var(--radius-xs)] border text-[12px] cursor-pointer ${
+                                    isPicked
+                                      ? "border-[var(--accent-primary)] bg-[var(--bg-surface-subtle)]"
+                                      : "border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+                                  }`}
+                                >
+                                  <span className="flex items-center gap-2 min-w-0">
+                                    <input
+                                      type="radio"
+                                      name="qe-pending-match-entry"
+                                      checked={isPicked}
+                                      onChange={() => {
+                                        manualMatchPickRef.current = true;
+                                        setSelectedMatchId(candidate.id);
+                                        setPartialSettlementChoice("PARTIAL");
+                                      }}
+                                      className="accent-[var(--accent-primary)]"
+                                    />
+                                    <span className="truncate">
+                                      <strong className="font-medium text-[var(--text-primary)]">
+                                        {candidateHeader.title}
+                                      </strong>
+                                      <span className="text-[11px] text-[var(--text-muted)] ml-1.5">
+                                        · {humanizeEntryOriginBadge(candidate)} · Vence{" "}
+                                        {formatCivilDateBR(candidate.dueDate)}
+                                      </span>
+                                    </span>
+                                  </span>
+                                  <span className="font-mono-ledger font-semibold text-[var(--text-primary)] shrink-0">
+                                    {formatMinor(candidateRemaining, candidate.currencyCode)}
+                                  </span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        {selectedMatch &&
+                          amountMinor !== null &&
+                          amountMinor > 0 &&
+                          amountMinor < getEntryRemainingMinor(selectedMatch) && (
+                            <div className="p-2.5 rounded-[var(--radius-xs)] bg-[var(--semantic-warning-bg)] border border-[var(--semantic-warning-border)] space-y-1.5">
+                              <p className="text-[11px] font-semibold text-[var(--semantic-warning)]">
+                                Valor informado ({formatMinor(amountMinor, currencyCode)}) é menor que o saldo restante da previsão (
+                                {formatMinor(
+                                  getEntryRemainingMinor(selectedMatch),
+                                  selectedMatch.currencyCode,
+                                )}
+                                ):
+                              </p>
+                              <label className="flex items-start gap-2 text-[12px] text-[var(--text-primary)] cursor-pointer">
+                                <input
+                                  type="radio"
+                                  name="qe-match-settlement-mode"
+                                  checked={partialSettlementChoice === "PARTIAL"}
+                                  onChange={() => setPartialSettlementChoice("PARTIAL")}
+                                  className="mt-0.5 accent-[var(--accent-primary)]"
+                                />
+                                <span>
+                                  Abater como pagamento parcial (fica saldo restante de{" "}
+                                  <strong className="font-mono-ledger">
+                                    {formatMinor(
+                                      Math.max(
+                                        0,
+                                        getEntryRemainingMinor(selectedMatch) - amountMinor,
+                                      ),
+                                      selectedMatch.currencyCode,
+                                    )}
+                                  </strong>
+                                  )
+                                </span>
+                              </label>
+                              <label className="flex items-start gap-2 text-[12px] text-[var(--text-primary)] cursor-pointer">
+                                <input
+                                  type="radio"
+                                  name="qe-match-settlement-mode"
+                                  checked={partialSettlementChoice === "FINAL"}
+                                  onChange={() => setPartialSettlementChoice("FINAL")}
+                                  className="mt-0.5 accent-[var(--accent-primary)]"
+                                />
+                                <span>
+                                  Quitar totalmente pelo valor pago (encerrar previsão com economia/desconto)
+                                </span>
+                              </label>
+                            </div>
+                          )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Opção 2: Lançamento extra sem aumentar o Previsto (visível apenas em Geral - PD-02) */}
+                  {!subcategoryId && (
+                    <label
+                      className={`flex items-start gap-2 p-2.5 rounded-[var(--radius-sm)] border cursor-pointer ${
+                        matchAction === "EXTRA"
+                          ? "border-[var(--accent-primary)] bg-[var(--bg-surface)]"
+                          : "border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="qe-pending-match-action"
+                        checked={matchAction === "EXTRA"}
+                        onChange={() => setMatchAction("EXTRA")}
+                        className="mt-0.5 accent-[var(--accent-primary)]"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-[12px] font-semibold text-[var(--text-primary)]">
+                          É um lançamento extra (não dar baixa na previsão)
+                        </span>
+                        <span className="block text-[11px] text-[var(--text-muted)]">
+                          Registra este valor apenas em Pago / Realizado, sem aumentar o Previsto e mantendo a previsão em aberto.
+                        </span>
+                      </span>
+                    </label>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Banner Discreto Caso C: Sugestão da Recorrência ou Histórico */}
+            {!isSubcategoryOccupied &&
+              !isSubcategoryOpenDuplicateUnpaid &&
+              (classificationPrefill?.state === "RECURRENCE_SUGGESTION" ||
+                classificationPrefill?.state === "HISTORY_SUGGESTION") &&
+              classificationPrefill.suggestion && (
+              <div
+                data-testid="classification-suggestion-banner"
+                className="p-2.5 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] flex items-start gap-2"
+              >
+                <Sparkles
+                  className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[12px] font-medium text-[var(--text-primary)]">
+                      {classificationPrefill.state === "RECURRENCE_SUGGESTION"
+                        ? "Sugestão baseada na recorrência ativa"
+                        : `Sugestão baseada no último lançamento${
+                            classificationPrefill.suggestion.referenceYearMonth
+                              ? ` (${formatYearMonthBR(
+                                  classificationPrefill.suggestion.referenceYearMonth,
+                                )})`
+                              : ""
+                          }`}
+                    </span>
+                    <HelpTip topicId="entry.autofillAndDateRule" />
+                  </div>
+                  <p className="text-[11px] text-[var(--text-muted)]">
+                    Campos preenchidos automaticamente — ajuste valor, conta ou forma de pagamento livremente.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* 2. Pagamento/Recebimento, Conta/Banco, Data (com regra PD-04) e Forma de Pagamento */}
+            <div className="p-3.5 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)]/70 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-[12px] font-semibold text-[var(--text-primary)]">
+                    {tab === "INCOME" ? "Já recebeu?" : "Já foi pago?"}
+                  </span>
+                  <HelpTip topicId="entry.settledNow" />
+                </div>
+                <div className="inline-flex rounded-[var(--radius-xs)] border border-[var(--border-hairline)] bg-[var(--bg-surface)] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettledNow(true);
+                      if (
+                        !manualActionDateRef.current &&
+                        lastAppliedActionDateDueRef.current &&
+                        actionDate === lastAppliedActionDateDueRef.current
+                      ) {
+                        setActionDate(todayCivilDate(effectiveContext?.timezone));
+                        lastAppliedActionDateDueRef.current = null;
+                      }
+                      if (!accountId && contextAccounts[0]) {
+                        setAccountId(contextAccounts[0].id);
+                        setCurrencyCode(contextAccounts[0].currencyCode);
+                      }
+                    }}
+                    className={`px-2.5 py-1 text-[12px] font-medium rounded-[3px] cursor-pointer ${
+                      settledNow
+                        ? "bg-[var(--accent-primary)] text-white"
+                        : "text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {tab === "INCOME" ? "Sim, já recebi" : "Sim, já paguei"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettledNow(false);
+                      if (!manualActionDateRef.current && effectiveLinkedDueDate) {
+                        setActionDate(effectiveLinkedDueDate);
+                        lastAppliedActionDateDueRef.current = effectiveLinkedDueDate;
+                      }
+                    }}
+                    className={`px-2.5 py-1 text-[12px] font-medium rounded-[3px] cursor-pointer ${
+                      !settledNow
+                        ? "bg-[var(--accent-primary)] text-white"
+                        : "text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    {tab === "INCOME" ? "Ainda vou receber" : "Ainda vou pagar"}
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <LabelWithHelp
+                      htmlFor="qe-account"
+                      label={
+                        tab === "INCOME"
+                          ? settledNow
+                            ? "Conta / Banco de entrada"
+                            : "Conta / Banco previsto de entrada"
+                          : settledNow
+                          ? "Conta / Banco de saída"
+                          : "Conta / Banco previsto de saída"
+                      }
+                      required={settledNow}
+                      topicId="entry.account"
+                      className="flex items-center gap-1.5 min-w-0"
+                      labelClassName="block text-[12px] font-semibold text-[var(--text-primary)] truncate"
+                    />
+                    {canCreateAccount && targetContextId && (
+                      <button
+                        type="button"
+                        onClick={() => setCreateAccountOpen(true)}
+                        aria-label="Cadastrar nova conta bancária"
+                        className="text-[11px] font-semibold text-[var(--accent-link)] hover:underline cursor-pointer shrink-0"
+                      >
+                        + Nova
+                      </button>
+                    )}
+                  </div>
+                  <select
+                    id="qe-account"
+                    value={accountId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      pinnedOpenPrefillRef.current.accountId = false;
+                      setAccountId(nextId);
+                      const found = contextAccounts.find((a) => a.id === nextId);
+                      if (found) {
+                        setCurrencyCode(found.currencyCode);
+                        if (
+                          useReserve &&
+                          selectedReserve &&
+                          selectedReserve.currencyCode !== found.currencyCode
+                        ) {
+                          setUseReserve(false);
+                          setReserveUseMinor(null);
+                        }
+                      }
+                    }}
+                    className="ledger-input text-[13px] font-medium"
+                  >
+                    {!settledNow && contextAccounts.length > 0 && (
+                      <option value="">
+                        {tab === "INCOME"
+                          ? "Definir depois (no recebimento)"
+                          : "Definir depois (no pagamento)"}
+                      </option>
+                    )}
+                    {contextAccounts.length === 0 && (
+                      <option value="">Sem conta cadastrada</option>
+                    )}
+                    {contextAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.id}>
+                        {acc.name} ·{" "}
+                        {formatMinor(
+                          acc.derivedCurrentBalanceMinor,
+                          acc.currencyCode,
+                        )}
+                      </option>
+                    ))}
+                  </select>
+                  {fieldErrors.accountId && (
+                    <p className="mt-1 text-[12px] text-[var(--semantic-expense)]">
+                      {fieldErrors.accountId}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <LabelWithHelp
+                    htmlFor="qe-action-date"
+                    label={
+                      settledNow
+                        ? tab === "INCOME"
+                          ? "Data do recebimento"
+                          : "Data do pagamento"
+                        : "Data de vencimento"
+                    }
+                    topicId="entry.dueDateOrSettlementDate"
+                    labelClassName="block text-[12px] font-medium text-[var(--text-secondary)]"
+                  />
+                  <input
+                    id="qe-action-date"
+                    type="date"
+                    value={actionDate}
+                    onChange={(e) => {
+                      setActionDate(e.target.value);
+                      manualActionDateRef.current = true;
+                      lastAppliedActionDateDueRef.current = null;
+                    }}
+                    className="ledger-input font-mono-ledger text-[13px]"
+                  />
+                  {settledNow && effectiveLinkedDueDate && (
+                    <div
+                      data-testid="linked-due-date-hint"
+                      className="mt-1 flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-[var(--text-secondary)]"
+                    >
+                      <span>
+                        Vencimento previsto: {formatCivilDateBR(effectiveLinkedDueDate)}
+                      </span>
+                      {actionDate !== effectiveLinkedDueDate && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActionDate(effectiveLinkedDueDate);
+                            manualActionDateRef.current = true;
+                            lastAppliedActionDateDueRef.current = null;
+                          }}
+                          className="font-semibold text-[var(--accent-link)] hover:underline cursor-pointer"
+                        >
+                          Usar vencimento
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {targetContextId && (
+                <PaymentMethodSelector
+                  contextId={targetContextId}
+                  accountId={accountId}
+                  accountName={contextAccounts.find((a) => a.id === accountId)?.name}
+                  value={paymentMethodId}
+                  onChange={(nextPm) => {
+                    pinnedOpenPrefillRef.current.paymentMethodId = false;
+                    setPaymentMethodId(nextPm);
+                    if (fieldErrors.paymentMethodId) {
+                      setFieldErrors((prev) => {
+                        const next = { ...prev };
+                        delete next.paymentMethodId;
+                        return next;
+                      });
+                    }
+                  }}
+                  label={
+                    settledNow
+                      ? "Forma de pagamento"
+                      : "Forma de pagamento prevista"
+                  }
+                  required={settledNow}
+                  autoSelectDefault={settledNow}
+                  allowEmptyOption={!settledNow}
+                  emptyOptionLabel={
+                    tab === "INCOME"
+                      ? "Definir depois (no recebimento)"
+                      : "Definir depois (no pagamento)"
+                  }
+                  helpId="entry.paymentMethod"
+                  selectId="qe-payment-method"
+                  error={fieldErrors.paymentMethodId}
+                  onMethodsLoaded={(list) =>
+                    setHasActivePaymentMethods(list.length > 0)}
+                />
+              )}
+
+              {contextAccounts.length === 0 && targetContextId && (
+                <div className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-secondary)] space-y-2">
+                  <p>
+                    {accountsLoadError
+                      ? "Não foi possível carregar as contas deste perfil."
+                      : "Você ainda não cadastrou uma conta ou carteira neste perfil."}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canCreateAccount && (
+                      <Button
+                        type="button"
+                        variant="subtle"
+                        size="sm"
+                        iconLeft={<Landmark className="w-3.5 h-3.5" aria-hidden="true" />}
+                        onClick={() => setCreateAccountOpen(true)}
+                      >
+                        + Cadastrar conta / banco
+                      </Button>
+                    )}
+                    {accountsLoadError && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => void refreshWorkspace()}
+                      >
+                        Tentar recarregar contas
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Seletor 1-clique Valor fixo vs % sobre receita (somente Despesa) */}
+            {tab === "EXPENSE" && targetContextId && (
+              <IndexedExpenseConfigFields
+                contextId={targetContextId}
+                currencyCode={currencyCode}
+                competenceDate={competenceDate || actionDate}
+                allowEntryTarget
+                categories={categoriesByContext[targetContextId] ?? []}
+                amountMode={amountMode}
+                onChangeAmountMode={(nextMode) => {
+                  setAmountMode(nextMode);
+                  setManualIndexedPayOverride(false);
+                  autoFilledModeRef.current = false;
+                  setFieldErrors({});
+                }}
+                percentageText={percentageText}
+                onChangePercentageText={setPercentageText}
+                targetType={indexTargetType}
+                onChangeTargetType={setIndexTargetType}
+                baseEntryId={baseEntryId}
+                onChangeBaseEntryId={setBaseEntryId}
+                baseRecurrenceRuleId={baseRecurrenceRuleId}
+                onChangeBaseRecurrenceRuleId={setBaseRecurrenceRuleId}
+                baseCategoryId={baseCategoryId}
+                onChangeBaseCategoryId={setBaseCategoryId}
+                baseSubcategoryId={baseSubcategoryId}
+                onChangeBaseSubcategoryId={setBaseSubcategoryId}
+                onPreviewChange={setIndexedPreview}
+                percentageError={fieldErrors.percentage}
+                targetError={fieldErrors.indexTarget}
+                idPrefix="qe-idx"
+              />
+            )}
+
+            {/* 3. Valor + Atalho Conversor FX */}
+            {amountAndFxBlock}
 
             {/* 4. Reserva Financeira (quando despesa paga) */}
             {tab === "EXPENSE" &&
@@ -1816,7 +2774,7 @@ export function QuickEntryDrawer() {
               </div>
             )}
 
-            {/* Disclosure: Mais opções */}
+            {/* 5. Disclosure: Mais opções */}
             <div>
               <button
                 type="button"
@@ -1884,26 +2842,28 @@ export function QuickEntryDrawer() {
 
                   {settledNow && !isIndexedExpense && sortedPendingMatches.length === 0 && (
                     <div className="space-y-2.5">
-                      <div className="flex items-start gap-1.5">
-                        <label className="flex items-start gap-2 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={unplannedExtraWithoutMatch}
-                            onChange={(e) =>
-                              setUnplannedExtraWithoutMatch(e.target.checked)}
-                            className="mt-0.5 accent-[var(--accent-primary)]"
-                          />
-                          <span>
-                            Lançamento extra não previsto (não aumentar o Previsto do mês)
-                            <span className="block text-[11px] font-normal text-[var(--text-muted)]">
-                              Soma apenas em Pago / Realizado com Previsto igual a zero.
+                      {!subcategoryId && (
+                        <div className="flex items-start gap-1.5">
+                          <label className="flex items-start gap-2 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={unplannedExtraWithoutMatch}
+                              onChange={(e) =>
+                                setUnplannedExtraWithoutMatch(e.target.checked)}
+                              className="mt-0.5 accent-[var(--accent-primary)]"
+                            />
+                            <span>
+                              Lançamento extra não previsto (não aumentar o Previsto do mês)
+                              <span className="block text-[11px] font-normal text-[var(--text-muted)]">
+                                Soma apenas em Pago / Realizado com Previsto igual a zero.
+                              </span>
                             </span>
-                          </span>
-                        </label>
-                        <HelpTip topicId="entry.matchPendingOrExtra" />
-                      </div>
+                          </label>
+                          <HelpTip topicId="entry.matchPendingOrExtra" />
+                        </div>
+                      )}
 
-                      {!unplannedExtraWithoutMatch && (
+                      {(!unplannedExtraWithoutMatch || Boolean(subcategoryId)) && (
                         <CurrencyInput
                           id="qe-planned-distinct"
                           label="Valor previsto original (opcional se diferente do pago)"
@@ -1928,7 +2888,10 @@ export function QuickEntryDrawer() {
                     <select
                       id="qe-cost-center"
                       value={costCenterId}
-                      onChange={(e) => setCostCenterId(e.target.value)}
+                      onChange={(e) => {
+                        manualCostCenterRef.current = true;
+                        setCostCenterId(e.target.value);
+                      }}
                       className="ledger-input text-[13px]"
                     >
                       <option value="">Sem centro de custo</option>
@@ -1952,7 +2915,10 @@ export function QuickEntryDrawer() {
                       id="qe-notes"
                       rows={2}
                       value={notes}
-                      onChange={(e) => setNotes(e.target.value)}
+                      onChange={(e) => {
+                        manualNotesRef.current = true;
+                        setNotes(e.target.value);
+                      }}
                       placeholder="Informações adicionais úteis para consulta futura"
                       className="ledger-input min-h-[60px]"
                     />
@@ -1988,234 +2954,11 @@ export function QuickEntryDrawer() {
                 </div>
               )}
             </div>
-
-            {/* Card de Baixa Automática em Previsão Existente vs Lançamento Extra (TASK-012) */}
-            {settledNow && !isIndexedExpense && sortedPendingMatches.length > 0 && (
-              <div
-                data-testid="pending-match-card"
-                className="p-3.5 rounded-[var(--radius-md)] border border-[var(--accent-primary)]/40 bg-[var(--bg-surface-subtle)] space-y-3"
-              >
-                <div className="space-y-0.5">
-                  <div className="flex items-start gap-1.5">
-                    <CheckCircle2
-                      className="w-4 h-4 text-[var(--accent-primary)] shrink-0 mt-0.5"
-                      aria-hidden="true"
-                    />
-                    <span className="text-[12px] font-semibold text-[var(--text-primary)] leading-snug flex-1">
-                      {sortedPendingMatches.length === 1
-                        ? `Encontramos uma previsão em aberto de ${formatMinor(
-                            getEntryRemainingMinor(sortedPendingMatches[0]),
-                            sortedPendingMatches[0].currencyCode,
-                          )} nesta categoria para este mês.`
-                        : `Encontramos ${sortedPendingMatches.length} previsões em aberto nesta categoria para este mês.`}
-                    </span>
-                    <HelpTip topicId="entry.matchPendingOrExtra" />
-                  </div>
-                  <p className="text-[11px] text-[var(--text-secondary)] pl-5">
-                    Para não duplicar o Previsto do mês, dê baixa na previsão abaixo ou marque como lançamento extra.
-                  </p>
-                </div>
-
-                <div className="space-y-2">
-                  {/* Opção 1 (padrão): Dar baixa nesta previsão existente */}
-                  <div
-                    className={`p-2.5 rounded-[var(--radius-sm)] border ${
-                      matchAction === "MATCH"
-                        ? "border-[var(--accent-primary)] bg-[var(--bg-surface)]"
-                        : "border-[var(--border-hairline)] bg-[var(--bg-surface)]"
-                    }`}
-                  >
-                    <label className="flex items-start gap-2 cursor-pointer">
-                      <input
-                        type="radio"
-                        name="qe-pending-match-action"
-                        checked={matchAction === "MATCH"}
-                        onChange={() => setMatchAction("MATCH")}
-                        className="mt-0.5 accent-[var(--accent-primary)]"
-                      />
-                      <span className="min-w-0">
-                        <span className="block text-[12px] font-semibold text-[var(--text-primary)]">
-                          Dar baixa nesta previsão existente
-                        </span>
-                        <span className="block text-[11px] text-[var(--text-muted)]">
-                          Mantém o Previsto do mês intacto e liquida a previsão encontrada.
-                        </span>
-                      </span>
-                    </label>
-
-                    {matchAction === "MATCH" && (
-                      <div className="mt-2.5 pl-6 space-y-2">
-                        {sortedPendingMatches.length === 1 && selectedMatch ? (
-                          <div className="p-2 rounded-[var(--radius-xs)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] text-[12px] flex flex-wrap items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <span className="font-medium text-[var(--text-primary)]">
-                                {formatEntryDisplayHeader(
-                                  selectedMatch,
-                                  mergedTargetCategories,
-                                ).title}
-                              </span>
-                              <span className="text-[11px] text-[var(--text-muted)] ml-1.5">
-                                · {humanizeEntryOriginBadge(selectedMatch)} · Vence em{" "}
-                                {formatCivilDateBR(selectedMatch.dueDate)}
-                              </span>
-                              {selectedMatch.effectiveStatus === "OVERDUE" && (
-                                <span className="ml-1.5 inline-block px-1.5 py-0.5 text-[10px] font-medium rounded bg-[var(--semantic-expense-bg)] text-[var(--semantic-expense)]">
-                                  Vencida
-                                </span>
-                              )}
-                            </div>
-                            <span className="font-mono-ledger font-semibold text-[var(--text-primary)] shrink-0">
-                              {selectedMatch.settledAmountMinor > 0
-                                ? `Restante: ${formatMinor(
-                                    getEntryRemainingMinor(selectedMatch),
-                                    selectedMatch.currencyCode,
-                                  )} (de ${formatMinor(
-                                    selectedMatch.plannedAmountMinor,
-                                    selectedMatch.currencyCode,
-                                  )})`
-                                : `Previsto: ${formatMinor(
-                                    selectedMatch.plannedAmountMinor,
-                                    selectedMatch.currencyCode,
-                                  )}`}
-                            </span>
-                          </div>
-                        ) : (
-                          <div
-                            className="space-y-1.5"
-                            role="radiogroup"
-                            aria-label="Escolha qual previsão baixar"
-                          >
-                            {sortedPendingMatches.map((candidate) => {
-                              const candidateRemaining = getEntryRemainingMinor(candidate);
-                              const candidateHeader = formatEntryDisplayHeader(
-                                candidate,
-                                mergedTargetCategories,
-                              );
-                              const isPicked = candidate.id === selectedMatchId;
-                              return (
-                                <label
-                                  key={candidate.id}
-                                  className={`flex items-center justify-between gap-2 p-2 rounded-[var(--radius-xs)] border text-[12px] cursor-pointer ${
-                                    isPicked
-                                      ? "border-[var(--accent-primary)] bg-[var(--bg-surface-subtle)]"
-                                      : "border-[var(--border-hairline)] bg-[var(--bg-surface)]"
-                                  }`}
-                                >
-                                  <span className="flex items-center gap-2 min-w-0">
-                                    <input
-                                      type="radio"
-                                      name="qe-pending-match-entry"
-                                      checked={isPicked}
-                                      onChange={() => {
-                                        manualMatchPickRef.current = true;
-                                        setSelectedMatchId(candidate.id);
-                                        setPartialSettlementChoice("PARTIAL");
-                                      }}
-                                      className="accent-[var(--accent-primary)]"
-                                    />
-                                    <span className="truncate">
-                                      <strong className="font-medium text-[var(--text-primary)]">
-                                        {candidateHeader.title}
-                                      </strong>
-                                      <span className="text-[11px] text-[var(--text-muted)] ml-1.5">
-                                        · {humanizeEntryOriginBadge(candidate)} · Vence{" "}
-                                        {formatCivilDateBR(candidate.dueDate)}
-                                      </span>
-                                    </span>
-                                  </span>
-                                  <span className="font-mono-ledger font-semibold text-[var(--text-primary)] shrink-0">
-                                    {formatMinor(candidateRemaining, candidate.currencyCode)}
-                                  </span>
-                                </label>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        {selectedMatch &&
-                          amountMinor !== null &&
-                          amountMinor > 0 &&
-                          amountMinor < getEntryRemainingMinor(selectedMatch) && (
-                            <div className="p-2.5 rounded-[var(--radius-xs)] bg-[var(--semantic-warning-bg)] border border-[var(--semantic-warning-border)] space-y-1.5">
-                              <p className="text-[11px] font-semibold text-[var(--semantic-warning)]">
-                                Valor informado ({formatMinor(amountMinor, currencyCode)}) é menor que o saldo restante da previsão (
-                                {formatMinor(
-                                  getEntryRemainingMinor(selectedMatch),
-                                  selectedMatch.currencyCode,
-                                )}
-                                ):
-                              </p>
-                              <label className="flex items-start gap-2 text-[12px] text-[var(--text-primary)] cursor-pointer">
-                                <input
-                                  type="radio"
-                                  name="qe-match-settlement-mode"
-                                  checked={partialSettlementChoice === "PARTIAL"}
-                                  onChange={() => setPartialSettlementChoice("PARTIAL")}
-                                  className="mt-0.5 accent-[var(--accent-primary)]"
-                                />
-                                <span>
-                                  Abater como pagamento parcial (fica saldo restante de{" "}
-                                  <strong className="font-mono-ledger">
-                                    {formatMinor(
-                                      Math.max(
-                                        0,
-                                        getEntryRemainingMinor(selectedMatch) - amountMinor,
-                                      ),
-                                      selectedMatch.currencyCode,
-                                    )}
-                                  </strong>
-                                  )
-                                </span>
-                              </label>
-                              <label className="flex items-start gap-2 text-[12px] text-[var(--text-primary)] cursor-pointer">
-                                <input
-                                  type="radio"
-                                  name="qe-match-settlement-mode"
-                                  checked={partialSettlementChoice === "FINAL"}
-                                  onChange={() => setPartialSettlementChoice("FINAL")}
-                                  className="mt-0.5 accent-[var(--accent-primary)]"
-                                />
-                                <span>
-                                  Quitar totalmente pelo valor pago (encerrar previsão com economia/desconto)
-                                </span>
-                              </label>
-                            </div>
-                          )}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Opção 2: Lançamento extra sem aumentar o Previsto */}
-                  <label
-                    className={`flex items-start gap-2 p-2.5 rounded-[var(--radius-sm)] border cursor-pointer ${
-                      matchAction === "EXTRA"
-                        ? "border-[var(--accent-primary)] bg-[var(--bg-surface)]"
-                        : "border-[var(--border-hairline)] bg-[var(--bg-surface)]"
-                    }`}
-                  >
-                    <input
-                      type="radio"
-                      name="qe-pending-match-action"
-                      checked={matchAction === "EXTRA"}
-                      onChange={() => setMatchAction("EXTRA")}
-                      className="mt-0.5 accent-[var(--accent-primary)]"
-                    />
-                    <span className="min-w-0">
-                      <span className="block text-[12px] font-semibold text-[var(--text-primary)]">
-                        É um lançamento extra (não dar baixa na previsão)
-                      </span>
-                      <span className="block text-[11px] text-[var(--text-muted)]">
-                        Registra este valor apenas em Pago / Realizado, sem aumentar o Previsto e mantendo a previsão em aberto.
-                      </span>
-                    </span>
-                  </label>
-                </div>
-              </div>
-            )}
           </>
         ) : (
           /* ABA TRANSFERÊNCIA (Intra / Intercontexto + Multimoeda) */
           <>
+            {amountAndFxBlock}
             <div className="grid grid-cols-1 gap-3">
               <div>
                 <label
@@ -2535,5 +3278,214 @@ export function QuickEntryDrawer() {
         />
       )}
     </Drawer>
+
+    <EditEntryModal
+      entry={inlineEditEntry}
+      categories={mergedTargetCategories}
+      accounts={mergedContextAccounts}
+      contextTimezone={effectiveContext?.timezone}
+      canDelete={canCancelEntry}
+      onClose={() => setInlineEditEntry(null)}
+      onRequestDelete={(entry) => {
+        setInlineEditEntry(null);
+        setInlineDeleteEntry(entry as FinancialEntryViewDto);
+      }}
+      onRequestReverse={(entry) => {
+        setInlineEditEntry(null);
+        setInlineReverseEntry(entry as FinancialEntryViewDto);
+      }}
+      onSuccess={() => {
+        setInlineEditEntry(null);
+        appliedPrefillClassKeyRef.current = null;
+        setPrefillRefreshNonce((n) => n + 1);
+        void refreshWorkspace();
+        notifyDataChanged();
+      }}
+    />
+
+    <EntryDetailDrawer
+      entry={inlineDetailEntry}
+      categories={mergedTargetCategories}
+      accounts={mergedContextAccounts}
+      canSettle={canSettleEntry}
+      canReverse={canReverseEntry}
+      canCancel={canCancelEntry}
+      canAttach={canUpdateEntry}
+      canCreateEntry={Boolean(targetContextId)}
+      canUpdateEntry={canUpdateEntry}
+      onDivergenceResolved={() => {
+        appliedPrefillClassKeyRef.current = null;
+        setPrefillRefreshNonce((n) => n + 1);
+        void refreshWorkspace();
+        notifyDataChanged();
+      }}
+      onClose={() => setInlineDetailEntry(null)}
+      onRequestSettle={(entry) => {
+        setInlineDetailEntry(null);
+        setInlineSettleEntry(entry as FinancialEntryViewDto);
+      }}
+      onRequestEdit={canUpdateEntry
+        ? (entry) => {
+          setInlineDetailEntry(null);
+          setInlineEditEntry(entry as FinancialEntryViewDto);
+        }
+        : undefined}
+      onRequestReverse={(entry) => {
+        setInlineDetailEntry(null);
+        setInlineReverseEntry(entry as FinancialEntryViewDto);
+      }}
+      onRequestCancel={(entry) => {
+        setInlineDetailEntry(null);
+        setInlineCancelEntry(entry as FinancialEntryViewDto);
+      }}
+      onRequestDelete={canCancelEntry
+        ? (entry) => {
+          setInlineDetailEntry(null);
+          setInlineDeleteEntry(entry as FinancialEntryViewDto);
+        }
+        : undefined}
+    />
+
+    <SettleEntryModal
+      entry={inlineSettleEntry}
+      accounts={mergedContextAccounts}
+      contextTimezone={effectiveContext?.timezone}
+      canManageReserves={canManageReserves}
+      onClose={() => setInlineSettleEntry(null)}
+      onSuccess={() => {
+        setInlineSettleEntry(null);
+        appliedPrefillClassKeyRef.current = null;
+        setPrefillRefreshNonce((n) => n + 1);
+        void refreshWorkspace();
+        notifyDataChanged();
+      }}
+    />
+
+    <SafeDeleteConfirmModal
+      open={Boolean(inlineDeleteEntry)}
+      entityLabel="lançamento"
+      itemName={
+        inlineDeleteEntry
+          ? formatEntryDisplayHeader(
+              inlineDeleteEntry,
+              mergedTargetCategories,
+            ).title
+          : ""
+      }
+      itemSummary={
+        inlineDeleteEntry
+          ? formatMinor(
+              inlineDeleteEntry.plannedAmountMinor,
+              inlineDeleteEntry.currencyCode,
+            )
+          : undefined
+      }
+      blockedReason={
+        inlineDeleteEntry && inlineDeleteEntry.settledAmountMinor > 0
+          ? `Este lançamento já possui pagamento/recebimento ativo no valor de ${formatMinor(
+              inlineDeleteEntry.settledAmountMinor,
+              inlineDeleteEntry.currencyCode,
+            )}.`
+          : null
+      }
+      alternatives={
+        inlineDeleteEntry
+          ? [
+              ...(inlineDeleteEntry.settledAmountMinor > 0 && canReverseEntry
+                ? [
+                    {
+                      label: "Desfazer pagamento (Estorno)",
+                      icon: (
+                        <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                      ),
+                      onClick: () => setInlineReverseEntry(inlineDeleteEntry),
+                    },
+                  ]
+                : []),
+              ...(inlineDeleteEntry.settledAmountMinor === 0 && canCancelEntry
+                ? [
+                    {
+                      label: "Cancelar mantendo histórico",
+                      variant: "subtle" as const,
+                      onClick: () => setInlineCancelEntry(inlineDeleteEntry),
+                    },
+                  ]
+                : []),
+            ]
+          : []
+      }
+      onClose={() => setInlineDeleteEntry(null)}
+      onConfirmDelete={async () => {
+        if (!inlineDeleteEntry) return;
+        await ledgerApi.deleteEntry(inlineDeleteEntry.id);
+        pushToast({
+          tone: "success",
+          message: "Lançamento excluído definitivamente.",
+        });
+        appliedPrefillClassKeyRef.current = null;
+        setPrefillRefreshNonce((n) => n + 1);
+        await refreshWorkspace();
+        notifyDataChanged();
+      }}
+    />
+
+    <ReasonActionModal
+      open={Boolean(inlineReverseEntry)}
+      title="Desfazer pagamento (Estorno)"
+      subtitle={
+        inlineReverseEntry
+          ? `Esta ação cria um movimento inverso auditável para "${
+              formatEntryDisplayHeader(
+                inlineReverseEntry,
+                mergedTargetCategories,
+              ).title
+            }", preservando todo o histórico.`
+          : ""
+      }
+      confirmLabel="Confirmar estorno"
+      placeholder="Ex.: Lançamento pago na conta incorreta"
+      onClose={() => setInlineReverseEntry(null)}
+      onConfirm={async (reason, override) => {
+        if (!inlineReverseEntry) return;
+        await ledgerApi.reverseEntry(inlineReverseEntry.id, {
+          reason,
+          closedCycleOverrideReason: override,
+        });
+        pushToast({
+          tone: "success",
+          message: "Estorno registrado com histórico preservado.",
+        });
+        appliedPrefillClassKeyRef.current = null;
+        setPrefillRefreshNonce((n) => n + 1);
+        await refreshWorkspace();
+        notifyDataChanged();
+      }}
+    />
+
+    <ReasonActionModal
+      open={Boolean(inlineCancelEntry)}
+      title="Cancelar lançamento"
+      subtitle="Lançamentos cancelados saem da projeção futura e permanecem no histórico."
+      confirmLabel="Confirmar cancelamento"
+      placeholder="Ex.: Despesa descontinuada pelo fornecedor"
+      danger
+      onClose={() => setInlineCancelEntry(null)}
+      onConfirm={async (reason, override) => {
+        if (!inlineCancelEntry) return;
+        await ledgerApi.cancelEntry(inlineCancelEntry.id, {
+          reason,
+          closedCycleOverrideReason: override,
+        });
+        pushToast({
+          tone: "success",
+          message: "Lançamento cancelado com histórico preservado.",
+        });
+        appliedPrefillClassKeyRef.current = null;
+        setPrefillRefreshNonce((n) => n + 1);
+        await refreshWorkspace();
+        notifyDataChanged();
+      }}
+    />
+    </>
   );
 }

@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Calendar, Info, Trash2 } from "lucide-react";
+import { AlertTriangle, Calendar, Info, Trash2 } from "lucide-react";
 import {
   CivilDate,
   CurrencyRegistry,
@@ -391,10 +391,32 @@ export function RecurrenceRuleDrawer({
   const isIndexedExpense =
     entryKind === "EXPENSE" && amountMode === "PERCENTAGE_OF_REVENUE";
 
+  const isSubmonthlyFrequency =
+    effectiveFrequency === "DAILY" ||
+    effectiveFrequency === "WEEKLY" ||
+    effectiveFrequency === "BIWEEKLY_14D" ||
+    effectiveFrequency === "SEMI_MONTHLY" ||
+    (effectiveFrequency === "CUSTOM" &&
+      ((customIntervalUnit === "DAY" && customIntervalValue < 28) ||
+        (customIntervalUnit === "WEEK" && customIntervalValue < 4)));
+
+  const hasSubmonthlySubcategoryConflict =
+    canEditStructural &&
+    entryKind !== "PLANNED_RESERVE" &&
+    Boolean(subcategoryId) &&
+    isSubmonthlyFrequency;
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
     setFieldErrors({});
+
+    if (hasSubmonthlySubcategoryConflict) {
+      setErrorMsg(
+        "Recorrências diárias, semanais ou quinzenais geram mais de um lançamento por mês e não podem usar subcategoria específica. Use a categoria Geral ou frequência mensal ou superior.",
+      );
+      return;
+    }
 
     let resolvedIndexation: RecurrenceIndexationInput | null = null;
     if (isIndexedExpense) {
@@ -622,6 +644,7 @@ export function RecurrenceRuleDrawer({
             <Button
               variant="primary"
               loading={submitting}
+              disabled={hasSubmonthlySubcategoryConflict}
               onClick={(e) => void handleSubmit(e)}
             >
               {editingRule ? "Salvar alterações na série" : "Salvar recorrência"}
@@ -819,8 +842,40 @@ export function RecurrenceRuleDrawer({
               }
               required={entryKind !== "PLANNED_RESERVE"}
               hideCreateButtons={entryKind === "PLANNED_RESERVE"}
+              subcategoryHelpId="entry.subcategoryMonthlyUniqueness"
               categoryError={fieldErrors.categoryId}
             />
+            {hasSubmonthlySubcategoryConflict && (
+              <div
+                role="status"
+                className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--semantic-warning-bg)] border border-[var(--semantic-warning-border)] text-[12px] text-[var(--semantic-warning)] space-y-2"
+              >
+                <div className="flex items-start gap-2">
+                  <AlertTriangle
+                    className="w-4 h-4 shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Recorrências diárias, semanais ou quinzenais geram mais de
+                    um lançamento no mesmo mês, o que conflita com a regra de 1
+                    lançamento mensal por subcategoria. Deixe a subcategoria em{" "}
+                    <strong>Nenhuma (Geral)</strong> ou escolha frequência
+                    mensal ou superior.
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => {
+                    setSubcategoryId("");
+                    setErrorMsg(null);
+                  }}
+                >
+                  Usar categoria Geral
+                </Button>
+              </div>
+            )}
             {(() => {
               const editingHeader = editingRule
                 ? formatRecurrenceDisplayHeader(editingRule, mergedCategories)

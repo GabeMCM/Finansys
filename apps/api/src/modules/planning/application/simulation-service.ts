@@ -18,7 +18,18 @@ import {
   divideBigIntRoundHalfUp,
   Money,
 } from "@finance/money";
-import { and, asc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lte,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import type { AuthorizationService } from "../../../shared/application/authorization.ts";
 import type {
   TenantTransaction,
@@ -35,6 +46,10 @@ import type { CreditCardProjectionPort } from "../../credit/application/credit-p
 import type { CurrencyService } from "../../currency/application/currency-service.ts";
 import { organizations } from "../../identity/infrastructure/schema.ts";
 import { computeDerivedBalanceMinor } from "../../ledger/domain/balance-calculator.ts";
+import {
+  assertSubcategoryMonthlySlotAvailableInTx,
+  assertSubcategoryMonthlySlotsAvailableBatchInTx,
+} from "../../ledger/application/subcategory-uniqueness.ts";
 import {
   financialAccounts,
   financialEntries,
@@ -548,10 +563,40 @@ export class SimulationService {
         });
 
         const kind = (adj.entryKind ?? "EXPENSE") as "INCOME" | "EXPENSE";
-        const catId = adj.targetCategoryId ??
+        const rawCatId = adj.targetCategoryId ??
           await this.findFallbackCategoryInTx(tx, sim.contextId, kind);
+        let resolvedCatId = rawCatId;
+        let resolvedSubcatId: string | null = null;
+        if (rawCatId) {
+          const [catRow] = await tx.db
+            .select({ id: categories.id, parentId: categories.parentId })
+            .from(categories)
+            .where(
+              and(
+                eq(categories.id, rawCatId),
+                eq(categories.organizationId, tx.organizationId),
+                eq(categories.contextId, sim.contextId),
+              ),
+            )
+            .limit(1);
+          if (catRow?.parentId) {
+            resolvedCatId = catRow.parentId;
+            resolvedSubcatId = catRow.id;
+          }
+        }
 
-        if (adj.adjustmentType === "ADD_ONE_OFF" && adj.amountMinor && catId) {
+        if (
+          adj.adjustmentType === "ADD_ONE_OFF" && adj.amountMinor &&
+          resolvedCatId
+        ) {
+          if (resolvedSubcatId) {
+            await assertSubcategoryMonthlySlotAvailableInTx(tx, {
+              contextId: sim.contextId,
+              entryKind: kind,
+              subcategoryId: resolvedSubcatId,
+              competenceMonth: adj.startYearMonth,
+            });
+          }
           const due = CivilDate.parse(`${adj.startYearMonth}-10`);
           const [insOneOff] = await tx.db
             .insert(financialEntries)
@@ -565,7 +610,8 @@ export class SimulationService {
               currencyCode: adj.currencyCode.trim(),
               plannedAmountMinor: adj.amountMinor,
               settledAmountMinor: 0n,
-              categoryId: catId,
+              categoryId: resolvedCatId,
+              subcategoryId: resolvedSubcatId,
               competenceDate: compStart,
               dueDate: due.toString(),
               status: due.isOnOrBefore(windowEnd) ? "PENDING" : "PLANNED",
@@ -580,11 +626,42 @@ export class SimulationService {
         } else if (
           adj.adjustmentType === "ADD_RECURRENCE" &&
           adj.amountMinor !== null &&
-          catId
+          resolvedCatId
         ) {
+          const recStartDate = `${adj.startYearMonth}-10`;
           const endDate = adj.endYearMonth
             ? endDateOfYearMonth(adj.endYearMonth)
             : null;
+          if (resolvedSubcatId) {
+            const effectiveEnd = endDate ?? "9999-12-31";
+            const [overlapRule] = await tx.db
+              .select({
+                id: recurrenceRules.id,
+                description: recurrenceRules.description,
+              })
+              .from(recurrenceRules)
+              .where(
+                and(
+                  eq(recurrenceRules.organizationId, tx.organizationId),
+                  eq(recurrenceRules.contextId, sim.contextId),
+                  eq(recurrenceRules.entryKind, kind),
+                  eq(recurrenceRules.subcategoryId, resolvedSubcatId),
+                  eq(recurrenceRules.status, "ACTIVE"),
+                  lte(recurrenceRules.startDate, effectiveEnd),
+                  or(
+                    isNull(recurrenceRules.endDate),
+                    gte(recurrenceRules.endDate, recStartDate),
+                  ),
+                ),
+              )
+              .limit(1);
+            if (overlapRule) {
+              throw new DomainInvariantError(
+                `Não é possível promover a simulação: já existe uma regra recorrente ativa ("${overlapRule.description}") para esta subcategoria com vigência sobreposta.`,
+                "SUBCATEGORY_RECURRENCE_CONFLICT",
+              );
+            }
+          }
           const [createdRule] = await tx.db
             .insert(recurrenceRules)
             .values({
@@ -600,9 +677,10 @@ export class SimulationService {
               nominalDay: 10,
               shortMonthPolicy: "LAST_CALENDAR_DAY",
               weekendPolicy: "KEEP",
-              startDate: `${adj.startYearMonth}-10`,
+              startDate: recStartDate,
               endDate,
-              categoryId: catId,
+              categoryId: resolvedCatId,
+              subcategoryId: resolvedSubcatId,
               status: "ACTIVE",
               createdByUserId: tx.userId,
             })
@@ -689,7 +767,7 @@ export class SimulationService {
           adj.adjustmentType === "ADD_COMMITMENT" &&
           adj.amountMinor &&
           adj.installmentsCount &&
-          catId
+          resolvedCatId
         ) {
           const schedule = buildCommitmentSchedule({
             totalAmountMinor: adj.amountMinor,
@@ -702,6 +780,18 @@ export class SimulationService {
               startDate: CivilDate.parse(`${adj.startYearMonth}-10`),
             },
           });
+
+          if (resolvedSubcatId) {
+            await assertSubcategoryMonthlySlotsAvailableBatchInTx(
+              tx,
+              schedule.installments.map((inst) => ({
+                contextId: sim.contextId,
+                entryKind: kind,
+                subcategoryId: resolvedSubcatId,
+                competenceMonth: inst.competenceDate.slice(0, 7),
+              })),
+            );
+          }
 
           const commitmentId = generateUuidV7();
           await tx.db.insert(financialCommitments).values({
@@ -721,7 +811,8 @@ export class SimulationService {
             weekendPolicy: "KEEP",
             startDate: `${adj.startYearMonth}-10`,
             endDate: schedule.endDate,
-            categoryId: catId,
+            categoryId: resolvedCatId,
+            subcategoryId: resolvedSubcatId,
             scheduleVersion: 1,
             status: "ACTIVE",
             createdByUserId: tx.userId,
@@ -741,7 +832,8 @@ export class SimulationService {
                 currencyCode: adj.currencyCode.trim(),
                 plannedAmountMinor: inst.amountMinor,
                 settledAmountMinor: 0n,
-                categoryId: catId,
+                categoryId: resolvedCatId,
+                subcategoryId: resolvedSubcatId,
                 competenceDate: inst.competenceDate,
                 dueDate: inst.dueDate,
                 status: CivilDate.parse(inst.dueDate).isOnOrBefore(windowEnd)

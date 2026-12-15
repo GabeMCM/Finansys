@@ -171,7 +171,10 @@ export type HelpTopicId =
   | "planning.editOrDeleteRule"
   | "owner.fullAutonomyScope"
   // B9 - Baixa em Previsão Existente & Lançamento Extra (TASK-012 - 1)
-  | "entry.matchPendingOrExtra";
+  | "entry.matchPendingOrExtra"
+  // B10 - Auto-preenchimento Guiado & Unicidade Mensal por Subcategoria (TASK-014 - 2)
+  | "entry.subcategoryMonthlyUniqueness"
+  | "entry.autofillAndDateRule";
 
 export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
   // =========================================================================
@@ -1116,9 +1119,9 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     screen: "Lançamento Rápido & Extrato",
     title: "Identificação automática pela Categoria e Subcategoria",
     whatIs:
-      "Nos lançamentos simples de Receita e Despesa, a Categoria (ou Subcategoria escolhida) identifica o lançamento sem precisar digitar um título separado.",
+      "Nos lançamentos de Receita e Despesa, você escolhe primeiro a Categoria e a Subcategoria no topo. O sistema identifica o lançamento automaticamente (sem pedir título separado) e já puxa previsões em aberto ou sugestões do seu histórico.",
     impact:
-      "Torna o registro diário mais rápido e mantém o extrato limpo, exibindo detalhes opcionais apenas se você preencher Observações em Mais opções.",
+      "Acelera o registro diário, mantém o extrato limpo e evita duplicar contas previstas na mesma subcategoria dentro do mês.",
   },
   "transfer.paymentMethods": {
     id: "transfer.paymentMethods",
@@ -1176,9 +1179,29 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     screen: "Lançamento Rápido",
     title: "Dar baixa em previsão existente vs. Lançamento extra",
     whatIs:
-      "Quando já existe uma conta ou recorrência prevista na mesma categoria e mês, dar baixa quita ou abate essa previsão. Já o Lançamento extra registra um gasto ou ganho inesperado sem somar no valor Previsto do mês.",
+      "Quando já existe uma conta ou recorrência prevista na mesma categoria geral e mês, dar baixa quita ou abate essa previsão. Já o Lançamento extra registra um gasto ou ganho avulso na categoria raiz Geral sem somar no valor Previsto do mês.",
     impact:
       "Evita duplicar o valor Previsto em Planejamento vs. Realizado: a baixa mantém o Previsto original intacto, enquanto o lançamento extra entra apenas em Pago / Realizado.",
+  },
+  "entry.subcategoryMonthlyUniqueness": {
+    id: "entry.subcategoryMonthlyUniqueness",
+    section: "entries",
+    screen: "Lançamento Rápido & Recorrências",
+    title: "Um lançamento por subcategoria no mês",
+    whatIs:
+      "Cada subcategoria aceita apenas 1 lançamento ativo por mês no mesmo perfil financeiro. Se você pagar ou receber em 2 ou mais vezes no mês, cada valor entra como pagamento parcial sobre o mesmo lançamento.",
+    impact:
+      "Mantém controle exato de cada conta ou receita fixa do mês. Para gastos do dia a dia que se repetem no mês, escolha apenas a categoria principal (Geral) ou lance no Cartão de Crédito.",
+  },
+  "entry.autofillAndDateRule": {
+    id: "entry.autofillAndDateRule",
+    section: "entries",
+    screen: "Lançamento Rápido",
+    title: "Auto-preenchimento e data ao dar baixa",
+    whatIs:
+      "Ao escolher uma categoria ou subcategoria com previsão aberta, recorrência ativa ou histórico anterior, valor, conta bancária, forma de pagamento e centro de custo são sugeridos na hora. Em 'Sim, já paguei', a data fica em Hoje com botão rápido para usar o vencimento.",
+    impact:
+      "Reduz digitação sem distorcer a data real do extrato bancário. Qualquer ajuste manual feito no valor é preservado, com atalho para restaurar o valor previsto.",
   },
 };
 

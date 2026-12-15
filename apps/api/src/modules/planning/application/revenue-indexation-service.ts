@@ -35,6 +35,7 @@ import {
 } from "../../../shared/domain/errors.ts";
 import type { AuditService } from "../../audit/application/audit-service.ts";
 import type { CurrencyService } from "../../currency/application/currency-service.ts";
+import { findSubcategoryMonthConflictInTx } from "../../ledger/application/subcategory-uniqueness.ts";
 import {
   applySettledAccountsToEntryDtosInTx,
   loadSettledAccountsByEntryIdsInTx,
@@ -1377,6 +1378,19 @@ export class RevenueIndexationService implements RevenueIndexationCascadePort {
         `Complemento: ${originalExp.description}`;
       const compId = generateUuidV7();
       const now = this.clock.now();
+      let compSubcategoryId = originalExp.subcategoryId;
+      if (compSubcategoryId) {
+        const conflict = await findSubcategoryMonthConflictInTx(tx, {
+          contextId: div.contextId,
+          entryKind: "EXPENSE",
+          subcategoryId: compSubcategoryId,
+          competenceMonth: compDate.slice(0, 7),
+          lockRows: true,
+        });
+        if (conflict) {
+          compSubcategoryId = null;
+        }
+      }
 
       const cycleCheck = this.closedCycleGuard
         ? await this.closedCycleGuard.assertPeriodWritable(tx, {
@@ -1407,7 +1421,7 @@ export class RevenueIndexationService implements RevenueIndexationCascadePort {
           plannedAmountMinor: div.differenceMinor,
           settledAmountMinor: 0n,
           categoryId: originalExp.categoryId,
-          subcategoryId: originalExp.subcategoryId,
+          subcategoryId: compSubcategoryId,
           costCenterId: originalExp.costCenterId,
           expectedAccountId: originalExp.expectedAccountId,
           competenceDate: compDate,

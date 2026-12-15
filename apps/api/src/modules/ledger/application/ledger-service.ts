@@ -12,6 +12,8 @@ import type {
   DeleteAccountResponse,
   DeleteEntryResponse,
   EntryAttachmentDto,
+  EntryClassificationPrefillQuery,
+  EntryClassificationPrefillResponse,
   EntryStatus,
   ExpenseIndexationInput,
   FinancialAccountDto,
@@ -96,12 +98,16 @@ import {
   loadSettledAccountsByEntryIdsInTx,
 } from "../infrastructure/entry-settlement-queries.ts";
 import {
+  loadClassificationPrefillInTx,
+} from "./classification-prefill-queries.ts";
+import {
   deriveEntryDescription,
   loadPaymentMethodNamesByIdsInTx,
   resolveOptionalExpectedPaymentMethodInTx,
   resolveValidPaymentMethodForAccountInTx,
   seedDefaultPaymentMethodsForAccountInTx,
 } from "./payment-method-helper.ts";
+import { assertSubcategoryMonthlySlotAvailableInTx } from "./subcategory-uniqueness.ts";
 import {
   bankReconciliations,
   entryAttachments,
@@ -1028,6 +1034,32 @@ export class LedgerService {
     });
   }
 
+  async getClassificationPrefill(
+    organizationId: string,
+    userId: string,
+    contextId: string,
+    query: EntryClassificationPrefillQuery,
+  ): Promise<EntryClassificationPrefillResponse> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      await this.authz.requireContextPermission(tx, contextId, "entry:read");
+      const today = await this.getContextTodayInTx(tx, contextId);
+      return await loadClassificationPrefillInTx(tx, {
+        contextId,
+        query,
+        enrichEntries: (rows) => this.enrichEntriesInTx(tx, rows, today),
+        auditAnomalousAccess: (entityType, entityId) =>
+          this.audit.recordSecurityEvent({
+            organizationId: tx.organizationId,
+            actorUserId: tx.userId,
+            action: "ANOMALOUS_RESOURCE_ACCESS",
+            entityType,
+            entityId,
+          }),
+        revenueIndexationPort: this.revenueIndexationPort,
+      });
+    });
+  }
+
   async createEntryInTx(
     tx: TenantTransaction,
     contextId: string,
@@ -1110,6 +1142,12 @@ export class LedgerService {
           "VALIDATION_ERROR",
         );
       }
+      if (input.subcategoryId) {
+        throw new DomainInvariantError(
+          "Lançamento extra não pode ser criado em uma subcategoria (limite de 1 lançamento por mês). Utilize pagamento complementar ou lance na categoria raiz Geral.",
+          "SUBCATEGORY_MONTHLY_ENTRY_EXISTS",
+        );
+      }
     } else if (amountMode === "FIXED") {
       if (input.plannedAmountMinor === undefined) {
         throw new DomainInvariantError(
@@ -1135,6 +1173,13 @@ export class LedgerService {
       input.categoryId,
       input.subcategoryId ?? null,
     );
+    await assertSubcategoryMonthlySlotAvailableInTx(tx, {
+      contextId,
+      entryKind: input.entryKind,
+      subcategoryId: input.subcategoryId ?? null,
+      competenceMonth: input.competenceDate.slice(0, 7),
+      subcategoryName: catNames.subcategoryName ?? undefined,
+    });
     await validateCostCenterInContextInTx(
       tx,
       contextId,
@@ -1457,6 +1502,24 @@ export class LedgerService {
 
       const nextCompetenceDate = input.competenceDate ??
         existing.competenceDate;
+
+      if (
+        nextSubcategoryId &&
+        (nextSubcategoryId !== existing.subcategoryId ||
+          nextEntryKind !== existing.entryKind ||
+          nextCompetenceDate.slice(0, 7) !==
+            existing.competenceDate.slice(0, 7))
+      ) {
+        await assertSubcategoryMonthlySlotAvailableInTx(tx, {
+          contextId: existing.contextId,
+          entryKind: nextEntryKind,
+          subcategoryId: nextSubcategoryId,
+          competenceMonth: nextCompetenceDate.slice(0, 7),
+          excludeEntryId: existing.id,
+          subcategoryName: catNames.subcategoryName ?? undefined,
+        });
+      }
+
       const nextAmountMode = (input.amountMode ?? existing.amountMode) as
         | "FIXED"
         | "PERCENTAGE_OF_REVENUE";

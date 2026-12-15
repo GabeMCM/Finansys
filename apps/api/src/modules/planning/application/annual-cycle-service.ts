@@ -37,6 +37,7 @@ import {
 import type { AuditService } from "../../audit/application/audit-service.ts";
 import { organizations } from "../../identity/infrastructure/schema.ts";
 import { computeEffectiveEntryStatus } from "../../ledger/domain/balance-calculator.ts";
+import { assertSubcategoryMonthlySlotsAvailableBatchInTx } from "../../ledger/application/subcategory-uniqueness.ts";
 import {
   type EntrySettledAccountsInfo,
   loadSettledAccountsByEntryIdsInTx,
@@ -1411,6 +1412,17 @@ export class AnnualCycleService {
             });
           }
           if (manualValues.length > 0) {
+            if (item.subcategoryId) {
+              await assertSubcategoryMonthlySlotsAvailableBatchInTx(
+                tx,
+                manualValues.map((mv) => ({
+                  contextId,
+                  entryKind,
+                  subcategoryId: item.subcategoryId,
+                  competenceMonth: mv.competenceDate.slice(0, 7),
+                })),
+              );
+            }
             const insertedManual = await tx.db
               .insert(financialEntries)
               .values(manualValues)

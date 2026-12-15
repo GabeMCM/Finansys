@@ -44,6 +44,11 @@ import {
   resolveValidPaymentMethodForAccountInTx,
 } from "../../ledger/application/payment-method-helper.ts";
 import {
+  assertSubcategoryMonthlySlotsAvailableBatchInTx,
+  findSubcategoryMonthConflictInTx,
+  isSubMonthlyRecurrenceFrequency,
+} from "../../ledger/application/subcategory-uniqueness.ts";
+import {
   financialAccounts,
   financialEntries,
   ledgerMovements,
@@ -340,6 +345,20 @@ export class CommitmentService {
         input.costCenterId ?? null,
       );
 
+      if (
+        input.subcategoryId &&
+        isSubMonthlyRecurrenceFrequency(
+          input.frequency,
+          input.customIntervalUnit ?? null,
+          input.customIntervalValue ?? null,
+        )
+      ) {
+        throw new DomainInvariantError(
+          "Parcelamentos com frequência diária, semanal ou quinzenal geram múltiplas parcelas no mesmo mês. Para respeitar o limite de 1 lançamento por subcategoria/mês, utilize a categoria raiz Geral ou frequência Mensal ou superior.",
+          "SUBCATEGORY_RECURRENCE_CONFLICT",
+        );
+      }
+
       const schedule = buildCommitmentSchedule({
         totalAmountMinor: BigInt(input.totalAmountMinor),
         installmentsCount: input.installmentsCount,
@@ -588,6 +607,20 @@ export class CommitmentService {
         const nextWeekend = input.weekendPolicy ?? commitment.weekendPolicy;
         const nextStartDate = input.startDate ?? commitment.startDate;
 
+        if (
+          nextSubcategoryId &&
+          isSubMonthlyRecurrenceFrequency(
+            nextFrequency,
+            nextCustomUnit,
+            nextCustomVal,
+          )
+        ) {
+          throw new DomainInvariantError(
+            "Parcelamentos com frequência diária, semanal ou quinzenal geram múltiplas parcelas no mesmo mês. Para respeitar o limite de 1 lançamento por subcategoria/mês, utilize a categoria raiz Geral ou frequência Mensal ou superior.",
+            "SUBCATEGORY_RECURRENCE_CONFLICT",
+          );
+        }
+
         const schedule = buildCommitmentSchedule({
           totalAmountMinor: nextTotalMinor,
           installmentsCount: nextInstallmentsCount,
@@ -697,6 +730,34 @@ export class CommitmentService {
         }
       } else {
         // Metadata-only update on commitment + open installments
+        if (
+          nextSubcategoryId && nextSubcategoryId !== commitment.subcategoryId
+        ) {
+          const openInstRows = await tx.db
+            .select({
+              id: financialEntries.id,
+              competenceDate: financialEntries.competenceDate,
+            })
+            .from(financialEntries)
+            .where(
+              and(
+                eq(financialEntries.organizationId, tx.organizationId),
+                eq(financialEntries.commitmentId, commitmentId),
+                inArray(financialEntries.status, ["PLANNED", "PENDING"]),
+              ),
+            );
+          await assertSubcategoryMonthlySlotsAvailableBatchInTx(
+            tx,
+            openInstRows.map((e) => ({
+              contextId: commitment.contextId,
+              entryKind: nextEntryKind,
+              subcategoryId: nextSubcategoryId,
+              competenceMonth: e.competenceDate.slice(0, 7),
+              excludeEntryId: e.id,
+            })),
+          );
+        }
+
         await tx.db
           .update(financialCommitments)
           .set({
@@ -1018,6 +1079,7 @@ export class CommitmentService {
 
       const settlementYm = input.settlementDate.slice(0, 7);
       const affectedScopes: RevenueAffectedScope[] = [];
+      const claimedMonthsForSubcategory = new Set<string>();
 
       for (const entry of entries) {
         if (entry.status === "PARTIALLY_SETTLED") {
@@ -1035,9 +1097,34 @@ export class CommitmentService {
           );
         }
 
-        const nextCompetence = entry.competenceDate.slice(0, 7) > settlementYm
+        let nextCompetence = entry.competenceDate.slice(0, 7) > settlementYm
           ? input.settlementDate
           : entry.competenceDate;
+
+        if (
+          entry.subcategoryId &&
+          nextCompetence.slice(0, 7) !== entry.competenceDate.slice(0, 7)
+        ) {
+          const targetYm = nextCompetence.slice(0, 7);
+          const subKey = `${entry.subcategoryId}:${targetYm}`;
+          if (claimedMonthsForSubcategory.has(subKey)) {
+            nextCompetence = entry.competenceDate;
+          } else {
+            const conflict = await findSubcategoryMonthConflictInTx(tx, {
+              contextId: commitment.contextId,
+              entryKind: entry.entryKind as "INCOME" | "EXPENSE",
+              subcategoryId: entry.subcategoryId,
+              competenceMonth: targetYm,
+              excludeEntryId: entry.id,
+              lockRows: true,
+            });
+            if (conflict) {
+              nextCompetence = entry.competenceDate;
+            } else {
+              claimedMonthsForSubcategory.add(subKey);
+            }
+          }
+        }
 
         const datesToCheck = nextCompetence !== entry.competenceDate
           ? [entry.competenceDate, nextCompetence]
@@ -1224,6 +1311,19 @@ export class CommitmentService {
       const entryKind = commitment.direction === "RECEIVABLE"
         ? "INCOME"
         : "EXPENSE";
+      let payoffSubcategoryId = commitment.subcategoryId;
+      if (payoffSubcategoryId) {
+        const payoffConflict = await findSubcategoryMonthConflictInTx(tx, {
+          contextId: commitment.contextId,
+          entryKind,
+          subcategoryId: payoffSubcategoryId,
+          competenceMonth: input.settlementDate.slice(0, 7),
+          lockRows: true,
+        });
+        if (payoffConflict) {
+          payoffSubcategoryId = null;
+        }
+      }
       const payoffEntryId = generateUuidV7();
       const payoffMinor = BigInt(input.payoffAmountMinor);
 
@@ -1253,7 +1353,7 @@ export class CommitmentService {
           plannedAmountMinor: nominalRemaining,
           settledAmountMinor: payoffMinor,
           categoryId: commitment.categoryId,
-          subcategoryId: commitment.subcategoryId,
+          subcategoryId: payoffSubcategoryId,
           costCenterId: commitment.costCenterId ?? null,
           expectedAccountId: account.id,
           expectedPaymentMethodId: pm?.id ?? null,
@@ -1362,6 +1462,20 @@ export class CommitmentService {
         .for("update");
 
       const nextVersion = commitment.scheduleVersion + 1;
+      if (
+        commitment.subcategoryId &&
+        isSubMonthlyRecurrenceFrequency(
+          input.frequency,
+          input.customIntervalUnit ?? null,
+          input.customIntervalValue ?? null,
+        )
+      ) {
+        throw new DomainInvariantError(
+          "Parcelamentos com frequência diária, semanal ou quinzenal geram múltiplas parcelas no mesmo mês. Para respeitar o limite de 1 lançamento por subcategoria/mês, utilize a categoria raiz Geral ou frequência Mensal ou superior.",
+          "SUBCATEGORY_RECURRENCE_CONFLICT",
+        );
+      }
+
       const schedule = buildCommitmentSchedule({
         totalAmountMinor: BigInt(input.newTotalRemainingMinor),
         installmentsCount: input.newInstallmentsCount,
@@ -1588,6 +1702,29 @@ export class CommitmentService {
       closedCycleOverrideReason?: string | null;
     },
   ) {
+    if (params.commitment.subcategoryId && params.installments.length > 0) {
+      const seenYm = new Set<string>();
+      for (const inst of params.installments) {
+        const ym = inst.competenceDate.slice(0, 7);
+        if (seenYm.has(ym)) {
+          throw new DomainInvariantError(
+            "Não é possível gerar duas parcelas na mesma subcategoria dentro do mesmo mês. Utilize frequência Mensal ou superior, ou mantenha na categoria raiz Geral.",
+            "SUBCATEGORY_MONTHLY_ENTRY_EXISTS",
+          );
+        }
+        seenYm.add(ym);
+      }
+      await assertSubcategoryMonthlySlotsAvailableBatchInTx(
+        tx,
+        params.installments.map((inst) => ({
+          contextId: params.commitment.contextId,
+          entryKind: params.entryKind,
+          subcategoryId: params.commitment.subcategoryId,
+          competenceMonth: inst.competenceDate.slice(0, 7),
+        })),
+      );
+    }
+
     const [ctxRows, orgRows, cycleRows] = await Promise.all([
       tx.db
         .select({ timezone: financialContexts.timezone })

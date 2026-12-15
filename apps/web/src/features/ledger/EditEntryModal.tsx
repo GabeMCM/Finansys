@@ -101,6 +101,7 @@ export function EditEntryModal({
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   const lastEntryIdRef = useRef<string | null>(null);
 
@@ -129,6 +130,7 @@ export function EditEntryModal({
     setNeedsClosedOverride(false);
     setCreateAccountOpen(false);
     setErrorMsg(null);
+    setFieldErrors({});
 
     let active = true;
     costCentersApi
@@ -163,6 +165,7 @@ export function EditEntryModal({
     e.preventDefault();
     if (!entry) return;
     setErrorMsg(null);
+    setFieldErrors({});
 
     if (!categoryId) {
       setErrorMsg("Selecione uma categoria.");
@@ -213,11 +216,12 @@ export function EditEntryModal({
       onSuccess(updated);
       onClose();
     } catch (err) {
-      const msg = humanizeUnknownError(err).message;
-      if (msg.toLowerCase().includes("intervenção excepcional")) {
+      const h = humanizeUnknownError(err);
+      if (h.message.toLowerCase().includes("intervenção excepcional")) {
         setNeedsClosedOverride(true);
       }
-      setErrorMsg(msg);
+      setErrorMsg(h.message);
+      setFieldErrors(h.fieldErrors);
     } finally {
       setSubmitting(false);
     }
@@ -475,7 +479,9 @@ export function EditEntryModal({
           categoryLabel="Categoria"
           subcategoryLabel="Subcategoria"
           categoryHelpId="entry.categoryAsTitle"
+          subcategoryHelpId="entry.subcategoryMonthlyUniqueness"
           emptySubcategoryOptionLabel="Geral"
+          categoryError={fieldErrors.subcategoryId ?? fieldErrors.categoryId}
           required
         />
 

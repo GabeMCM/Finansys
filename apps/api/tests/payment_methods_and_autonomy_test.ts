@@ -551,8 +551,8 @@ Deno.test({
                 subcategoryId: expenseSub.id,
                 expectedAccountId: checkingAcc.id,
                 expectedPaymentMethodId: customChequeMethod.id,
-                competenceDate: "2026-12-14",
-                dueDate: "2026-12-14",
+                competenceDate: "2026-11-14",
+                dueDate: "2026-11-14",
               },
             },
           );

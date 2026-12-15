@@ -9,7 +9,7 @@ import {
 } from "@/shared/errors/humanizeError.ts";
 
 const TECHNICAL_LEAK_REGEX =
-  /(\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b(?:400|401|403|404|409|422|429|500|502|503)\b|ERR_|ECONN|UNPROCESSABLE|INTERCONTEXT_DESCRIPTION_REQUIRED|ACCOUNT_ARCHIVED|RESERVE_INSUFFICIENT_BALANCE|RESERVE_NON_ZERO_BALANCE|RESERVE_IMMUTABLE_STATE|RESERVE_ACCOUNT_CURRENCY_MISMATCH|RESERVE_CONTEXT_MISMATCH|ACCOUNT_HAS_ACTIVE_RESERVES|RESERVE_REVERSAL_LINKED_ENTRY|RESOURCE_HAS_MOVEMENTS|PAYMENT_METHOD_IN_USE|INVOICE_NOT_OPEN_FOR_EDIT|RETURN_TO_FREE|EXPENSE_UTILIZATION|TypeError|ZodError|stacktrace|SQLSTATE)/i;
+  /(\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b|\b(?:400|401|403|404|409|422|429|500|502|503)\b|ERR_|ECONN|UNPROCESSABLE|INTERCONTEXT_DESCRIPTION_REQUIRED|ACCOUNT_ARCHIVED|RESERVE_INSUFFICIENT_BALANCE|RESERVE_NON_ZERO_BALANCE|RESERVE_IMMUTABLE_STATE|RESERVE_ACCOUNT_CURRENCY_MISMATCH|RESERVE_CONTEXT_MISMATCH|ACCOUNT_HAS_ACTIVE_RESERVES|RESERVE_REVERSAL_LINKED_ENTRY|RESOURCE_HAS_MOVEMENTS|PAYMENT_METHOD_IN_USE|INVOICE_NOT_OPEN_FOR_EDIT|SUBCATEGORY_MONTHLY_ENTRY_EXISTS|SUBCATEGORY_RECURRENCE_CONFLICT|RETURN_TO_FREE|EXPENSE_UTILIZATION|TypeError|ZodError|stacktrace|SQLSTATE)/i;
 
 const INTERNAL_ERROR_FALLBACK =
   "Não foi possível completar sua solicitação agora. Tente novamente em instantes.";
@@ -58,6 +58,18 @@ describe("humanizeError (diretriz de linguagem humana do PO)", () => {
         rawMsg:
           "Esta compra possui parcelas em fatura fechada, rolada ou paga e não pode ser excluída.",
         expectedPart: "fatura fechada, rolada ou paga",
+      },
+      {
+        code: "SUBCATEGORY_MONTHLY_ENTRY_EXISTS",
+        rawMsg:
+          'A subcategoria "Aluguel" já possui um lançamento ativo em 12/2026 (Quitado · R$ 1.800,00).',
+        expectedPart: "12/2026",
+      },
+      {
+        code: "SUBCATEGORY_RECURRENCE_CONFLICT",
+        rawMsg:
+          'Já existe outra regra recorrente ativa ocupando "Energia Elétrica" neste período.',
+        expectedPart: "Energia Elétrica",
       },
     ];
 

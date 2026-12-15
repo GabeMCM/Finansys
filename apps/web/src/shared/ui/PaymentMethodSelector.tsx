@@ -137,6 +137,19 @@ export function PaymentMethodSelector({
       return;
     }
 
+    if (!accountId) {
+      prevAccountIdRef.current = accountId;
+      prevMethodsSigRef.current = methodsSig;
+      prevAutoSelectRef.current = shouldAutoNow;
+      if (value) onChangeRef.current("");
+      return;
+    }
+
+    // Enquanto as formas desta conta ainda carregam, não descartar value pré-preenchido (ex.: previsão TASK-014)
+    if (cachedList === undefined) {
+      return;
+    }
+
     const prevMethodsList = prevAccountIdRef.current
       ? (paymentMethodsByAccount[prevAccountIdRef.current] ?? [])
       : [];
@@ -147,11 +160,6 @@ export function PaymentMethodSelector({
     prevAccountIdRef.current = accountId;
     prevMethodsSigRef.current = methodsSig;
     prevAutoSelectRef.current = shouldAutoNow;
-
-    if (!accountId) {
-      if (value) onChangeRef.current("");
-      return;
-    }
 
     // Se a forma já selecionada pertence à conta atual, preserva
     if (value && activeMethods.some((m) => m.id === value)) {
@@ -192,6 +200,7 @@ export function PaymentMethodSelector({
     }
   }, [
     accountId,
+    cachedList,
     activeMethods,
     allowEmptyOption,
     autoSelectDefault,

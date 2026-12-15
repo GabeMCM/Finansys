@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { CalendarClock, Info, Trash2 } from "lucide-react";
+import { AlertTriangle, CalendarClock, Info, Trash2 } from "lucide-react";
 import {
   CivilDate,
   CurrencyRegistry,
@@ -292,9 +292,26 @@ export function CommitmentDrawer({
     weekendPolicy,
   ]);
 
+  const isSubmonthlyCommitmentFreq =
+    frequency === "BIWEEKLY_14D" ||
+    frequency === "SEMI_MONTHLY" ||
+    (frequency === "CUSTOM" &&
+      ((customIntervalUnit === "DAY" && customIntervalValue < 28) ||
+        (customIntervalUnit === "WEEK" && customIntervalValue < 4)));
+
+  const hasSubmonthlySubcategoryConflict =
+    canEditStructural && Boolean(subcategoryId) && isSubmonthlyCommitmentFreq;
+
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setErrorMsg(null);
+
+    if (hasSubmonthlySubcategoryConflict) {
+      setErrorMsg(
+        "Parcelamentos quinzenais ou com intervalo menor que 1 mês geram mais de uma parcela no mesmo mês e exigem categoria Geral (sem subcategoria específica).",
+      );
+      return;
+    }
 
     if (!name.trim()) {
       setErrorMsg("Informe um nome para o compromisso.");
@@ -425,6 +442,7 @@ export function CommitmentDrawer({
             <Button
               variant="primary"
               loading={submitting}
+              disabled={hasSubmonthlySubcategoryConflict}
               onClick={(e) => void handleSubmit(e)}
             >
               {isEditing ? "Salvar alterações" : "Cadastrar financiamento"}
@@ -777,7 +795,38 @@ export function CommitmentDrawer({
           categoryLabel="Categoria"
           subcategoryLabel="Subcategoria (opcional)"
           emptySubcategoryOptionLabel="Nenhuma"
+          subcategoryHelpId="entry.subcategoryMonthlyUniqueness"
         />
+        {hasSubmonthlySubcategoryConflict && (
+          <div
+            role="status"
+            className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--semantic-warning-bg)] border border-[var(--semantic-warning-border)] text-[12px] text-[var(--semantic-warning)] space-y-2"
+          >
+            <div className="flex items-start gap-2">
+              <AlertTriangle
+                className="w-4 h-4 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <span>
+                Parcelamentos quinzenais ou com intervalo menor que 1 mês geram
+                mais de uma parcela no mesmo mês. Use a categoria{" "}
+                <strong>Geral (sem subcategoria)</strong> ou periodicidade
+                mensal ou superior.
+              </span>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setSubcategoryId("");
+                setErrorMsg(null);
+              }}
+            >
+              Usar categoria Geral
+            </Button>
+          </div>
+        )}
 
         <div>
           <label

@@ -14,6 +14,11 @@ export const CivilDateSchema = z
   });
 export type CivilDateString = z.infer<typeof CivilDateSchema>;
 
+export const YearMonthSchema = z
+  .string()
+  .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Expected year-month format YYYY-MM");
+export type YearMonth = z.infer<typeof YearMonthSchema>;
+
 export const IsoTimestampSchema = z.string().datetime({ offset: true });
 export type IsoTimestamp = z.infer<typeof IsoTimestampSchema>;
 

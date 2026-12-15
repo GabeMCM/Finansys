@@ -1704,6 +1704,12 @@ export class ReserveService {
               targetEntryId = existingRows[0].id;
             } else {
               const newExp = input.newExpense!;
+              if (newExp.isUnplannedExtra && newExp.subcategoryId) {
+                throw new DomainInvariantError(
+                  "Lançamento extra não pode ser criado em uma subcategoria (limite de 1 lançamento por mês). Utilize pagamento complementar ou lance na categoria raiz Geral.",
+                  "SUBCATEGORY_MONTHLY_ENTRY_EXISTS",
+                );
+              }
               const createdEntry = await this.ledgerService.createEntryInTx(
                 tx,
                 reserve.contextId,

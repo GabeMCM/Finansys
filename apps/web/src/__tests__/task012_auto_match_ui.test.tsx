@@ -385,6 +385,9 @@ describe("TASK-012 — Baixa Automática em Previsão Existente & Lançamento Ex
     renderQuickEntryHarness();
     await screen.findByText("Workspace Pronto");
     fireEvent.click(screen.getByText("Abrir Novo Lançamento"));
+    fireEvent.change(await screen.findByLabelText(/^Subcategoria/i), {
+      target: { value: SUBCAT_ENERGIA_ID },
+    });
 
     const matchCard = await screen.findByTestId("pending-match-card");
     expect(matchCard).toHaveTextContent(
@@ -451,6 +454,9 @@ describe("TASK-012 — Baixa Automática em Previsão Existente & Lançamento Ex
     renderQuickEntryHarness();
     await screen.findByText("Workspace Pronto");
     fireEvent.click(screen.getByText("Abrir Novo Lançamento"));
+    fireEvent.change(await screen.findByLabelText(/^Subcategoria/i), {
+      target: { value: SUBCAT_ENERGIA_ID },
+    });
 
     const matchCard = await screen.findByTestId("pending-match-card");
 
@@ -476,6 +482,9 @@ describe("TASK-012 — Baixa Automática em Previsão Existente & Lançamento Ex
 
     // Reabre e escolhe Quitar totalmente pelo valor pago (FINAL)
     fireEvent.click(screen.getByText("Abrir Novo Lançamento"));
+    fireEvent.change(await screen.findByLabelText(/^Subcategoria/i), {
+      target: { value: SUBCAT_ENERGIA_ID },
+    });
     const matchCard2 = await screen.findByTestId("pending-match-card");
     const amountInput2 = document.getElementById("qe-amount") as HTMLInputElement;
     fireEvent.focus(amountInput2);
@@ -504,7 +513,10 @@ describe("TASK-012 — Baixa Automática em Previsão Existente & Lançamento Ex
       plannedAmountMinor: 12_000,
       remainingAmountMinor: 12_000,
     });
-    const entryEnergia = makePendingEntry();
+    const entryEnergia = makePendingEntry({
+      subcategoryId: null,
+      subcategoryName: null,
+    });
 
     vi.stubGlobal(
       "fetch",
@@ -622,6 +634,9 @@ describe("TASK-012 — Baixa Automática em Previsão Existente & Lançamento Ex
     // 2) Com previsão em aberto + Pagar usando reserva -> envia existingEntryId
     returnPendingMatch = true;
     fireEvent.click(screen.getByText("Abrir Novo Lançamento"));
+    fireEvent.change(await screen.findByLabelText(/^Subcategoria/i), {
+      target: { value: SUBCAT_ENERGIA_ID },
+    });
     await screen.findByTestId("pending-match-card");
 
     const amountInput2 = document.getElementById("qe-amount") as HTMLInputElement;

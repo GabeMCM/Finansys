@@ -46,6 +46,7 @@ import {
 } from "../../credit/infrastructure/schema.ts";
 import type { CurrencyService } from "../../currency/application/currency-service.ts";
 import { organizations } from "../../identity/infrastructure/schema.ts";
+import { isSubMonthlyRecurrenceFrequency } from "../../ledger/application/subcategory-uniqueness.ts";
 import {
   financialAccounts,
   financialEntries,
@@ -57,6 +58,7 @@ import type {
   RevenueAffectedScope,
   RevenueIndexationCascadePort,
 } from "../../planning/application/revenue-indexation-port.ts";
+import { recurrenceRules } from "../../planning/infrastructure/schema.ts";
 import { FxBatchResolver } from "../../reporting/application/fx-batch-resolver.ts";
 import {
   categories,
@@ -1553,6 +1555,50 @@ export class OrganizationModuleService {
         excludeCategoryId: existing.id,
       });
 
+      if (oldParentId === null && targetParentId !== null) {
+        const dupMonthRes = await tx.db.execute(sql`
+          SELECT to_char(competence_date, 'YYYY-MM') AS ym
+          FROM financial_entries
+          WHERE organization_id = ${tx.organizationId}
+            AND context_id = ${contextId}::uuid
+            AND category_id = ${existing.id}::uuid
+            AND subcategory_id IS NULL
+            AND status <> 'CANCELLED'
+          GROUP BY entry_kind, to_char(competence_date, 'YYYY-MM')
+          HAVING COUNT(*) > 1
+          LIMIT 1
+        `);
+        const firstDup = (
+          dupMonthRes as unknown as Array<{ ym: string }>
+        )[0];
+        if (firstDup) {
+          const mm = firstDup.ym.slice(5, 7);
+          const yyyy = firstDup.ym.slice(0, 4);
+          throw new DomainInvariantError(
+            `Não é possível rebaixar "${existing.name}" para subcategoria porque ela possui múltiplos lançamentos ativos em ${mm}/${yyyy}. Subcategorias aceitam no máximo 1 lançamento ativo por mês.`,
+            "SUBCATEGORY_MONTHLY_ENTRY_EXISTS",
+          );
+        }
+
+        const rootActiveRules = await tx.db
+          .select()
+          .from(recurrenceRules)
+          .where(
+            and(
+              eq(recurrenceRules.organizationId, tx.organizationId),
+              eq(recurrenceRules.contextId, contextId),
+              eq(recurrenceRules.categoryId, existing.id),
+              isNull(recurrenceRules.subcategoryId),
+              eq(recurrenceRules.status, "ACTIVE"),
+            ),
+          );
+        this.assertActiveRulesValidForSubcategory(
+          rootActiveRules,
+          [],
+          `Não é possível rebaixar "${existing.name}" para subcategoria`,
+        );
+      }
+
       const now = this.clock.now();
       const closedInfo = await loadClosedCycleContextInfoInTx(tx, contextId);
 
@@ -1912,6 +1958,89 @@ export class OrganizationModuleService {
             },
           });
         }
+      }
+
+      if (destSubcategoryId !== null) {
+        const closedYearClause =
+          !migrateClosed && closedInfo.closedCycleYears.length > 0
+            ? sql`AND EXTRACT(YEAR FROM competence_date)::int NOT IN (${
+              sql.join(
+                closedInfo.closedCycleYears.map((y) => sql`${y}`),
+                sql`, `,
+              )
+            })`
+            : sql``;
+        const sourceCondition = sourceIsSubcategory
+          ? sql`subcategory_id = ${source.id}::uuid`
+          : sql`(category_id = ${source.id}::uuid AND subcategory_id IS NULL)`;
+
+        const collisionRes = await tx.db.execute(sql`
+          SELECT s.ym
+          FROM (
+            SELECT entry_kind, to_char(competence_date, 'YYYY-MM') AS ym
+            FROM financial_entries
+            WHERE organization_id = ${tx.organizationId}
+              AND context_id = ${contextId}::uuid
+              AND status <> 'CANCELLED'
+              AND ${sourceCondition}
+              ${closedYearClause}
+          ) s
+          INNER JOIN (
+            SELECT entry_kind, to_char(competence_date, 'YYYY-MM') AS ym
+            FROM financial_entries
+            WHERE organization_id = ${tx.organizationId}
+              AND context_id = ${contextId}::uuid
+              AND status <> 'CANCELLED'
+              AND subcategory_id = ${destSubcategoryId}::uuid
+          ) t ON t.entry_kind = s.entry_kind AND t.ym = s.ym
+          LIMIT 1
+        `);
+        const firstCollision = (
+          collisionRes as unknown as Array<{ ym: string }>
+        )[0];
+        if (firstCollision) {
+          const mm = firstCollision.ym.slice(5, 7);
+          const yyyy = firstCollision.ym.slice(0, 4);
+          throw new DomainInvariantError(
+            `Não é possível mesclar "${source.name}" em "${target.name}" porque ambas possuem lançamentos ativos no mês ${mm}/${yyyy}. Mova ou remova um dos lançamentos antes de mesclar.`,
+            "SUBCATEGORY_MONTHLY_ENTRY_EXISTS",
+          );
+        }
+
+        const [sourceRules, targetRules] = await Promise.all([
+          tx.db
+            .select()
+            .from(recurrenceRules)
+            .where(
+              and(
+                eq(recurrenceRules.organizationId, tx.organizationId),
+                eq(recurrenceRules.contextId, contextId),
+                eq(recurrenceRules.status, "ACTIVE"),
+                sourceIsSubcategory
+                  ? eq(recurrenceRules.subcategoryId, source.id)
+                  : and(
+                    eq(recurrenceRules.categoryId, source.id),
+                    isNull(recurrenceRules.subcategoryId),
+                  ),
+              ),
+            ),
+          tx.db
+            .select()
+            .from(recurrenceRules)
+            .where(
+              and(
+                eq(recurrenceRules.organizationId, tx.organizationId),
+                eq(recurrenceRules.contextId, contextId),
+                eq(recurrenceRules.status, "ACTIVE"),
+                eq(recurrenceRules.subcategoryId, destSubcategoryId),
+              ),
+            ),
+        ]);
+        this.assertActiveRulesValidForSubcategory(
+          sourceRules,
+          targetRules,
+          `Não é possível mesclar "${source.name}" em "${target.name}"`,
+        );
       }
 
       const directMergeRes = await cascadeMergeDirectLinksInTx({
@@ -2522,5 +2651,56 @@ export class OrganizationModuleService {
       throw new ResourceNotFoundError("Contexto financeiro não encontrado.");
     }
     return rows[0];
+  }
+
+  private assertActiveRulesValidForSubcategory(
+    migratingRules: readonly (typeof recurrenceRules.$inferSelect)[],
+    existingTargetRules: readonly (typeof recurrenceRules.$inferSelect)[],
+    actionPrefix: string,
+  ): void {
+    for (const r of migratingRules) {
+      if (
+        isSubMonthlyRecurrenceFrequency(
+          r.frequency,
+          r.customIntervalUnit,
+          r.customIntervalValue,
+        )
+      ) {
+        throw new DomainInvariantError(
+          `${actionPrefix} porque existe uma regra recorrente ativa ("${r.description}") com frequência sub-mensal incompatível com o limite de 1 lançamento por mês da subcategoria.`,
+          "SUBCATEGORY_RECURRENCE_CONFLICT",
+        );
+      }
+    }
+
+    const overlaps = (
+      a: typeof recurrenceRules.$inferSelect,
+      b: typeof recurrenceRules.$inferSelect,
+    ) =>
+      a.entryKind === b.entryKind &&
+      a.startDate <= (b.endDate ?? "9999-12-31") &&
+      (a.endDate ?? "9999-12-31") >= b.startDate;
+
+    for (let i = 0; i < migratingRules.length; i++) {
+      const rule = migratingRules[i];
+      for (const targetRule of existingTargetRules) {
+        if (overlaps(rule, targetRule)) {
+          throw new DomainInvariantError(
+            `${actionPrefix} porque a regra recorrente "${rule.description}" conflita com "${targetRule.description}" na subcategoria de destino.`,
+            "SUBCATEGORY_RECURRENCE_CONFLICT",
+          );
+        }
+      }
+      for (let j = i + 1; j < migratingRules.length; j++) {
+        if (overlaps(rule, migratingRules[j])) {
+          throw new DomainInvariantError(
+            `${actionPrefix} porque há duas regras recorrentes ativas sobrepostas ("${rule.description}" e "${
+              migratingRules[j].description
+            }"), incompatíveis com o limite de 1 lançamento por mês da subcategoria.`,
+            "SUBCATEGORY_RECURRENCE_CONFLICT",
+          );
+        }
+      }
+    }
   }
 }

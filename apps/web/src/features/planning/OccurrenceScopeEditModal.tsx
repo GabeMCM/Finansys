@@ -298,6 +298,7 @@ export function OccurrenceScopeEditModal({
         setNeedsClosedReason(true);
       }
       setErrorMsg(h.message);
+      setFieldErrors(h.fieldErrors);
     } finally {
       setSubmitting(false);
     }
@@ -568,6 +569,8 @@ export function OccurrenceScopeEditModal({
               categoryLabel="Categoria"
               subcategoryLabel="Subcategoria (opcional)"
               emptySubcategoryOptionLabel="Nenhuma"
+              subcategoryHelpId="entry.subcategoryMonthlyUniqueness"
+              categoryError={fieldErrors.subcategoryId ?? fieldErrors.categoryId}
               required={false}
               hideCreateButtons={
                 entry.entryKind !== "INCOME" && entry.entryKind !== "EXPENSE"

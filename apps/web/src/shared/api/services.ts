@@ -5,6 +5,7 @@ import type {
   AccountStatementDto,
   AccountStatementQuery,
   AddSimulationAdjustmentRequest,
+  AmountMode,
   AnnualBudgetItemDto,
   AnnualCycleDetailDto,
   AnnualCycleDto,
@@ -99,6 +100,7 @@ import type {
   EntryKind,
   ExchangeRateDto,
   ExecutiveDashboardDto,
+  ExpenseIndexationDto,
   ExportCsvRequest,
   ExportPdfSnapshotRequest,
   FirstAccessChallengeResponse,
@@ -583,6 +585,49 @@ export type ListEntriesExtendedQuery = Omit<
   paymentMethodId?: string;
 };
 
+export type ClassificationPrefillState =
+  | "SUBCATEGORY_OCCUPIED"
+  | "OPEN_FORECAST"
+  | "RECURRENCE_SUGGESTION"
+  | "HISTORY_SUGGESTION"
+  | "NONE";
+
+export type PrefillEntrySnapshotDto = FinancialEntryViewDto;
+
+export interface PrefillSuggestionDto {
+  source: "RECURRENCE_RULE" | "LAST_ENTRY";
+  sourceLabel: string;
+  referenceYearMonth: string | null;
+  suggestedAmountMinor: number;
+  currencyCode: string;
+  dueDate: string | null;
+  expectedAccountId: string | null;
+  expectedAccountName: string | null;
+  expectedPaymentMethodId: string | null;
+  expectedPaymentMethodName: string | null;
+  costCenterId: string | null;
+  notes: string | null;
+  amountMode: AmountMode;
+  indexation: ExpenseIndexationDto | null;
+  recurrenceRuleId: string | null;
+}
+
+export interface ClassificationPrefillQuery {
+  entryKind: EntryKind;
+  categoryId: string;
+  subcategoryId?: string | null;
+  competenceMonth: string;
+}
+
+export interface ClassificationPrefillResponse {
+  state: ClassificationPrefillState;
+  competenceMonth: string;
+  openPendingEntry: PrefillEntrySnapshotDto | null;
+  openPendingCandidates: PrefillEntrySnapshotDto[];
+  existingActiveEntry: PrefillEntrySnapshotDto | null;
+  suggestion: PrefillSuggestionDto | null;
+}
+
 export type AccountStatementExtendedQuery = Partial<AccountStatementQuery> & {
   paymentMethodId?: string;
 };
@@ -991,6 +1036,15 @@ export const ledgerApi = {
     apiPaginatedRequest<FinancialEntryViewDto>(
       `/contexts/${encodeURIComponent(contextId)}/entries`,
       { query },
+    ),
+
+  getClassificationPrefill: (
+    contextId: string,
+    query: ClassificationPrefillQuery,
+  ) =>
+    apiRequest<ClassificationPrefillResponse>(
+      `/contexts/${encodeURIComponent(contextId)}/entries/classification-prefill`,
+      { query: { ...query } },
     ),
 
   createEntry: (contextId: string, payload: CreateEntryPayload) =>

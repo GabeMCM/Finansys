@@ -8,6 +8,7 @@ import {
   NonNegativeAmountMinorSchema,
   PositiveAmountMinorSchema,
   UuidSchema,
+  YearMonthSchema,
 } from "./common/primitives.ts";
 import {
   AmountModeSchema,
@@ -156,10 +157,7 @@ export const WhatIfAdjustmentTypeSchema = z.enum([
 ]);
 export type WhatIfAdjustmentType = z.infer<typeof WhatIfAdjustmentTypeSchema>;
 
-export const YearMonthSchema = z
-  .string()
-  .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Expected year-month format YYYY-MM");
-export type YearMonth = z.infer<typeof YearMonthSchema>;
+export { type YearMonth, YearMonthSchema } from "./common/primitives.ts";
 
 export const RecurrenceIndexTargetTypeSchema = z.enum([
   "RECURRENCE_RULE",

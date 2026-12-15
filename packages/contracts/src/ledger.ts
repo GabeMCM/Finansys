@@ -12,6 +12,7 @@ import {
   NonNegativeAmountMinorSchema,
   PositiveAmountMinorSchema,
   UuidSchema,
+  YearMonthSchema,
 } from "./common/primitives.ts";
 import { PaymentMethodKindSchema } from "./payment-method-presets.ts";
 
@@ -495,6 +496,14 @@ export const CreateEntryRequestSchema = z
             "Lançamento extra não pode ser vinculado a percentual sobre receita.",
         });
       }
+      if (data.subcategoryId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["subcategoryId"],
+          message:
+            "Lançamento extra não pode ser criado em uma subcategoria (limite de 1 lançamento por mês). Utilize pagamento complementar ou lance na categoria raiz Geral.",
+        });
+      }
       return;
     }
     if (data.matchPendingEntryId) {
@@ -820,3 +829,76 @@ export const ConfirmReconciliationResponseSchema = z.object({
 export type ConfirmReconciliationResponse = z.infer<
   typeof ConfirmReconciliationResponseSchema
 >;
+
+// ============================================================================
+// Classification Prefill (TASK-014 — ADR-040)
+// ============================================================================
+
+export const PrefillEntrySnapshotDtoSchema = FinancialEntryDtoSchema.extend({
+  expectedAccountName: z.string().nullable().optional(),
+  lastSettledAccountName: z.string().nullable().optional(),
+});
+export type PrefillEntrySnapshotDto = z.infer<
+  typeof PrefillEntrySnapshotDtoSchema
+>;
+
+export const PrefillSuggestionDtoSchema = z.object({
+  source: z.enum(["RECURRENCE_RULE", "LAST_ENTRY"]),
+  sourceLabel: z.string(),
+  referenceYearMonth: YearMonthSchema.nullable(),
+  suggestedAmountMinor: NonNegativeAmountMinorSchema,
+  currencyCode: CurrencyCodeSchema,
+  dueDate: CivilDateSchema.nullable(),
+  expectedAccountId: UuidSchema.nullable(),
+  expectedAccountName: z.string().nullable(),
+  expectedPaymentMethodId: UuidSchema.nullable(),
+  expectedPaymentMethodName: z.string().nullable(),
+  costCenterId: UuidSchema.nullable(),
+  notes: z.string().nullable(),
+  amountMode: AmountModeSchema.default("FIXED"),
+  indexation: ExpenseIndexationDtoSchema.nullable().default(null),
+  recurrenceRuleId: UuidSchema.nullable(),
+});
+export type PrefillSuggestionDto = z.infer<typeof PrefillSuggestionDtoSchema>;
+
+export const ClassificationPrefillStateSchema = z.enum([
+  "SUBCATEGORY_OCCUPIED",
+  "OPEN_FORECAST",
+  "RECURRENCE_SUGGESTION",
+  "HISTORY_SUGGESTION",
+  "NONE",
+]);
+export type ClassificationPrefillState = z.infer<
+  typeof ClassificationPrefillStateSchema
+>;
+
+export const EntryClassificationPrefillQuerySchema = z.object({
+  entryKind: EntryKindSchema,
+  categoryId: UuidSchema,
+  subcategoryId: z.preprocess(
+    (v) => (v === "" || v === "null" ? null : v),
+    UuidSchema.nullable().optional(),
+  ),
+  competenceMonth: YearMonthSchema,
+});
+export type EntryClassificationPrefillQuery = z.infer<
+  typeof EntryClassificationPrefillQuerySchema
+>;
+export const ClassificationPrefillQuerySchema =
+  EntryClassificationPrefillQuerySchema;
+export type ClassificationPrefillQuery = EntryClassificationPrefillQuery;
+
+export const EntryClassificationPrefillResponseSchema = z.object({
+  state: ClassificationPrefillStateSchema,
+  competenceMonth: YearMonthSchema,
+  openPendingEntry: PrefillEntrySnapshotDtoSchema.nullable(),
+  openPendingCandidates: z.array(PrefillEntrySnapshotDtoSchema),
+  existingActiveEntry: PrefillEntrySnapshotDtoSchema.nullable(),
+  suggestion: PrefillSuggestionDtoSchema.nullable(),
+});
+export type EntryClassificationPrefillResponse = z.infer<
+  typeof EntryClassificationPrefillResponseSchema
+>;
+export const ClassificationPrefillResponseSchema =
+  EntryClassificationPrefillResponseSchema;
+export type ClassificationPrefillResponse = EntryClassificationPrefillResponse;

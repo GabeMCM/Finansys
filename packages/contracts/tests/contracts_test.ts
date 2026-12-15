@@ -17,6 +17,8 @@ import {
   createSuccessEnvelopeSchema,
   CreateTransferRequestSchema,
   DEFAULT_PAYMENT_METHODS_BY_ACCOUNT_TYPE,
+  EntryClassificationPrefillQuerySchema,
+  ErrorCodeSchema,
   FinancialEntryDtoSchema,
   ListCategoriesQuerySchema,
   ListEntriesQuerySchema,
@@ -605,4 +607,74 @@ Deno.test("TASK-013 CreateRecurrenceRequestSchema and UpdateRecurrenceRequestSch
     subcategoryId: VALID_UUID_2,
   });
   assertEquals(emptyUpdate.description, "");
+});
+
+Deno.test("TASK-014 EntryClassificationPrefillQuerySchema, isUnplannedExtra subcategory guard, and error codes", () => {
+  const emptySub = EntryClassificationPrefillQuerySchema.parse({
+    entryKind: "EXPENSE",
+    categoryId: VALID_UUID_1,
+    subcategoryId: "",
+    competenceMonth: "2026-12",
+  });
+  assertEquals(emptySub.subcategoryId, null);
+
+  const nullStrSub = EntryClassificationPrefillQuerySchema.parse({
+    entryKind: "INCOME",
+    categoryId: VALID_UUID_1,
+    subcategoryId: "null",
+    competenceMonth: "2026-12",
+  });
+  assertEquals(nullStrSub.subcategoryId, null);
+
+  const validSub = EntryClassificationPrefillQuerySchema.parse({
+    entryKind: "EXPENSE",
+    categoryId: VALID_UUID_1,
+    subcategoryId: VALID_UUID_2,
+    competenceMonth: "2026-12",
+  });
+  assertEquals(validSub.subcategoryId, VALID_UUID_2);
+
+  // isUnplannedExtra with subcategoryId must fail Zod validation
+  assertThrows(() =>
+    CreateEntryRequestSchema.parse({
+      entryKind: "EXPENSE",
+      currencyCode: "BRL",
+      categoryId: VALID_UUID_1,
+      subcategoryId: VALID_UUID_2,
+      competenceDate: "2026-12-10",
+      dueDate: "2026-12-10",
+      isUnplannedExtra: true,
+      immediateSettlement: {
+        accountId: VALID_UUID_1,
+        settledAmountMinor: 5000,
+        settlementDate: "2026-12-10",
+      },
+    })
+  );
+
+  // isUnplannedExtra on Geral (subcategoryId: null) succeeds
+  const geralExtra = CreateEntryRequestSchema.parse({
+    entryKind: "EXPENSE",
+    currencyCode: "BRL",
+    categoryId: VALID_UUID_1,
+    subcategoryId: null,
+    competenceDate: "2026-12-10",
+    dueDate: "2026-12-10",
+    isUnplannedExtra: true,
+    immediateSettlement: {
+      accountId: VALID_UUID_1,
+      settledAmountMinor: 5000,
+      settlementDate: "2026-12-10",
+    },
+  });
+  assertEquals(geralExtra.isUnplannedExtra, true);
+
+  assertEquals(
+    ErrorCodeSchema.parse("SUBCATEGORY_MONTHLY_ENTRY_EXISTS"),
+    "SUBCATEGORY_MONTHLY_ENTRY_EXISTS",
+  );
+  assertEquals(
+    ErrorCodeSchema.parse("SUBCATEGORY_RECURRENCE_CONFLICT"),
+    "SUBCATEGORY_RECURRENCE_CONFLICT",
+  );
 });
