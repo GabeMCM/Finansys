@@ -1310,6 +1310,7 @@ describe("Etapa 3 UI — Planejamento Financeiro", () => {
             dreClassification: "OPERATIONAL_FIXED",
             systemCode: null,
             isActive: true,
+            allowMultipleMonthlyEntries: false,
             colorToken: "teal",
             iconName: "home",
             sortOrder: 1,

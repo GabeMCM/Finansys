@@ -47,6 +47,7 @@ import {
   assertSubcategoryMonthlySlotsAvailableBatchInTx,
   findSubcategoryMonthConflictInTx,
   isSubMonthlyRecurrenceFrequency,
+  loadSubcategoryMultipleAllowedInTx,
 } from "../../ledger/application/subcategory-uniqueness.ts";
 import {
   financialAccounts,
@@ -353,10 +354,16 @@ export class CommitmentService {
           input.customIntervalValue ?? null,
         )
       ) {
-        throw new DomainInvariantError(
-          "Parcelamentos com frequência diária, semanal ou quinzenal geram múltiplas parcelas no mesmo mês. Para respeitar o limite de 1 lançamento por subcategoria/mês, utilize a categoria raiz Geral ou frequência Mensal ou superior.",
-          "SUBCATEGORY_RECURRENCE_CONFLICT",
+        const allowMultiple = await loadSubcategoryMultipleAllowedInTx(
+          tx,
+          input.subcategoryId,
         );
+        if (!allowMultiple) {
+          throw new DomainInvariantError(
+            "Parcelamentos com frequência diária, semanal ou quinzenal geram múltiplas parcelas no mesmo mês. Para respeitar o limite de 1 lançamento por subcategoria/mês, utilize a categoria raiz Geral ou frequência Mensal ou superior.",
+            "SUBCATEGORY_RECURRENCE_CONFLICT",
+          );
+        }
       }
 
       const schedule = buildCommitmentSchedule({
@@ -615,10 +622,16 @@ export class CommitmentService {
             nextCustomVal,
           )
         ) {
-          throw new DomainInvariantError(
-            "Parcelamentos com frequência diária, semanal ou quinzenal geram múltiplas parcelas no mesmo mês. Para respeitar o limite de 1 lançamento por subcategoria/mês, utilize a categoria raiz Geral ou frequência Mensal ou superior.",
-            "SUBCATEGORY_RECURRENCE_CONFLICT",
+          const allowMultiple = await loadSubcategoryMultipleAllowedInTx(
+            tx,
+            nextSubcategoryId,
           );
+          if (!allowMultiple) {
+            throw new DomainInvariantError(
+              "Parcelamentos com frequência diária, semanal ou quinzenal geram múltiplas parcelas no mesmo mês. Para respeitar o limite de 1 lançamento por subcategoria/mês, utilize a categoria raiz Geral ou frequência Mensal ou superior.",
+              "SUBCATEGORY_RECURRENCE_CONFLICT",
+            );
+          }
         }
 
         const schedule = buildCommitmentSchedule({
@@ -1105,23 +1118,29 @@ export class CommitmentService {
           entry.subcategoryId &&
           nextCompetence.slice(0, 7) !== entry.competenceDate.slice(0, 7)
         ) {
-          const targetYm = nextCompetence.slice(0, 7);
-          const subKey = `${entry.subcategoryId}:${targetYm}`;
-          if (claimedMonthsForSubcategory.has(subKey)) {
-            nextCompetence = entry.competenceDate;
-          } else {
-            const conflict = await findSubcategoryMonthConflictInTx(tx, {
-              contextId: commitment.contextId,
-              entryKind: entry.entryKind as "INCOME" | "EXPENSE",
-              subcategoryId: entry.subcategoryId,
-              competenceMonth: targetYm,
-              excludeEntryId: entry.id,
-              lockRows: true,
-            });
-            if (conflict) {
+          const allowMultiple = await loadSubcategoryMultipleAllowedInTx(
+            tx,
+            entry.subcategoryId,
+          );
+          if (!allowMultiple) {
+            const targetYm = nextCompetence.slice(0, 7);
+            const subKey = `${entry.subcategoryId}:${targetYm}`;
+            if (claimedMonthsForSubcategory.has(subKey)) {
               nextCompetence = entry.competenceDate;
             } else {
-              claimedMonthsForSubcategory.add(subKey);
+              const conflict = await findSubcategoryMonthConflictInTx(tx, {
+                contextId: commitment.contextId,
+                entryKind: entry.entryKind as "INCOME" | "EXPENSE",
+                subcategoryId: entry.subcategoryId,
+                competenceMonth: targetYm,
+                excludeEntryId: entry.id,
+                lockRows: true,
+              });
+              if (conflict) {
+                nextCompetence = entry.competenceDate;
+              } else {
+                claimedMonthsForSubcategory.add(subKey);
+              }
             }
           }
         }
@@ -1470,10 +1489,16 @@ export class CommitmentService {
           input.customIntervalValue ?? null,
         )
       ) {
-        throw new DomainInvariantError(
-          "Parcelamentos com frequência diária, semanal ou quinzenal geram múltiplas parcelas no mesmo mês. Para respeitar o limite de 1 lançamento por subcategoria/mês, utilize a categoria raiz Geral ou frequência Mensal ou superior.",
-          "SUBCATEGORY_RECURRENCE_CONFLICT",
+        const allowMultiple = await loadSubcategoryMultipleAllowedInTx(
+          tx,
+          commitment.subcategoryId,
         );
+        if (!allowMultiple) {
+          throw new DomainInvariantError(
+            "Parcelamentos com frequência diária, semanal ou quinzenal geram múltiplas parcelas no mesmo mês. Para respeitar o limite de 1 lançamento por subcategoria/mês, utilize a categoria raiz Geral ou frequência Mensal ou superior.",
+            "SUBCATEGORY_RECURRENCE_CONFLICT",
+          );
+        }
       }
 
       const schedule = buildCommitmentSchedule({
@@ -1703,26 +1728,32 @@ export class CommitmentService {
     },
   ) {
     if (params.commitment.subcategoryId && params.installments.length > 0) {
-      const seenYm = new Set<string>();
-      for (const inst of params.installments) {
-        const ym = inst.competenceDate.slice(0, 7);
-        if (seenYm.has(ym)) {
-          throw new DomainInvariantError(
-            "Não é possível gerar duas parcelas na mesma subcategoria dentro do mesmo mês. Utilize frequência Mensal ou superior, ou mantenha na categoria raiz Geral.",
-            "SUBCATEGORY_MONTHLY_ENTRY_EXISTS",
-          );
-        }
-        seenYm.add(ym);
-      }
-      await assertSubcategoryMonthlySlotsAvailableBatchInTx(
+      const allowMultiple = await loadSubcategoryMultipleAllowedInTx(
         tx,
-        params.installments.map((inst) => ({
-          contextId: params.commitment.contextId,
-          entryKind: params.entryKind,
-          subcategoryId: params.commitment.subcategoryId,
-          competenceMonth: inst.competenceDate.slice(0, 7),
-        })),
+        params.commitment.subcategoryId,
       );
+      if (!allowMultiple) {
+        const seenYm = new Set<string>();
+        for (const inst of params.installments) {
+          const ym = inst.competenceDate.slice(0, 7);
+          if (seenYm.has(ym)) {
+            throw new DomainInvariantError(
+              "Não é possível gerar duas parcelas na mesma subcategoria dentro do mesmo mês. Utilize frequência Mensal ou superior, ou mantenha na categoria raiz Geral.",
+              "SUBCATEGORY_MONTHLY_ENTRY_EXISTS",
+            );
+          }
+          seenYm.add(ym);
+        }
+        await assertSubcategoryMonthlySlotsAvailableBatchInTx(
+          tx,
+          params.installments.map((inst) => ({
+            contextId: params.commitment.contextId,
+            entryKind: params.entryKind,
+            subcategoryId: params.commitment.subcategoryId,
+            competenceMonth: inst.competenceDate.slice(0, 7),
+          })),
+        );
+      }
     }
 
     const [ctxRows, orgRows, cycleRows] = await Promise.all([

@@ -8,6 +8,7 @@ import { AnnualCycleService } from "./annual-cycle-service.ts";
 import { ClosedCycleGuard } from "./closed-cycle-guard.ts";
 import { CommitmentService } from "./commitment-service.ts";
 import { OperationalWindowService } from "./operational-window-job.ts";
+import { RecurrenceReconciliationService } from "./recurrence-reconciliation-service.ts";
 import { RecurrenceService } from "./recurrence-service.ts";
 import { RevenueIndexationService } from "./revenue-indexation-service.ts";
 import { SimulationService } from "./simulation-service.ts";
@@ -21,6 +22,7 @@ export class PlanningService {
   readonly closedCycleGuard: ClosedCycleGuard;
   readonly revenueIndexations: RevenueIndexationService;
   readonly recurrences: RecurrenceService;
+  readonly reconciliation: RecurrenceReconciliationService;
   readonly annualCycles: AnnualCycleService;
   readonly commitments: CommitmentService;
   readonly simulations: SimulationService;
@@ -52,6 +54,13 @@ export class PlanningService {
       this.closedCycleGuard,
       clock,
       this.revenueIndexations,
+    );
+    this.reconciliation = new RecurrenceReconciliationService(
+      deps.uow,
+      deps.authz,
+      deps.audit,
+      this.recurrences,
+      clock,
     );
     this.annualCycles = new AnnualCycleService(
       deps.uow,

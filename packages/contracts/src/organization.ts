@@ -390,6 +390,7 @@ export const CategoryDtoSchema = z.object({
   iconName: CategoryIconNameSchema.nullable().optional(),
   sortOrder: z.number().int().nonnegative().optional(),
   systemCode: z.string().nullable(),
+  allowMultipleMonthlyEntries: z.boolean().default(false),
   isActive: z.boolean(),
   usageCounts: CategoryUsageBreakdownDtoSchema.optional(),
   createdAt: IsoTimestampSchema,
@@ -414,6 +415,7 @@ export const CreateCategoryRequestSchema = z.object({
   colorToken: CategoryColorTokenSchema.nullable().optional(),
   iconName: CategoryIconNameSchema.nullable().optional(),
   sortOrder: z.number().int().nonnegative().max(100000).optional(),
+  allowMultipleMonthlyEntries: z.boolean().optional().default(false),
 });
 export type CreateCategoryRequest = z.infer<typeof CreateCategoryRequestSchema>;
 
@@ -424,6 +426,7 @@ export const UpdateCategoryRequestSchema = z.object({
   colorToken: CategoryColorTokenSchema.nullable().optional(),
   iconName: CategoryIconNameSchema.nullable().optional(),
   sortOrder: z.number().int().nonnegative().max(100000).optional(),
+  allowMultipleMonthlyEntries: z.boolean().optional(),
   isActive: z.boolean().optional(),
   cascadeInactive: z.boolean().optional(),
   reactivateParent: z.boolean().optional(),

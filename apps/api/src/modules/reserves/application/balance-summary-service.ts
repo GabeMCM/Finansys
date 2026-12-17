@@ -15,7 +15,7 @@ import {
   CurrencyRegistry,
   Money,
 } from "@finance/money";
-import { and, asc, eq, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, lt, lte, or, sql } from "drizzle-orm";
 import type { AuthorizationService } from "../../../shared/application/authorization.ts";
 import type {
   TenantTransaction,
@@ -283,6 +283,7 @@ export class BalanceSummaryService
             description: financialEntries.description,
             status: financialEntries.status,
             entryKind: financialEntries.entryKind,
+            originType: financialEntries.originType,
             dueDate: financialEntries.dueDate,
             currencyCode: financialEntries.currencyCode,
             plannedAmountMinor: financialEntries.plannedAmountMinor,
@@ -294,11 +295,23 @@ export class BalanceSummaryService
               eq(financialEntries.organizationId, tx.organizationId),
               inArray(financialEntries.contextId, ctxIds),
               eq(financialEntries.entryKind, "EXPENSE"),
-              inArray(financialEntries.status, [
-                "PENDING",
-                "PARTIALLY_SETTLED",
-              ]),
-              lte(financialEntries.dueDate, horizonEndDate),
+              or(
+                and(
+                  inArray(financialEntries.status, [
+                    "PENDING",
+                    "PARTIALLY_SETTLED",
+                  ]),
+                  lte(financialEntries.dueDate, horizonEndDate),
+                ),
+                and(
+                  eq(financialEntries.status, "PLANNED"),
+                  inArray(financialEntries.originType, [
+                    "RECURRENCE",
+                    "COMMITMENT",
+                  ]),
+                  lt(financialEntries.dueDate, asOfDate),
+                ),
+              )!,
             ),
           ),
         this.loadCommittedCardsByContextInTx(tx, ctxIds, asOfDate),
@@ -512,6 +525,7 @@ export class BalanceSummaryService
           description: financialEntries.description,
           status: financialEntries.status,
           entryKind: financialEntries.entryKind,
+          originType: financialEntries.originType,
           dueDate: financialEntries.dueDate,
           currencyCode: financialEntries.currencyCode,
           plannedAmountMinor: financialEntries.plannedAmountMinor,
@@ -523,11 +537,23 @@ export class BalanceSummaryService
             eq(financialEntries.organizationId, tx.organizationId),
             eq(financialEntries.contextId, contextId),
             eq(financialEntries.entryKind, "EXPENSE"),
-            inArray(financialEntries.status, [
-              "PENDING",
-              "PARTIALLY_SETTLED",
-            ]),
-            lte(financialEntries.dueDate, horizonEndDate),
+            or(
+              and(
+                inArray(financialEntries.status, [
+                  "PENDING",
+                  "PARTIALLY_SETTLED",
+                ]),
+                lte(financialEntries.dueDate, horizonEndDate),
+              ),
+              and(
+                eq(financialEntries.status, "PLANNED"),
+                inArray(financialEntries.originType, [
+                  "RECURRENCE",
+                  "COMMITMENT",
+                ]),
+                lt(financialEntries.dueDate, asOfDate),
+              ),
+            )!,
           ),
         ),
       this.creditCardCommittedPort
@@ -577,6 +603,7 @@ export class BalanceSummaryService
       description: string;
       status: string;
       entryKind: string;
+      originType?: string;
       dueDate: string;
       currencyCode: string;
       plannedAmountMinor: bigint;
@@ -848,6 +875,7 @@ export class BalanceSummaryService
       viewExpensesInput.push({
         status: exp.status,
         entryKind: exp.entryKind,
+        originType: exp.originType,
         dueDate: exp.dueDate,
         remainingInViewCurrencyMinor: remInView,
       });
@@ -877,6 +905,7 @@ export class BalanceSummaryService
       expenses: viewExpensesInput,
       creditCardInvoices: viewCardInvoicesInput,
       horizonEndDate,
+      asOfDate,
     });
 
     const coverageInputs: AccountCoverageInput[] = params.accounts.map((

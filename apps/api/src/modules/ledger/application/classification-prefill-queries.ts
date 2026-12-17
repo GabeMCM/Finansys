@@ -4,6 +4,7 @@ import type {
   ExpenseIndexationDto,
   FinancialEntryDto,
   PrefillEntrySnapshotDto,
+  PrefillMonthActivitySummaryDto,
 } from "@finance/contracts";
 import {
   CivilDate,
@@ -43,10 +44,14 @@ import {
 
 function emptyPrefillResponse(
   competenceMonth: string,
+  allowMultipleMonthlyEntries = false,
+  monthActivitySummary: PrefillMonthActivitySummaryDto | null = null,
 ): EntryClassificationPrefillResponse {
   return {
     state: "NONE",
     competenceMonth,
+    allowMultipleMonthlyEntries,
+    monthActivitySummary,
     openPendingEntry: null,
     openPendingCandidates: [],
     existingActiveEntry: null,
@@ -169,6 +174,7 @@ export async function loadClassificationPrefillInTx(
       id: categories.id,
       nature: categories.nature,
       parentId: categories.parentId,
+      allowMultipleMonthlyEntries: categories.allowMultipleMonthlyEntries,
     })
     .from(categories)
     .where(
@@ -186,9 +192,7 @@ export async function loadClassificationPrefillInTx(
       "Categoria não encontrada neste perfil financeiro.",
     );
   }
-  if (cat.nature !== query.entryKind) {
-    return emptyPrefillResponse(query.competenceMonth);
-  }
+  let allowMultiple = true;
   if (subId) {
     const sub = catMap.get(subId);
     if (!sub) {
@@ -202,6 +206,10 @@ export async function loadClassificationPrefillInTx(
         "Subcategoria informada não pertence à categoria selecionada.",
       );
     }
+    allowMultiple = sub.allowMultipleMonthlyEntries;
+  }
+  if (cat.nature !== query.entryKind) {
+    return emptyPrefillResponse(query.competenceMonth, allowMultiple);
   }
 
   // 2. Lookup active entries in competenceMonth for classification
@@ -227,6 +235,8 @@ export async function loadClassificationPrefillInTx(
     .where(and(...entryConds))
     .orderBy(asc(financialEntries.dueDate), asc(financialEntries.createdAt));
 
+  let monthActivitySummary: PrefillMonthActivitySummaryDto | null = null;
+
   if (monthRows.length > 0) {
     const enriched = await enrichEntries(monthRows);
     const accIds: Array<string | null | undefined> = [];
@@ -236,12 +246,30 @@ export async function loadClassificationPrefillInTx(
     const accMap = await loadActiveAccountMapInTx(tx, accIds, false);
     const snapshots = toPrefillSnapshots(enriched, accMap);
 
-    if (subId) {
-      const settled = snapshots.find((s) => s.status === "SETTLED");
+    const settledEntries = snapshots.filter((s) => s.status === "SETTLED");
+    const openCandidates = snapshots.filter(
+      (s) => s.status !== "SETTLED" && s.status !== "CANCELLED",
+    );
+    let totalSettledMinor = 0n;
+    for (const s of snapshots) {
+      totalSettledMinor += BigInt(s.settledAmountMinor);
+    }
+    monthActivitySummary = {
+      count: snapshots.length,
+      settledCount: settledEntries.length,
+      openCount: openCandidates.length,
+      totalSettledMinor: Number(totalSettledMinor),
+      currencyCode: snapshots[0].currencyCode,
+    };
+
+    if (subId && !allowMultiple) {
+      const settled = settledEntries[0];
       if (settled) {
         return {
           state: "SUBCATEGORY_OCCUPIED",
           competenceMonth: query.competenceMonth,
+          allowMultipleMonthlyEntries: false,
+          monthActivitySummary,
           openPendingEntry: null,
           openPendingCandidates: [],
           existingActiveEntry: settled,
@@ -250,17 +278,68 @@ export async function loadClassificationPrefillInTx(
       }
     }
 
-    const openCandidates = snapshots.filter(
-      (s) => s.status !== "SETTLED" && s.status !== "CANCELLED",
-    );
     if (openCandidates.length > 0) {
       return {
         state: "OPEN_FORECAST",
         competenceMonth: query.competenceMonth,
+        allowMultipleMonthlyEntries: allowMultiple,
+        monthActivitySummary,
         openPendingEntry: openCandidates[0],
         openPendingCandidates: openCandidates,
         existingActiveEntry: null,
         suggestion: null,
+      };
+    }
+
+    // PD-03 = A: Non-unique subcategory with settled entry(ies) and no open forecast in the month:
+    // never block and never pre-fill monetary amount (suggestedAmountMinor = 0) so user enters the new amount cleanly.
+    if (subId && allowMultiple && settledEntries.length > 0) {
+      const lastSettled = settledEntries[settledEntries.length - 1];
+      const preferredAccId = lastSettled.lastSettledAccountId ??
+        lastSettled.expectedAccountId ?? null;
+      const preferredPmId = lastSettled.lastSettledPaymentMethodId ??
+        lastSettled.expectedPaymentMethodId ?? null;
+      const activeAccMap = await loadActiveAccountMapInTx(
+        tx,
+        [preferredAccId],
+        true,
+      );
+      const activeAcc = preferredAccId
+        ? activeAccMap.get(preferredAccId) ?? null
+        : null;
+      const activePm = await loadActivePaymentMethodInTx(
+        tx,
+        preferredPmId,
+        activeAcc?.id ?? null,
+      );
+
+      return {
+        state: "HISTORY_SUGGESTION",
+        competenceMonth: query.competenceMonth,
+        allowMultipleMonthlyEntries: true,
+        monthActivitySummary,
+        openPendingEntry: null,
+        openPendingCandidates: [],
+        existingActiveEntry: null,
+        suggestion: {
+          source: "LAST_ENTRY",
+          sourceLabel: `Último lançamento registrado em ${
+            formatPtBrMonthLabel(query.competenceMonth)
+          }`,
+          referenceYearMonth: query.competenceMonth,
+          suggestedAmountMinor: 0,
+          currencyCode: lastSettled.currencyCode,
+          dueDate: null,
+          expectedAccountId: activeAcc?.id ?? null,
+          expectedAccountName: activeAcc?.name ?? null,
+          expectedPaymentMethodId: activePm?.id ?? null,
+          expectedPaymentMethodName: activePm?.name ?? null,
+          costCenterId: lastSettled.costCenterId ?? null,
+          notes: null,
+          amountMode: "FIXED",
+          indexation: null,
+          recurrenceRuleId: null,
+        },
       };
     }
   }
@@ -403,6 +482,8 @@ export async function loadClassificationPrefillInTx(
     return {
       state: "RECURRENCE_SUGGESTION",
       competenceMonth: query.competenceMonth,
+      allowMultipleMonthlyEntries: allowMultiple,
+      monthActivitySummary,
       openPendingEntry: null,
       openPendingCandidates: [],
       existingActiveEntry: null,
@@ -466,6 +547,8 @@ export async function loadClassificationPrefillInTx(
     return {
       state: "HISTORY_SUGGESTION",
       competenceMonth: query.competenceMonth,
+      allowMultipleMonthlyEntries: allowMultiple,
+      monthActivitySummary,
       openPendingEntry: null,
       openPendingCandidates: [],
       existingActiveEntry: null,
@@ -491,5 +574,9 @@ export async function loadClassificationPrefillInTx(
     };
   }
 
-  return emptyPrefillResponse(query.competenceMonth);
+  return emptyPrefillResponse(
+    query.competenceMonth,
+    allowMultiple,
+    monthActivitySummary,
+  );
 }

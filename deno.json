@@ -14,7 +14,8 @@
     "start": "deno run --allow-net --allow-env --allow-read --allow-write apps/api/src/main.ts",
     "migrate": "deno run --allow-net --allow-env --allow-read apps/api/src/shared/db/migrate.ts",
     "recovery:reset-link": "deno run --allow-net --allow-env apps/api/src/cli/emergency-reset.ts",
-    "check": "deno check packages/money/src/index.ts packages/money/tests/*.ts packages/contracts/src/index.ts packages/contracts/tests/*.ts apps/api/src/main.ts apps/api/src/app.ts apps/api/src/cli/emergency-reset.ts apps/api/tests/*.ts",
+    "reconcile:recurrences": "deno run --allow-net --allow-env --allow-read apps/api/src/cli/reconcile-recurrences.ts",
+    "check": "deno check packages/money/src/index.ts packages/money/tests/*.ts packages/contracts/src/index.ts packages/contracts/tests/*.ts apps/api/src/main.ts apps/api/src/app.ts apps/api/src/cli/emergency-reset.ts apps/api/src/cli/reconcile-recurrences.ts apps/api/tests/*.ts",
     "test": "deno test -A packages/money/tests packages/contracts/tests apps/api/tests",
     "lint": "deno lint packages apps/api",
     "fmt:check": "deno fmt --check packages apps/api"

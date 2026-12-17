@@ -113,6 +113,7 @@ const CATEGORIES_FIXTURE: CategoryViewDto[] = [
     dreClassification: "OPERATIONAL_FIXED",
     systemCode: null,
     isActive: true,
+    allowMultipleMonthlyEntries: false,
     colorToken: "teal",
     iconName: "home",
     sortOrder: 1,
@@ -144,6 +145,7 @@ const CATEGORIES_FIXTURE: CategoryViewDto[] = [
     dreClassification: "GROSS_REVENUE",
     systemCode: null,
     isActive: true,
+    allowMultipleMonthlyEntries: false,
     colorToken: "emerald",
     iconName: "briefcase",
     sortOrder: 1,
@@ -291,12 +293,12 @@ function QuickEntryLauncherHarness() {
 }
 
 describe("TASK-009 — Guia Contextual (?) & Guia de Uso da Plataforma", () => {
-  it("Catálogo único contém todas as 98 entradas válidas e 100% em linguagem humana", () => {
-    expect(HELP_ENTRIES_LIST).toHaveLength(98);
+  it("Catálogo único contém todas as 99 entradas válidas e 100% em linguagem humana", () => {
+    expect(HELP_ENTRIES_LIST).toHaveLength(99);
 
     const uniqueIds = new Set(HELP_ENTRIES_LIST.map((e) => e.id));
-    expect(uniqueIds.size).toBe(98);
-    expect(Object.keys(HELP_CATALOG)).toHaveLength(98);
+    expect(uniqueIds.size).toBe(99);
+    expect(Object.keys(HELP_CATALOG)).toHaveLength(99);
     expect(HELP_CATALOG["profile.singleKeyShortcuts"].whatIs).not.toMatch(
       /\bdrawer\b/i,
     );
@@ -634,7 +636,7 @@ describe("TASK-009 — Guia Contextual (?) & Guia de Uso da Plataforma", () => {
       within(guideDialog).getByText(/5 Pilares da Plataforma/i),
     ).toBeTruthy();
     expect(
-      within(guideDialog).getByText(/Glossário de Campos \(98\)/i),
+      within(guideDialog).getByText(/Glossário de Campos \(99\)/i),
     ).toBeTruthy();
 
     const searchInput = within(guideDialog).getByRole("searchbox", {

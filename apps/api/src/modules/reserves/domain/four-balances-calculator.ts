@@ -14,6 +14,7 @@ export interface ReserveAllocationInput {
 export interface CommittedExpenseInput {
   readonly status: string;
   readonly entryKind: string;
+  readonly originType?: string;
   readonly dueDate: string;
   readonly remainingInViewCurrencyMinor: bigint;
 }
@@ -41,8 +42,9 @@ export interface FourBalancesResult {
  * Formula:
  *   freeBalanceMinor = bankBalanceMinor - reservedBalanceMinor - committedBalanceMinor
  *
- * - `committedBalanceMinor` includes ONLY EXPENSE entries in PENDING / PARTIALLY_SETTLED
- *   with dueDate <= horizonEndDate (never PLANNED, SETTLED, CANCELLED, nor reserve_schedules).
+ * - `committedBalanceMinor` includes EXPENSE entries in PENDING / PARTIALLY_SETTLED
+ *   with dueDate <= horizonEndDate, plus overdue PLANNED commitments from RECURRENCE / COMMITMENT
+ *   with dueDate < asOfDate (PD-05 = A; never manual PLANNED, SETTLED, CANCELLED, nor reserve_schedules).
  */
 export function computeFourBalances(params: {
   accounts: readonly AccountBalanceInput[];
@@ -50,6 +52,7 @@ export function computeFourBalances(params: {
   expenses: readonly CommittedExpenseInput[];
   creditCardInvoices?: readonly CommittedCardInvoiceInput[];
   horizonEndDate: string;
+  asOfDate?: string;
 }): FourBalancesResult {
   let liquidBankBalanceMinor = 0n;
   let illiquidBankBalanceMinor = 0n;
@@ -82,10 +85,14 @@ export function computeFourBalances(params: {
   let committedCount = 0;
   for (const exp of params.expenses) {
     if (exp.entryKind !== "EXPENSE") continue;
-    if (exp.status !== "PENDING" && exp.status !== "PARTIALLY_SETTLED") {
-      continue;
-    }
-    if (exp.dueDate > params.horizonEndDate) continue;
+    const isConfirmedInHorizon =
+      (exp.status === "PENDING" || exp.status === "PARTIALLY_SETTLED") &&
+      exp.dueDate <= params.horizonEndDate;
+    const isOverdueCommittedForecast = exp.status === "PLANNED" &&
+      (exp.originType === "RECURRENCE" || exp.originType === "COMMITMENT") &&
+      params.asOfDate !== undefined &&
+      exp.dueDate < params.asOfDate;
+    if (!isConfirmedInHorizon && !isOverdueCommittedForecast) continue;
     if (exp.remainingInViewCurrencyMinor > 0n) {
       committedBalanceMinor += exp.remainingInViewCurrencyMinor;
       committedCount += 1;

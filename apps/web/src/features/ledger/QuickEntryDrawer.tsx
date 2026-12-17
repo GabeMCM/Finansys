@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronRight,
   CreditCard,
+  Info,
   Landmark,
   Lock,
   Paperclip,
@@ -53,7 +54,7 @@ import {
   safeParsePercentageBps,
   todayCivilDate,
 } from "@/shared/money/moneyFormatters.ts";
-import { NeutralDreBadge } from "@/shared/ui/Badge.tsx";
+import { NeutralDreBadge, ToneBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import {
   CategorySubcategorySelector,
@@ -206,11 +207,11 @@ export function QuickEntryDrawer() {
   const [selectedReserveId, setSelectedReserveId] = useState("");
   const [reserveUseMinor, setReserveUseMinor] = useState<number | null>(null);
 
-  // Integração TASK-012 & TASK-014: Auto-preenchimento por classificação + baixa automática vs extra
+  // Integração TASK-012, TASK-014 & TASK-015: Auto-preenchimento por classificação + baixa vs complementar/extra
   const [rawPendingMatches, setRawPendingMatches] = useState<
     FinancialEntryViewDto[]
   >([]);
-  const [matchAction, setMatchAction] = useState<"MATCH" | "EXTRA">("MATCH");
+  const [matchAction, setMatchAction] = useState<"MATCH" | "COMPLEMENT" | "EXTRA">("MATCH");
   const [selectedMatchId, setSelectedMatchId] = useState("");
   const [partialSettlementChoice, setPartialSettlementChoice] =
     useState<SettlementMode>("PARTIAL");
@@ -227,6 +228,11 @@ export function QuickEntryDrawer() {
   const [baselineAmountLabel, setBaselineAmountLabel] = useState<
     "previsto" | "sugerido"
   >("previsto");
+  const [lastReferenceAmountMinor, setLastReferenceAmountMinor] = useState<{
+    amountMinor: number;
+    currencyCode: string;
+    label?: string;
+  } | null>(null);
 
   // Modais/drawers inline acionáveis diretamente do banner de duplicidade (TASK-014)
   const [inlineEditEntry, setInlineEditEntry] =
@@ -296,6 +302,7 @@ export function QuickEntryDrawer() {
       setLoadingPrefill(false);
       setLinkedDueDate(null);
       setBaselineSuggestedAmountMinor(null);
+      setLastReferenceAmountMinor(null);
       setInlineEditEntry(null);
       setInlineDetailEntry(null);
       setInlineSettleEntry(null);
@@ -348,6 +355,7 @@ export function QuickEntryDrawer() {
     setLoadingPrefill(false);
     setLinkedDueDate(null);
     setBaselineSuggestedAmountMinor(null);
+    setLastReferenceAmountMinor(null);
     setInlineEditEntry(null);
     setInlineDetailEntry(null);
     setInlineSettleEntry(null);
@@ -767,6 +775,8 @@ export function QuickEntryDrawer() {
 
   const latestContextAccountsRef = useRef(contextAccounts);
   latestContextAccountsRef.current = contextAccounts;
+  const latestTargetCategoriesRef = useRef(mergedTargetCategories);
+  latestTargetCategoriesRef.current = mergedTargetCategories;
   const latestAccountIdRef = useRef(accountId);
   latestAccountIdRef.current = accountId;
   const latestSettledNowRef = useRef(settledNow);
@@ -776,7 +786,7 @@ export function QuickEntryDrawer() {
   const latestTimezoneRef = useRef(effectiveContext?.timezone);
   latestTimezoneRef.current = effectiveContext?.timezone;
 
-  // Consulta unificada de auto-preenchimento por Categoria/Subcategoria e unicidade mensal (TASK-014)
+  // Consulta unificada de auto-preenchimento por Categoria/Subcategoria e unicidade mensal (TASK-014 & TASK-015)
   useEffect(() => {
     if (
       !quickEntryOpen ||
@@ -790,6 +800,7 @@ export function QuickEntryDrawer() {
       setLoadingPrefill(false);
       setLinkedDueDate(null);
       setBaselineSuggestedAmountMinor(null);
+      setLastReferenceAmountMinor(null);
       return;
     }
 
@@ -805,6 +816,12 @@ export function QuickEntryDrawer() {
     setLoadingPrefill(true);
 
     async function loadPrefill(): Promise<ClassificationPrefillResponse> {
+      const localSubObj = subcategoryId
+        ? latestTargetCategoriesRef.current.find((c) => c.id === subcategoryId)
+        : undefined;
+      const fallbackAllowMultiple =
+        !subcategoryId || Boolean(localSubObj?.allowMultipleMonthlyEntries);
+
       try {
         const res = await ledgerApi.getClassificationPrefill(targetContextId, {
           entryKind: tab as EntryKind,
@@ -838,6 +855,8 @@ export function QuickEntryDrawer() {
         return {
           state: "OPEN_FORECAST",
           competenceMonth: monthKey,
+          allowMultipleMonthlyEntries: fallbackAllowMultiple,
+          monthActivitySummary: null,
           openPendingEntry: matchingSub[0],
           openPendingCandidates: matchingSub,
           existingActiveEntry: null,
@@ -847,6 +866,8 @@ export function QuickEntryDrawer() {
       return {
         state: "NONE",
         competenceMonth: monthKey,
+        allowMultipleMonthlyEntries: fallbackAllowMultiple,
+        monthActivitySummary: null,
         openPendingEntry: null,
         openPendingCandidates: [],
         existingActiveEntry: null,
@@ -887,9 +908,18 @@ export function QuickEntryDrawer() {
         const currentSettledNow = latestSettledNowRef.current;
         const currentActionDate = latestActionDateRef.current;
         const today = todayCivilDate(latestTimezoneRef.current);
+        const subObj = subcategoryId
+          ? latestTargetCategoriesRef.current.find((c) => c.id === subcategoryId)
+          : undefined;
+        const allowMultipleForSelection =
+          !subcategoryId ||
+          Boolean(
+            data.allowMultipleMonthlyEntries ?? subObj?.allowMultipleMonthlyEntries,
+          );
 
         if (data.state === "NONE" || data.state === "SUBCATEGORY_OCCUPIED") {
           setBaselineSuggestedAmountMinor(null);
+          setLastReferenceAmountMinor(null);
           if (data.state === "NONE") {
             if (amountOriginRef.current === "AUTO_FILLED") {
               setAmountMinor(null);
@@ -914,6 +944,7 @@ export function QuickEntryDrawer() {
           const target = data.openPendingEntry ?? openCandidates[0] ?? null;
           if (!target) {
             setBaselineSuggestedAmountMinor(null);
+            setLastReferenceAmountMinor(null);
             return;
           }
           if (autoFilledModeRef.current) {
@@ -925,14 +956,42 @@ export function QuickEntryDrawer() {
           }
           const rem = getEntryRemainingMinor(target);
           const suggestedMinor = rem > 0 ? rem : target.plannedAmountMinor;
-          setBaselineSuggestedAmountMinor(
-            suggestedMinor > 0 ? suggestedMinor : null,
-          );
-          setBaselineAmountLabel("previsto");
+          const isMultipleNewForecast =
+            !currentSettledNow &&
+            Boolean(subcategoryId) &&
+            allowMultipleForSelection;
 
-          if (!pinnedOpenPrefillRef.current.amount && suggestedMinor > 0) {
-            setAmountMinor(suggestedMinor);
-            amountOriginRef.current = "AUTO_FILLED";
+          if (isMultipleNewForecast) {
+            // PD-03 = A / RF-141.3 Caso B: Ao criar nova previsão complementar em subcategoria não única ("Ainda vou pagar/receber"),
+            // mantém Valor e vencimento limpos e exibe o previsto aberto apenas como referência discreta.
+            setBaselineSuggestedAmountMinor(null);
+            if (
+              !pinnedOpenPrefillRef.current.amount &&
+              amountOriginRef.current === "AUTO_FILLED"
+            ) {
+              setAmountMinor(null);
+              amountOriginRef.current = "EMPTY";
+            }
+            setLastReferenceAmountMinor(
+              suggestedMinor > 0
+                ? {
+                    amountMinor: suggestedMinor,
+                    currencyCode: target.currencyCode,
+                    label: "Previsão em aberto neste mês",
+                  }
+                : null,
+            );
+          } else {
+            setLastReferenceAmountMinor(null);
+            setBaselineSuggestedAmountMinor(
+              suggestedMinor > 0 ? suggestedMinor : null,
+            );
+            setBaselineAmountLabel("previsto");
+
+            if (!pinnedOpenPrefillRef.current.amount && suggestedMinor > 0) {
+              setAmountMinor(suggestedMinor);
+              amountOriginRef.current = "AUTO_FILLED";
+            }
           }
           const matchedOpenAcc = target.expectedAccountId
             ? currentAccounts.find((a) => a.id === target.expectedAccountId)
@@ -954,7 +1013,7 @@ export function QuickEntryDrawer() {
             setCostCenterId(target.costCenterId ?? "");
           }
           if (!manualNotesRef.current) {
-            setNotes(target.notes ?? "");
+            setNotes(isMultipleNewForecast ? "" : (target.notes ?? ""));
           }
           if (
             target.competenceDate &&
@@ -963,8 +1022,8 @@ export function QuickEntryDrawer() {
             setCompetenceDate(target.competenceDate);
           }
 
-          // PD-04: Em "Sim, já paguei" preserva Hoje; em "Ainda vou pagar" preenche vencimento
-          if (currentSettledNow) {
+          // PD-04: Em "Sim, já paguei" ou nova previsão múltipla preserva Hoje; em "Ainda vou pagar" único preenche vencimento
+          if (currentSettledNow || isMultipleNewForecast) {
             if (
               !manualActionDateRef.current &&
               lastAppliedActionDateDueRef.current &&
@@ -986,20 +1045,58 @@ export function QuickEntryDrawer() {
           data.suggestion
         ) {
           const sug = data.suggestion;
-          setBaselineSuggestedAmountMinor(
-            sug.suggestedAmountMinor > 0 ? sug.suggestedAmountMinor : null,
-          );
-          setBaselineAmountLabel("sugerido");
+          const isMultipleHistoryMode =
+            Boolean(subcategoryId) &&
+            allowMultipleForSelection &&
+            data.state === "HISTORY_SUGGESTION";
 
-          if (!pinnedOpenPrefillRef.current.amount) {
-            if (sug.suggestedAmountMinor > 0) {
-              setAmountMinor(sug.suggestedAmountMinor);
-              amountOriginRef.current = "AUTO_FILLED";
-            } else if (amountOriginRef.current === "AUTO_FILLED") {
+          if (isMultipleHistoryMode) {
+            // PD-03 = A: Em subcategoria não única, pré-preenche apenas Conta, Forma de pagamento e Centro de custo,
+            // mantendo o campo Valor limpo e exibindo o último valor apenas como referência discreta.
+            setBaselineSuggestedAmountMinor(null);
+            if (!pinnedOpenPrefillRef.current.amount && amountOriginRef.current === "AUTO_FILLED") {
               setAmountMinor(null);
               amountOriginRef.current = "EMPTY";
             }
+            if (sug.suggestedAmountMinor > 0) {
+              setLastReferenceAmountMinor({
+                amountMinor: sug.suggestedAmountMinor,
+                currencyCode: sug.currencyCode,
+                label: sug.referenceYearMonth
+                  ? `Último lançamento (${formatYearMonthBR(sug.referenceYearMonth)})`
+                  : "Último lançamento",
+              });
+            } else if (
+              data.monthActivitySummary &&
+              data.monthActivitySummary.settledCount === 1 &&
+              data.monthActivitySummary.totalSettledMinor > 0
+            ) {
+              setLastReferenceAmountMinor({
+                amountMinor: data.monthActivitySummary.totalSettledMinor,
+                currencyCode: data.monthActivitySummary.currencyCode,
+                label: `Último lançamento em ${formatYearMonthBR(monthKey)}`,
+              });
+            } else {
+              setLastReferenceAmountMinor(null);
+            }
+          } else {
+            setLastReferenceAmountMinor(null);
+            setBaselineSuggestedAmountMinor(
+              sug.suggestedAmountMinor > 0 ? sug.suggestedAmountMinor : null,
+            );
+            setBaselineAmountLabel("sugerido");
+
+            if (!pinnedOpenPrefillRef.current.amount) {
+              if (sug.suggestedAmountMinor > 0) {
+                setAmountMinor(sug.suggestedAmountMinor);
+                amountOriginRef.current = "AUTO_FILLED";
+              } else if (amountOriginRef.current === "AUTO_FILLED") {
+                setAmountMinor(null);
+                amountOriginRef.current = "EMPTY";
+              }
+            }
           }
+
           const matchedSugAcc = sug.expectedAccountId
             ? currentAccounts.find((a) => a.id === sug.expectedAccountId)
             : undefined;
@@ -1020,7 +1117,7 @@ export function QuickEntryDrawer() {
             setCostCenterId(sug.costCenterId ?? "");
           }
           if (!manualNotesRef.current) {
-            setNotes(sug.notes ?? "");
+            setNotes(isMultipleHistoryMode ? "" : (sug.notes ?? ""));
           }
 
           if (
@@ -1068,6 +1165,7 @@ export function QuickEntryDrawer() {
         setLoadingPrefill(false);
         setLinkedDueDate(null);
         setBaselineSuggestedAmountMinor(null);
+        setLastReferenceAmountMinor(null);
       });
 
     return () => {
@@ -1192,9 +1290,27 @@ export function QuickEntryDrawer() {
     [sortedPendingMatches, selectedMatchId],
   );
 
+  const selectedSubcategoryObj = useMemo(
+    () =>
+      subcategoryId
+        ? mergedTargetCategories.find((c) => c.id === subcategoryId) ?? null
+        : null,
+    [subcategoryId, mergedTargetCategories],
+  );
+
+  const isMultipleAllowedForSelection =
+    !subcategoryId ||
+    Boolean(
+      classificationPrefill?.allowMultipleMonthlyEntries ??
+        selectedSubcategoryObj?.allowMultipleMonthlyEntries,
+    );
+
+  const isSingleMonthlySubcategory =
+    Boolean(subcategoryId) && !isMultipleAllowedForSelection;
+
   const isSubcategoryOccupied =
     tab !== "TRANSFER" &&
-    Boolean(subcategoryId) &&
+    isSingleMonthlySubcategory &&
     classificationPrefill?.state === "SUBCATEGORY_OCCUPIED" &&
     Boolean(classificationPrefill.existingActiveEntry);
 
@@ -1207,7 +1323,7 @@ export function QuickEntryDrawer() {
 
   const isSubcategoryOpenDuplicateUnpaid =
     tab !== "TRANSFER" &&
-    Boolean(subcategoryId) &&
+    isSingleMonthlySubcategory &&
     classificationPrefill?.state === "OPEN_FORECAST" &&
     !settledNow &&
     Boolean(openForecastFallbackEntry);
@@ -1222,25 +1338,84 @@ export function QuickEntryDrawer() {
   const isSubmissionBlockedByUniqueness =
     isSubcategoryOccupied || isSubcategoryOpenDuplicateUnpaid;
 
-  const effectiveLinkedDueDate =
-    (settledNow ? selectedMatch?.dueDate : null) ?? linkedDueDate;
-
   const isMatchSelected =
     tab !== "TRANSFER" &&
     !isIndexedExpense &&
     settledNow &&
     sortedPendingMatches.length > 0 &&
-    (Boolean(subcategoryId) || matchAction === "MATCH") &&
+    (isSingleMonthlySubcategory || matchAction === "MATCH") &&
     Boolean(selectedMatch);
 
-  // PD-02: "É um lançamento extra" é permitido apenas na subcategoria Geral (!subcategoryId)
+  const isNewMultipleForecastMode =
+    !settledNow && Boolean(subcategoryId) && isMultipleAllowedForSelection;
+
+  const effectiveLinkedDueDate = isNewMultipleForecastMode
+    ? null
+    : (settledNow && isMatchSelected ? selectedMatch?.dueDate : null) ??
+      (isMatchSelected ? linkedDueDate : !settledNow ? linkedDueDate : null);
+
+  // PD-02 = A: "Lançamento extra não previsto" disponível em Geral e em subcategorias não únicas
   const effectiveIsUnplannedExtra =
     tab !== "TRANSFER" &&
-    !subcategoryId &&
+    isMultipleAllowedForSelection &&
     !isIndexedExpense &&
     settledNow &&
-    ((sortedPendingMatches.length > 0 && matchAction === "EXTRA") ||
+    ((sortedPendingMatches.length > 0 &&
+      (matchAction === "EXTRA" ||
+        (matchAction === "COMPLEMENT" && unplannedExtraWithoutMatch))) ||
       (sortedPendingMatches.length === 0 && unplannedExtraWithoutMatch));
+
+  function handleSelectMatchAction(
+    nextAction: "MATCH" | "COMPLEMENT" | "EXTRA",
+  ) {
+    setMatchAction(nextAction);
+    if (nextAction !== "MATCH") {
+      if (amountOriginRef.current === "AUTO_FILLED") {
+        setAmountMinor(null);
+        amountOriginRef.current = "EMPTY";
+      }
+      setBaselineSuggestedAmountMinor(null);
+      if (selectedMatch) {
+        const refAmt =
+          getEntryRemainingMinor(selectedMatch) ||
+          selectedMatch.plannedAmountMinor;
+        setLastReferenceAmountMinor(
+          refAmt > 0
+            ? {
+                amountMinor: refAmt,
+                currencyCode: selectedMatch.currencyCode,
+                label: "Previsão em aberto",
+              }
+            : null,
+        );
+      }
+      if (!manualNotesRef.current) {
+        setNotes("");
+      }
+      if (nextAction === "COMPLEMENT") {
+        setUnplannedExtraWithoutMatch(false);
+      }
+      return;
+    }
+
+    setUnplannedExtraWithoutMatch(false);
+    setLastReferenceAmountMinor(null);
+    if (selectedMatch) {
+      const rem = getEntryRemainingMinor(selectedMatch);
+      const suggestedMinor = rem > 0 ? rem : selectedMatch.plannedAmountMinor;
+      setBaselineSuggestedAmountMinor(
+        suggestedMinor > 0 ? suggestedMinor : null,
+      );
+      setBaselineAmountLabel("previsto");
+      if (amountOriginRef.current !== "MANUAL" && suggestedMinor > 0) {
+        setAmountMinor(suggestedMinor);
+        amountOriginRef.current = "AUTO_FILLED";
+      }
+      if (!manualNotesRef.current) {
+        setNotes(selectedMatch.notes ?? "");
+      }
+    }
+  }
 
   const selectedMatchRemainingMinor = selectedMatch
     ? getEntryRemainingMinor(selectedMatch)
@@ -1708,6 +1883,28 @@ export function QuickEntryDrawer() {
             </button>
           </div>
         )}
+      {tab !== "TRANSFER" &&
+        !isIndexedExpense &&
+        baselineSuggestedAmountMinor === null &&
+        lastReferenceAmountMinor !== null && (
+          <div
+            data-testid="last-reference-amount-hint"
+            className="mt-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-secondary)]"
+          >
+            <span>
+              {lastReferenceAmountMinor.label ?? "Último lançamento"}:{" "}
+              <strong className="font-mono-ledger text-[var(--text-primary)]">
+                {formatMinor(
+                  lastReferenceAmountMinor.amountMinor,
+                  lastReferenceAmountMinor.currencyCode,
+                )}
+              </strong>
+            </span>
+            <span className="text-[var(--text-muted)]">
+              Valor mantido limpo para digitação
+            </span>
+          </div>
+        )}
     </div>
   );
 
@@ -2019,7 +2216,7 @@ export function QuickEntryDrawer() {
                         : `Vence em ${formatCivilDateBR(occupiedBlockingEntry.dueDate)}`}
                     </p>
                     <p className="text-[11px] text-[var(--text-secondary)]">
-                      Cada subcategoria aceita apenas 1 lançamento ativo por mês para evitar duplicidade. Para múltiplos lançamentos no mesmo mês, utilize a subcategoria Geral ou ajuste o existente.
+                      Cada subcategoria aceita apenas 1 lançamento ativo por mês para evitar duplicidade. Para múltiplos lançamentos no mesmo mês, utilize a subcategoria Geral, ative &ldquo;Permitir vários lançamentos no mesmo mês&rdquo; na subcategoria ou ajuste o existente.
                     </p>
                   </div>
                 </div>
@@ -2071,7 +2268,75 @@ export function QuickEntryDrawer() {
               </div>
             )}
 
-            {/* Card de Baixa Automática em Previsão Existente vs Lançamento Extra (TASK-012 / TASK-014) */}
+            {/* Banner Informativo Discreto para Subcategorias Múltiplas (FEAT-01 / RF-141.2) */}
+            {!isSubcategoryOccupied &&
+              !isSubcategoryOpenDuplicateUnpaid &&
+              Boolean(subcategoryId) &&
+              isMultipleAllowedForSelection &&
+              classificationPrefill?.monthActivitySummary &&
+              classificationPrefill.monthActivitySummary.count > 0 && (() => {
+                const summary = classificationPrefill.monthActivitySummary;
+                return (
+                  <div
+                    data-testid="multiple-monthly-summary-banner"
+                    role="status"
+                    className="p-3 rounded-[var(--radius-sm)] border border-[var(--flow-neutral-border)] bg-[var(--flow-neutral-bg)]/60 flex items-start justify-between gap-2.5"
+                  >
+                    <div className="flex items-start gap-2 min-w-0">
+                      <Info
+                        className="w-4 h-4 text-[var(--flow-neutral)] shrink-0 mt-0.5"
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <p className="text-[12px] font-medium text-[var(--text-primary)] leading-snug">
+                            Você já tem {summary.count}{" "}
+                            {summary.count === 1
+                              ? "lançamento"
+                              : "lançamentos"}{" "}
+                            neste mês nesta subcategoria (total{" "}
+                            <strong className="font-mono-ledger">
+                              {formatMinor(
+                                summary.totalSettledMinor,
+                                summary.currencyCode,
+                              )}
+                            </strong>
+                            ).
+                          </p>
+                          <ToneBadge tone="accent">Vários no mês</ToneBadge>
+                        </div>
+                        <p className="text-[11px] text-[var(--text-secondary)]">
+                          {summary.openCount > 0 && summary.settledCount > 0
+                            ? `${summary.settledCount} quitado(s) e ${summary.openCount} em aberto. Escolha abaixo entre dar baixa ou criar um lançamento complementar.`
+                            : summary.openCount > 0
+                            ? `${summary.openCount} previsão(ões) em aberto em ${formatYearMonthBR(
+                                classificationPrefill.competenceMonth,
+                              )}. ${
+                                !settledNow
+                                  ? "Você pode registrar uma nova previsão livremente neste mês."
+                                  : "Escolha abaixo entre dar baixa ou registrar um novo lançamento complementar."
+                              }`
+                            : `Referência ${formatYearMonthBR(
+                                classificationPrefill.competenceMonth,
+                              )} · Esta subcategoria permite vários lançamentos no mesmo mês.`}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeQuickEntry();
+                        navigate("/ledger");
+                      }}
+                      className="text-[11px] font-semibold text-[var(--accent-link)] hover:underline cursor-pointer shrink-0 mt-0.5"
+                    >
+                      Ver no extrato
+                    </button>
+                  </div>
+                );
+              })()}
+
+            {/* Card de Baixa Automática em Previsão Existente vs Lançamento Complementar / Extra (TASK-012 / TASK-014 / TASK-015) */}
             {!isSubcategoryOccupied &&
               settledNow &&
               !isIndexedExpense &&
@@ -2097,8 +2362,10 @@ export function QuickEntryDrawer() {
                     <HelpTip topicId="entry.matchPendingOrExtra" />
                   </div>
                   <p className="text-[11px] text-[var(--text-secondary)] pl-5">
-                    {subcategoryId
+                    {isSingleMonthlySubcategory
                       ? "Os dados previstos foram preenchidos automaticamente. Confirme para dar baixa sem duplicar o Previsto do mês."
+                      : Boolean(subcategoryId)
+                      ? "Esta subcategoria aceita vários lançamentos no mês: escolha entre dar baixa na previsão existente ou registrar um novo lançamento complementar."
                       : "Para não duplicar o Previsto do mês, dê baixa na previsão abaixo ou marque como lançamento extra."}
                   </p>
                 </div>
@@ -2107,7 +2374,7 @@ export function QuickEntryDrawer() {
                   {/* Opção 1 (padrão): Dar baixa nesta previsão existente */}
                   <div
                     className={`p-2.5 rounded-[var(--radius-sm)] border ${
-                      Boolean(subcategoryId) || matchAction === "MATCH"
+                      isSingleMonthlySubcategory || matchAction === "MATCH"
                         ? "border-[var(--accent-primary)] bg-[var(--bg-surface)]"
                         : "border-[var(--border-hairline)] bg-[var(--bg-surface)]"
                     }`}
@@ -2116,8 +2383,8 @@ export function QuickEntryDrawer() {
                       <input
                         type="radio"
                         name="qe-pending-match-action"
-                        checked={Boolean(subcategoryId) || matchAction === "MATCH"}
-                        onChange={() => setMatchAction("MATCH")}
+                        checked={isSingleMonthlySubcategory || matchAction === "MATCH"}
+                        onChange={() => handleSelectMatchAction("MATCH")}
                         className="mt-0.5 accent-[var(--accent-primary)]"
                       />
                       <span className="min-w-0 flex-1">
@@ -2130,7 +2397,7 @@ export function QuickEntryDrawer() {
                       </span>
                     </label>
 
-                    {(Boolean(subcategoryId) || matchAction === "MATCH") && (
+                    {(isSingleMonthlySubcategory || matchAction === "MATCH") && (
                       <div className="mt-2.5 pl-6 space-y-2">
                         {sortedPendingMatches.length === 1 && selectedMatch ? (
                           <div className="p-2 rounded-[var(--radius-xs)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] text-[12px] flex flex-wrap items-center justify-between gap-2">
@@ -2197,6 +2464,25 @@ export function QuickEntryDrawer() {
                                         manualMatchPickRef.current = true;
                                         setSelectedMatchId(candidate.id);
                                         setPartialSettlementChoice("PARTIAL");
+                                        if (matchAction === "MATCH") {
+                                          const rem = getEntryRemainingMinor(candidate) || candidate.plannedAmountMinor;
+                                          setBaselineSuggestedAmountMinor(rem > 0 ? rem : null);
+                                          setBaselineAmountLabel("previsto");
+                                          if (amountOriginRef.current !== "MANUAL" && rem > 0) {
+                                            setAmountMinor(rem);
+                                            amountOriginRef.current = "AUTO_FILLED";
+                                          }
+                                          const acc = candidate.expectedAccountId
+                                            ? contextAccounts.find((a) => a.id === candidate.expectedAccountId)
+                                            : undefined;
+                                          if (acc) {
+                                            setAccountId(acc.id);
+                                            setCurrencyCode(acc.currencyCode);
+                                          }
+                                          if (candidate.expectedPaymentMethodId && acc) {
+                                            setPaymentMethodId(candidate.expectedPaymentMethodId);
+                                          }
+                                        }
                                       }}
                                       className="accent-[var(--accent-primary)]"
                                     />
@@ -2208,6 +2494,11 @@ export function QuickEntryDrawer() {
                                         · {humanizeEntryOriginBadge(candidate)} · Vence{" "}
                                         {formatCivilDateBR(candidate.dueDate)}
                                       </span>
+                                      {candidate.effectiveStatus === "OVERDUE" && (
+                                        <span className="ml-1.5 inline-block px-1.5 py-0.5 text-[10px] font-medium rounded bg-[var(--semantic-expense-bg)] text-[var(--semantic-expense)]">
+                                          Vencida
+                                        </span>
+                                      )}
                                     </span>
                                   </span>
                                   <span className="font-mono-ledger font-semibold text-[var(--text-primary)] shrink-0">
@@ -2272,7 +2563,57 @@ export function QuickEntryDrawer() {
                     )}
                   </div>
 
-                  {/* Opção 2: Lançamento extra sem aumentar o Previsto (visível apenas em Geral - PD-02) */}
+                  {/* Opção 2a: Novo lançamento complementar (subcategoria não única - PD-02 & PD-03 = A) */}
+                  {Boolean(subcategoryId) && isMultipleAllowedForSelection && (
+                    <div
+                      className={`p-2.5 rounded-[var(--radius-sm)] border ${
+                        matchAction === "COMPLEMENT"
+                          ? "border-[var(--accent-primary)] bg-[var(--bg-surface)]"
+                          : "border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+                      }`}
+                    >
+                      <label className="flex items-start gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="qe-pending-match-action"
+                          checked={matchAction === "COMPLEMENT"}
+                          onChange={() => handleSelectMatchAction("COMPLEMENT")}
+                          className="mt-0.5 accent-[var(--accent-primary)]"
+                        />
+                        <span className="min-w-0">
+                          <span className="block text-[12px] font-semibold text-[var(--text-primary)]">
+                            Registrar novo lançamento complementar neste mês
+                          </span>
+                          <span className="block text-[11px] text-[var(--text-muted)]">
+                            Cria um novo lançamento separado mantendo a previsão em aberto intacta (campo Valor fica limpo para digitação).
+                          </span>
+                        </span>
+                      </label>
+
+                      {matchAction === "COMPLEMENT" && (
+                        <div className="mt-2 pl-6 pt-2 border-t border-[var(--border-hairline)] flex items-start gap-1.5">
+                          <label className="flex items-start gap-2 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer flex-1">
+                            <input
+                              type="checkbox"
+                              checked={unplannedExtraWithoutMatch}
+                              onChange={(e) =>
+                                setUnplannedExtraWithoutMatch(e.target.checked)}
+                              className="mt-0.5 accent-[var(--accent-primary)]"
+                            />
+                            <span>
+                              Lançamento extra não previsto (não aumentar o Previsto do mês)
+                              <span className="block text-[11px] font-normal text-[var(--text-muted)]">
+                                Por padrão, soma em Previsto e Realizado. Marque para entrar apenas em Pago / Realizado.
+                              </span>
+                            </span>
+                          </label>
+                          <HelpTip topicId="entry.matchPendingOrExtra" />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Opção 2b: Lançamento extra sem aumentar o Previsto (Geral - TASK-012) */}
                   {!subcategoryId && (
                     <label
                       className={`flex items-start gap-2 p-2.5 rounded-[var(--radius-sm)] border cursor-pointer ${
@@ -2285,7 +2626,7 @@ export function QuickEntryDrawer() {
                         type="radio"
                         name="qe-pending-match-action"
                         checked={matchAction === "EXTRA"}
-                        onChange={() => setMatchAction("EXTRA")}
+                        onChange={() => handleSelectMatchAction("EXTRA")}
                         className="mt-0.5 accent-[var(--accent-primary)]"
                       />
                       <span className="min-w-0">
@@ -2307,36 +2648,52 @@ export function QuickEntryDrawer() {
               !isSubcategoryOpenDuplicateUnpaid &&
               (classificationPrefill?.state === "RECURRENCE_SUGGESTION" ||
                 classificationPrefill?.state === "HISTORY_SUGGESTION") &&
-              classificationPrefill.suggestion && (
-              <div
-                data-testid="classification-suggestion-banner"
-                className="p-2.5 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] flex items-start gap-2"
-              >
-                <Sparkles
-                  className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0 mt-0.5"
-                  aria-hidden="true"
-                />
-                <div className="min-w-0 flex-1 space-y-0.5">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[12px] font-medium text-[var(--text-primary)]">
-                      {classificationPrefill.state === "RECURRENCE_SUGGESTION"
-                        ? "Sugestão baseada na recorrência ativa"
-                        : `Sugestão baseada no último lançamento${
-                            classificationPrefill.suggestion.referenceYearMonth
-                              ? ` (${formatYearMonthBR(
-                                  classificationPrefill.suggestion.referenceYearMonth,
-                                )})`
-                              : ""
-                          }`}
-                    </span>
-                    <HelpTip topicId="entry.autofillAndDateRule" />
+              classificationPrefill.suggestion && (() => {
+                const isMultipleHistoryBanner =
+                  Boolean(subcategoryId) &&
+                  isMultipleAllowedForSelection &&
+                  classificationPrefill.state === "HISTORY_SUGGESTION";
+                return (
+                  <div
+                    data-testid="classification-suggestion-banner"
+                    className="p-2.5 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] flex items-start gap-2"
+                  >
+                    <Sparkles
+                      className="w-3.5 h-3.5 text-[var(--accent-primary)] shrink-0 mt-0.5"
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[12px] font-medium text-[var(--text-primary)]">
+                          {classificationPrefill.state === "RECURRENCE_SUGGESTION"
+                            ? "Sugestão baseada na recorrência ativa"
+                            : isMultipleHistoryBanner
+                            ? `Conta e forma de pagamento preenchidas com base no último lançamento${
+                                classificationPrefill.suggestion.referenceYearMonth
+                                  ? ` (${formatYearMonthBR(
+                                      classificationPrefill.suggestion.referenceYearMonth,
+                                    )})`
+                                  : ""
+                              }`
+                            : `Sugestão baseada no último lançamento${
+                                classificationPrefill.suggestion.referenceYearMonth
+                                  ? ` (${formatYearMonthBR(
+                                      classificationPrefill.suggestion.referenceYearMonth,
+                                    )})`
+                                  : ""
+                              }`}
+                        </span>
+                        <HelpTip topicId="entry.autofillAndDateRule" />
+                      </div>
+                      <p className="text-[11px] text-[var(--text-muted)]">
+                        {isMultipleHistoryBanner
+                          ? "Valor mantido limpo para o novo lançamento complementar — informe o valor desta operação."
+                          : "Campos preenchidos automaticamente — ajuste valor, conta ou forma de pagamento livremente."}
+                      </p>
+                    </div>
                   </div>
-                  <p className="text-[11px] text-[var(--text-muted)]">
-                    Campos preenchidos automaticamente — ajuste valor, conta ou forma de pagamento livremente.
-                  </p>
-                </div>
-              </div>
-            )}
+                );
+              })()}
 
             {/* 2. Pagamento/Recebimento, Conta/Banco, Data (com regra PD-04) e Forma de Pagamento */}
             <div className="p-3.5 rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface-subtle)]/70 space-y-3">
@@ -2364,6 +2721,37 @@ export function QuickEntryDrawer() {
                         setAccountId(contextAccounts[0].id);
                         setCurrencyCode(contextAccounts[0].currencyCode);
                       }
+                      if (
+                        Boolean(subcategoryId) &&
+                        isMultipleAllowedForSelection &&
+                        classificationPrefill?.state === "OPEN_FORECAST" &&
+                        matchAction === "MATCH" &&
+                        openForecastFallbackEntry
+                      ) {
+                        const rem = getEntryRemainingMinor(
+                          openForecastFallbackEntry,
+                        );
+                        const suggestedMinor =
+                          rem > 0
+                            ? rem
+                            : openForecastFallbackEntry.plannedAmountMinor;
+                        setLastReferenceAmountMinor(null);
+                        setBaselineSuggestedAmountMinor(
+                          suggestedMinor > 0 ? suggestedMinor : null,
+                        );
+                        setBaselineAmountLabel("previsto");
+                        if (
+                          !pinnedOpenPrefillRef.current.amount &&
+                          amountOriginRef.current !== "MANUAL" &&
+                          suggestedMinor > 0
+                        ) {
+                          setAmountMinor(suggestedMinor);
+                          amountOriginRef.current = "AUTO_FILLED";
+                        }
+                        if (!manualNotesRef.current) {
+                          setNotes(openForecastFallbackEntry.notes ?? "");
+                        }
+                      }
                     }}
                     className={`px-2.5 py-1 text-[12px] font-medium rounded-[3px] cursor-pointer ${
                       settledNow
@@ -2377,7 +2765,49 @@ export function QuickEntryDrawer() {
                     type="button"
                     onClick={() => {
                       setSettledNow(false);
-                      if (!manualActionDateRef.current && effectiveLinkedDueDate) {
+                      const isMultipleOpenForecast =
+                        Boolean(subcategoryId) &&
+                        isMultipleAllowedForSelection &&
+                        classificationPrefill?.state === "OPEN_FORECAST";
+
+                      if (isMultipleOpenForecast) {
+                        const refEntry = openForecastFallbackEntry ?? selectedMatch;
+                        if (
+                          !pinnedOpenPrefillRef.current.amount &&
+                          amountOriginRef.current === "AUTO_FILLED"
+                        ) {
+                          setAmountMinor(null);
+                          amountOriginRef.current = "EMPTY";
+                        }
+                        setBaselineSuggestedAmountMinor(null);
+                        if (refEntry) {
+                          const refAmt =
+                            getEntryRemainingMinor(refEntry) ||
+                            refEntry.plannedAmountMinor;
+                          setLastReferenceAmountMinor(
+                            refAmt > 0
+                              ? {
+                                  amountMinor: refAmt,
+                                  currencyCode: refEntry.currencyCode,
+                                  label: "Previsão em aberto neste mês",
+                                }
+                              : null,
+                          );
+                        }
+                        if (!manualNotesRef.current) {
+                          setNotes("");
+                        }
+                        if (
+                          !manualActionDateRef.current &&
+                          lastAppliedActionDateDueRef.current &&
+                          actionDate === lastAppliedActionDateDueRef.current
+                        ) {
+                          setActionDate(
+                            todayCivilDate(effectiveContext?.timezone),
+                          );
+                          lastAppliedActionDateDueRef.current = null;
+                        }
+                      } else if (!manualActionDateRef.current && effectiveLinkedDueDate) {
                         setActionDate(effectiveLinkedDueDate);
                         lastAppliedActionDateDueRef.current = effectiveLinkedDueDate;
                       }
@@ -2842,7 +3272,7 @@ export function QuickEntryDrawer() {
 
                   {settledNow && !isIndexedExpense && sortedPendingMatches.length === 0 && (
                     <div className="space-y-2.5">
-                      {!subcategoryId && (
+                      {isMultipleAllowedForSelection && (
                         <div className="flex items-start gap-1.5">
                           <label className="flex items-start gap-2 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer">
                             <input
@@ -2863,7 +3293,7 @@ export function QuickEntryDrawer() {
                         </div>
                       )}
 
-                      {(!unplannedExtraWithoutMatch || Boolean(subcategoryId)) && (
+                      {(!unplannedExtraWithoutMatch || !isMultipleAllowedForSelection) && (
                         <CurrencyInput
                           id="qe-planned-distinct"
                           label="Valor previsto original (opcional se diferente do pago)"

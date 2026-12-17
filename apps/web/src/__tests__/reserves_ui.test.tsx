@@ -98,6 +98,7 @@ const CATEGORIES = [
     nature: "EXPENSE" as const,
     systemCode: null,
     isActive: true,
+    allowMultipleMonthlyEntries: false,
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
   },

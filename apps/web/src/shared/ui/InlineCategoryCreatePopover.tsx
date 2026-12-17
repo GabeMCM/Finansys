@@ -18,6 +18,7 @@ import {
 } from "@/shared/api/services.ts";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import { Button } from "@/shared/ui/Button.tsx";
+import { HelpTip } from "@/shared/ui/HelpTip.tsx";
 
 export interface InlineCategoryCreatePopoverProps {
   open: boolean;
@@ -42,12 +43,15 @@ export function InlineCategoryCreatePopover({
   const titleId = useId();
   const nameInputId = useId();
   const dreSelectId = useId();
+  const allowMultipleId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
 
   const isSubcategory = Boolean(parentCategory);
   const effectiveNature: CategoryNature = parentCategory?.nature ?? nature;
 
   const [name, setName] = useState("");
+  const [allowMultipleMonthlyEntries, setAllowMultipleMonthlyEntries] =
+    useState(false);
   const [showOptions, setShowOptions] = useState(false);
   const [dreClassification, setDreClassification] = useState<DreClassification>(
     () =>
@@ -71,6 +75,7 @@ export function InlineCategoryCreatePopover({
     lastInitKeyRef.current = initKey;
 
     setName("");
+    setAllowMultipleMonthlyEntries(false);
     setShowOptions(false);
     setDreClassification(
       parentCategory?.dreClassification ??
@@ -128,6 +133,9 @@ export function InlineCategoryCreatePopover({
         parentId: parentCategory ? parentCategory.id : null,
         dreClassification: dreClassification,
         colorToken: isSubcategory ? null : colorToken,
+        allowMultipleMonthlyEntries: isSubcategory
+          ? allowMultipleMonthlyEntries
+          : false,
       });
 
       pushToast({
@@ -237,7 +245,7 @@ export function InlineCategoryCreatePopover({
               onKeyDown={handleNameKeyDown}
               placeholder={
                 isSubcategory
-                  ? "Ex.: Veterinário, Combustível"
+                  ? "Ex.: Farmácias, Postos, Supermercados"
                   : effectiveNature === "INCOME"
                   ? "Ex.: Honorários, Rendimentos"
                   : "Ex.: Pet, Alimentação, Transporte"
@@ -245,6 +253,32 @@ export function InlineCategoryCreatePopover({
               className="ledger-input text-[13px]"
             />
           </div>
+
+          {isSubcategory && (
+            <div className="p-2.5 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)]/70 border border-[var(--border-hairline)] space-y-1">
+              <div className="flex items-start justify-between gap-2">
+                <label
+                  htmlFor={allowMultipleId}
+                  className="flex items-start gap-2 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer flex-1"
+                >
+                  <input
+                    id={allowMultipleId}
+                    type="checkbox"
+                    checked={allowMultipleMonthlyEntries}
+                    onChange={(e) =>
+                      setAllowMultipleMonthlyEntries(e.target.checked)}
+                    className="mt-0.5 accent-[var(--accent-primary)]"
+                  />
+                  <span>Permitir vários lançamentos no mesmo mês</span>
+                </label>
+                <HelpTip topicId="category.allowMultipleMonthlyEntries" />
+              </div>
+              <p className="text-[11px] text-[var(--text-muted)] pl-5">
+                Ex.: Farmácias, Postos, Supermercados. Deixe desmarcado para
+                contas únicas no mês.
+              </p>
+            </div>
+          )}
 
           <div className="pt-0.5">
             <button

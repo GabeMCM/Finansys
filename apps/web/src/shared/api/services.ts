@@ -148,10 +148,12 @@ import type {
   PlannedVsActualQuery,
   PlannedVsActualRowDto,
   PlanningProjectionsDto,
+  PrefillMonthActivitySummaryDto,
   PrepareClosureRequest,
   ProjectionsQuery,
   PromoteSimulationPreviewDto,
   PromoteWindowRequest,
+  ReconcileRecurrencesResponse,
   ReconciliationPreviewRequest,
   ReconciliationPreviewResponse,
   RecurrenceDetailDto,
@@ -209,6 +211,7 @@ import type {
   UpdateMemberStatusRequest,
   UpdateOrganizationRequest,
   UpdateRecurrenceRequest,
+  UpdateRecurrenceResponse,
   UpdateReserveRequest,
   UpdateReserveScheduleStatusRequest,
   UpsertReserveScheduleRequest,
@@ -463,10 +466,12 @@ export type ListCategoriesExtendedQuery = Partial<ListCategoriesQuery> & {
   dreClassification?: DreClassification;
 };
 
-export interface CreateCategoryExtendedPayload extends CreateCategoryRequest {
+export interface CreateCategoryExtendedPayload
+  extends Omit<CreateCategoryRequest, "allowMultipleMonthlyEntries"> {
   colorToken?: CategoryColorToken | null;
   iconName?: CategoryIconName | null;
   sortOrder?: number;
+  allowMultipleMonthlyEntries?: boolean;
 }
 
 export interface UpdateCategoryExtendedPayload extends UpdateCategoryRequest {
@@ -474,6 +479,7 @@ export interface UpdateCategoryExtendedPayload extends UpdateCategoryRequest {
   colorToken?: CategoryColorToken | null;
   iconName?: CategoryIconName | null;
   sortOrder?: number;
+  allowMultipleMonthlyEntries?: boolean;
   cascadeInactive?: boolean;
   reactivateParent?: boolean;
   propagateDreToChildren?: boolean;
@@ -619,9 +625,13 @@ export interface ClassificationPrefillQuery {
   competenceMonth: string;
 }
 
+export type { PrefillMonthActivitySummaryDto };
+
 export interface ClassificationPrefillResponse {
   state: ClassificationPrefillState;
   competenceMonth: string;
+  allowMultipleMonthlyEntries?: boolean;
+  monthActivitySummary?: PrefillMonthActivitySummaryDto | null;
   openPendingEntry: PrefillEntrySnapshotDto | null;
   openPendingCandidates: PrefillEntrySnapshotDto[];
   existingActiveEntry: PrefillEntrySnapshotDto | null;
@@ -1188,6 +1198,31 @@ export const ledgerApi = {
     ),
 };
 
+export async function fetchAllEntriesPages(
+  contextId: string,
+  query: Omit<ListEntriesExtendedQuery, "page" | "pageSize"> = {},
+): Promise<FinancialEntryViewDto[]> {
+  const pageSize = 100;
+  const first = await ledgerApi.listEntries(contextId, {
+    ...query,
+    page: 1,
+    pageSize,
+  });
+  const items = Array.isArray(first?.data) ? [...first.data] : [];
+  const totalPages = Math.max(1, first?.pagination?.totalPages ?? 1);
+  for (let p = 2; p <= totalPages; p++) {
+    const next = await ledgerApi.listEntries(contextId, {
+      ...query,
+      page: p,
+      pageSize,
+    });
+    if (Array.isArray(next?.data)) {
+      items.push(...next.data);
+    }
+  }
+  return items;
+}
+
 export const currencyApi = {
   listCurrencies: () => apiRequest<CurrencyDto[]>("/currencies"),
 
@@ -1246,14 +1281,21 @@ export const planningApi = {
     ),
 
   updateRecurrence: (ruleId: string, payload: UpdateRecurrencePayload) =>
-    apiRequest<{
-      rule: RecurrenceRuleDto;
-      updatedCount: number;
-      skippedManualOverridesCount: number;
-    }>(`/recurrences/${encodeURIComponent(ruleId)}`, {
-      method: "PATCH",
-      body: payload,
-    }),
+    apiRequest<UpdateRecurrenceResponse>(
+      `/recurrences/${encodeURIComponent(ruleId)}`,
+      {
+        method: "PATCH",
+        body: payload,
+      },
+    ),
+
+  reconcileRecurrences: (contextId: string) =>
+    apiRequest<ReconcileRecurrencesResponse>(
+      `/contexts/${encodeURIComponent(contextId)}/recurrences/reconcile`,
+      {
+        method: "POST",
+      },
+    ),
 
   deleteRecurrence: (ruleId: string, closedCycleOverrideReason?: string) =>
     apiRequest<{

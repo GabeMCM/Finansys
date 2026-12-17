@@ -1488,7 +1488,7 @@ export class ReportingService {
       }
 
       for (const ent of openEntries) {
-        if (ent.status === "PLANNED") continue;
+        if (ent.status === "PLANNED" && ent.dueDate >= today) continue;
         const rem = ent.plannedAmountMinor > ent.settledAmountMinor
           ? ent.plannedAmountMinor - ent.settledAmountMinor
           : 0n;

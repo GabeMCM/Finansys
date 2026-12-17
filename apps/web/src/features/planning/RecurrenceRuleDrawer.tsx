@@ -137,10 +137,12 @@ export function RecurrenceRuleDrawer({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const lastInitKeyRef = useRef<string | null>(null);
+  const nominalDayManualRef = useRef(false);
 
   useEffect(() => {
     if (!open) {
       lastInitKeyRef.current = null;
+      nominalDayManualRef.current = false;
       return;
     }
     const initKey = editingRule ? `EDIT:${editingRule.id}` : "CREATE";
@@ -148,6 +150,7 @@ export function RecurrenceRuleDrawer({
     lastInitKeyRef.current = initKey;
 
     if (editingRule) {
+      nominalDayManualRef.current = true;
       const ruleMode: AmountMode = editingRule.entryKind === "EXPENSE"
         ? editingRule.amountMode
         : "FIXED";
@@ -204,6 +207,7 @@ export function RecurrenceRuleDrawer({
       setEndDate(editingRule.endDate ?? "");
       setOverwriteOverrides(false);
     } else {
+      nominalDayManualRef.current = false;
       const today = todayCivilDate(context.timezone);
       const dayNum = Number(today.slice(8, 10)) || 10;
       setEntryKind("EXPENSE");
@@ -391,6 +395,14 @@ export function RecurrenceRuleDrawer({
   const isIndexedExpense =
     entryKind === "EXPENSE" && amountMode === "PERCENTAGE_OF_REVENUE";
 
+  const selectedSubcategoryObj = useMemo(
+    () => mergedCategories.find((c) => c.id === subcategoryId) ?? null,
+    [mergedCategories, subcategoryId],
+  );
+
+  const allowsMultipleMonthlyForSub =
+    !subcategoryId || Boolean(selectedSubcategoryObj?.allowMultipleMonthlyEntries);
+
   const isSubmonthlyFrequency =
     effectiveFrequency === "DAILY" ||
     effectiveFrequency === "WEEKLY" ||
@@ -404,7 +416,31 @@ export function RecurrenceRuleDrawer({
     canEditStructural &&
     entryKind !== "PLANNED_RESERVE" &&
     Boolean(subcategoryId) &&
+    !allowsMultipleMonthlyForSub &&
     isSubmonthlyFrequency;
+
+  // BUG-01: Aviso preventivo inline quando Data inicial > dia de vencimento pula o 1º mês
+  const startDateMonthSkippedInfo = useMemo(() => {
+    if (!canEditStructural || !usesNominalDay || startDate.length !== 10) {
+      return null;
+    }
+    if (previewDates.length === 0) return null;
+    const startYm = startDate.slice(0, 7);
+    const firstSlotYm = previewDates[0].slot.nominalDate.toString().slice(0, 7);
+    if (firstSlotYm <= startYm) return null;
+
+    const firstSlotFormatted = formatCivilDateBR(
+      previewDates[0].slot.dueDate.toString(),
+    );
+    const startMonthFormatted = `${startDate.slice(5, 7)}/${startDate.slice(0, 4)}`;
+    const firstSlotMonthFormatted = `${firstSlotYm.slice(5, 7)}/${firstSlotYm.slice(0, 4)}`;
+    return {
+      startMonthFormatted,
+      firstSlotMonthFormatted,
+      firstSlotFormatted,
+      suggestedStartDate: `${startYm}-01`,
+    };
+  }, [canEditStructural, usesNominalDay, startDate, previewDates]);
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -413,7 +449,7 @@ export function RecurrenceRuleDrawer({
 
     if (hasSubmonthlySubcategoryConflict) {
       setErrorMsg(
-        "Recorrências diárias, semanais ou quinzenais geram mais de um lançamento por mês e não podem usar subcategoria específica. Use a categoria Geral ou frequência mensal ou superior.",
+        'Recorrências diárias, semanais ou quinzenais geram mais de um lançamento por mês e não podem usar subcategoria específica única. Use a categoria Geral, ative "Permitir vários lançamentos no mesmo mês" na subcategoria ou escolha frequência mensal ou superior.',
       );
       return;
     }
@@ -520,6 +556,13 @@ export function RecurrenceRuleDrawer({
             overwriteFutureManualOverrides: overwriteOverrides,
           },
         );
+        const updatedMsg = `${data.updatedCount} ocorrência(s) em aberto atualizadas.`;
+        const generatedMsg = data.generatedCount > 0
+          ? ` ${data.generatedCount} nova(s) ocorrência(s) gerada(s).`
+          : "";
+        const conflictMsg = data.skippedConflictCount > 0
+          ? ` ${data.skippedConflictCount} ocorrência(s) ignorada(s) por conflito de subcategoria no mês.`
+          : "";
         const skippedMsg = data.skippedManualOverridesCount > 0
           ? ` ${data.skippedManualOverridesCount} ajuste(s) manual(is) futuro(s) preservados.`
           : "";
@@ -537,7 +580,7 @@ export function RecurrenceRuleDrawer({
         pushToast({
           tone: "success",
           title: "Regra recorrente atualizada",
-          message: `${data.updatedCount} ocorrência(s) em aberto atualizadas.${skippedMsg}`,
+          message: `${updatedMsg}${generatedMsg}${conflictMsg}${skippedMsg}`,
         });
       } else {
         const { warnings: ruleWarnings } = await planningApi.createRecurrence(
@@ -845,6 +888,20 @@ export function RecurrenceRuleDrawer({
               subcategoryHelpId="entry.subcategoryMonthlyUniqueness"
               categoryError={fieldErrors.categoryId}
             />
+            {Boolean(subcategoryId) &&
+              Boolean(selectedSubcategoryObj?.allowMultipleMonthlyEntries) &&
+              entryKind !== "PLANNED_RESERVE" && (
+              <p
+                role="note"
+                className="text-[11px] text-[var(--accent-primary)] flex items-center gap-1.5"
+              >
+                <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  Subcategoria múltipla: permite regras diárias, semanais,
+                  quinzenais e mais de uma ocorrência no mesmo mês.
+                </span>
+              </p>
+            )}
             {hasSubmonthlySubcategoryConflict && (
               <div
                 role="status"
@@ -859,8 +916,9 @@ export function RecurrenceRuleDrawer({
                     Recorrências diárias, semanais ou quinzenais geram mais de
                     um lançamento no mesmo mês, o que conflita com a regra de 1
                     lançamento mensal por subcategoria. Deixe a subcategoria em{" "}
-                    <strong>Nenhuma (Geral)</strong> ou escolha frequência
-                    mensal ou superior.
+                    <strong>Nenhuma (Geral)</strong>, ative{" "}
+                    <strong>Permitir vários lançamentos no mesmo mês</strong>{" "}
+                    nesta subcategoria ou escolha frequência mensal ou superior.
                   </span>
                 </div>
                 <Button
@@ -1114,10 +1172,12 @@ export function RecurrenceRuleDrawer({
                   min={1}
                   max={31}
                   value={nominalDay}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    nominalDayManualRef.current = true;
                     setNominalDay(
                       Math.min(31, Math.max(1, Number(e.target.value) || 1)),
-                    )}
+                    );
+                  }}
                   className="ledger-input tabular-nums"
                 />
               </div>
@@ -1163,7 +1223,11 @@ export function RecurrenceRuleDrawer({
                 onChange={(e) => {
                   const val = e.target.value;
                   setStartDate(val);
-                  if (canEditStructural && val.length === 10) {
+                  if (
+                    canEditStructural &&
+                    !nominalDayManualRef.current &&
+                    val.length === 10
+                  ) {
                     const d = Number(val.slice(8, 10));
                     if (d >= 1 && d <= 31) setNominalDay(d);
                   }
@@ -1193,6 +1257,44 @@ export function RecurrenceRuleDrawer({
               )}
             </div>
           </div>
+
+          {startDateMonthSkippedInfo && (
+            <div
+              role="status"
+              data-testid="start-date-after-nominal-day-warning"
+              className="p-3 rounded-[var(--radius-sm)] bg-[var(--semantic-warning-bg)] border border-[var(--semantic-warning-border)] text-[12px] text-[var(--semantic-warning)] space-y-2"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle
+                  className="w-4 h-4 shrink-0 mt-0.5"
+                  aria-hidden="true"
+                />
+                <span>
+                  Atenção ao 1º mês: como a Data inicial (
+                  <strong>{formatCivilDateBR(startDate)}</strong>) já passou do
+                  dia de vencimento escolhido (<strong>dia {nominalDay}</strong>
+                  ), a primeira ocorrência será gerada apenas em{" "}
+                  <strong>
+                    {startDateMonthSkippedInfo.firstSlotMonthFormatted}
+                  </strong>{" "}
+                  ({startDateMonthSkippedInfo.firstSlotFormatted}).
+                </span>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  nominalDayManualRef.current = true;
+                  setStartDate(startDateMonthSkippedInfo.suggestedStartDate);
+                }}
+              >
+                Ajustar início para{" "}
+                {formatCivilDateBR(startDateMonthSkippedInfo.suggestedStartDate)}
+                {" "}e incluir {startDateMonthSkippedInfo.startMonthFormatted}
+              </Button>
+            </div>
+          )}
 
           {usesNominalDay && (
             <div className="space-y-1.5">

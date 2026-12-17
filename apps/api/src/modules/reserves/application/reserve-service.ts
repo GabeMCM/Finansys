@@ -61,6 +61,7 @@ import {
   resolveValidPaymentMethodForAccountInTx,
 } from "../../ledger/application/payment-method-helper.ts";
 import type { LedgerService } from "../../ledger/application/ledger-service.ts";
+import { loadSubcategoryMultipleAllowedInTx } from "../../ledger/application/subcategory-uniqueness.ts";
 import {
   financialAccounts,
   financialEntries,
@@ -1705,10 +1706,16 @@ export class ReserveService {
             } else {
               const newExp = input.newExpense!;
               if (newExp.isUnplannedExtra && newExp.subcategoryId) {
-                throw new DomainInvariantError(
-                  "Lançamento extra não pode ser criado em uma subcategoria (limite de 1 lançamento por mês). Utilize pagamento complementar ou lance na categoria raiz Geral.",
-                  "SUBCATEGORY_MONTHLY_ENTRY_EXISTS",
+                const allowMultiple = await loadSubcategoryMultipleAllowedInTx(
+                  tx,
+                  newExp.subcategoryId,
                 );
+                if (!allowMultiple) {
+                  throw new DomainInvariantError(
+                    "Lançamento extra não pode ser criado em uma subcategoria (limite de 1 lançamento por mês). Utilize pagamento complementar ou lance na categoria raiz Geral.",
+                    "SUBCATEGORY_MONTHLY_ENTRY_EXISTS",
+                  );
+                }
               }
               const createdEntry = await this.ledgerService.createEntryInTx(
                 tx,

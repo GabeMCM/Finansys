@@ -34,7 +34,9 @@ export function computeEffectiveEntryStatus(
   todayInContextTz: string,
 ): EffectiveEntryStatus {
   if (
-    (status === "PENDING" || status === "PARTIALLY_SETTLED") &&
+    (status === "PLANNED" ||
+      status === "PENDING" ||
+      status === "PARTIALLY_SETTLED") &&
     dueDate < todayInContextTz
   ) {
     return "OVERDUE";

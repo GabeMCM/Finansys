@@ -299,6 +299,17 @@ export function RecurrencesPage() {
   const [cancelAfterEndDate, setCancelAfterEndDate] = useState(true);
   const [deleteTarget, setDeleteTarget] = useState<RecurrenceRuleDto | null>(null);
   const [lifecycleBusy, setLifecycleBusy] = useState(false);
+  const [reconciling, setReconciling] = useState(false);
+
+  const multipleSubcategoryIdSet = useMemo(
+    () =>
+      new Set(
+        activeContextCategories
+          .filter((c) => c.allowMultipleMonthlyEntries)
+          .map((c) => c.id),
+      ),
+    [activeContextCategories],
+  );
 
   const canManage = activeContext
     ? hasPermission(activeContext.id, "recurrence:manage")
@@ -409,6 +420,30 @@ export function RecurrencesPage() {
         tone: "error",
         message: humanizeUnknownError(err).message,
       });
+    }
+  }
+
+  async function handleReconcileRecurrences() {
+    if (!activeContext || reconciling) return;
+    setReconciling(true);
+    try {
+      const { data } = await planningApi.reconcileRecurrences(activeContext.id);
+      pushToast({
+        tone: "success",
+        title: "Recorrências sincronizadas",
+        message: data.generatedCount > 0
+          ? `${data.generatedCount} ocorrência(s) faltante(s) gerada(s) em ${data.processedRulesCount} regra(s) ativa(s).`
+          : `Todas as ${data.processedRulesCount} regra(s) ativa(s) já estão em dia nos ciclos ativos.`,
+      });
+      notifyDataChanged();
+      void refreshWorkspace();
+    } catch (err) {
+      pushToast({
+        tone: "error",
+        message: humanizeUnknownError(err).message,
+      });
+    } finally {
+      setReconciling(false);
     }
   }
 
@@ -543,14 +578,21 @@ export function RecurrencesPage() {
                   ? ` · ${resolveCategoryLabel(row.categoryId)}`
                   : ""}
             </div>
-            {row.amountMode === "PERCENTAGE_OF_REVENUE" && row.indexation && (
-              <div className="mt-1">
-                <ToneBadge tone="accent">
-                  <Percent className="w-2.5 h-2.5" aria-hidden="true" />
-                  {row.indexation.formulaLabelPT}
-                </ToneBadge>
+            {(row.subcategoryId && multipleSubcategoryIdSet.has(row.subcategoryId)) ||
+              (row.amountMode === "PERCENTAGE_OF_REVENUE" && row.indexation) ? (
+              <div className="mt-1 flex flex-wrap items-center gap-1">
+                {row.subcategoryId &&
+                  multipleSubcategoryIdSet.has(row.subcategoryId) && (
+                  <ToneBadge tone="accent">Vários no mês</ToneBadge>
+                )}
+                {row.amountMode === "PERCENTAGE_OF_REVENUE" && row.indexation && (
+                  <ToneBadge tone="accent">
+                    <Percent className="w-2.5 h-2.5" aria-hidden="true" />
+                    {row.indexation.formulaLabelPT}
+                  </ToneBadge>
+                )}
               </div>
-            )}
+            ) : null}
           </div>
         );
       },
@@ -743,6 +785,23 @@ export function RecurrencesPage() {
         <div className="flex flex-wrap items-center gap-2">
           {canManage && (
             <>
+              {rules.some((r) => r.status === "ACTIVE") && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  iconLeft={
+                    <RefreshCw
+                      className={`w-4 h-4 ${reconciling ? "motion-safe:animate-spin" : ""}`}
+                      aria-hidden="true"
+                    />
+                  }
+                  disabled={reconciling}
+                  title="Verificar e gerar meses faltantes para todas as regras ativas"
+                  onClick={() => void handleReconcileRecurrences()}
+                >
+                  {reconciling ? "Sincronizando..." : "Sincronizar faltantes"}
+                </Button>
+              )}
               <Button
                 variant="secondary"
                 size="sm"
@@ -921,14 +980,21 @@ export function RecurrencesPage() {
                       : ""}
                     {humanizeFrequencyLabel(row.frequency, row)}
                   </div>
-                  {row.amountMode === "PERCENTAGE_OF_REVENUE" && row.indexation && (
-                    <div className="mt-1">
-                      <ToneBadge tone="accent">
-                        <Percent className="w-2.5 h-2.5" aria-hidden="true" />
-                        {row.indexation.formulaLabelPT}
-                      </ToneBadge>
+                  {(row.subcategoryId && multipleSubcategoryIdSet.has(row.subcategoryId)) ||
+                    (row.amountMode === "PERCENTAGE_OF_REVENUE" && row.indexation) ? (
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                      {row.subcategoryId &&
+                        multipleSubcategoryIdSet.has(row.subcategoryId) && (
+                        <ToneBadge tone="accent">Vários no mês</ToneBadge>
+                      )}
+                      {row.amountMode === "PERCENTAGE_OF_REVENUE" && row.indexation && (
+                        <ToneBadge tone="accent">
+                          <Percent className="w-2.5 h-2.5" aria-hidden="true" />
+                          {row.indexation.formulaLabelPT}
+                        </ToneBadge>
+                      )}
                     </div>
-                  )}
+                  ) : null}
                 </div>
                 <span className="text-[13px] font-semibold tabular-nums shrink-0 text-[var(--text-primary)]">
                   {formatMinor(row.defaultAmountMinor, row.currencyCode)}

@@ -18,6 +18,7 @@ import {
   CreateTransferRequestSchema,
   DEFAULT_PAYMENT_METHODS_BY_ACCOUNT_TYPE,
   EntryClassificationPrefillQuerySchema,
+  EntryClassificationPrefillResponseSchema,
   ErrorCodeSchema,
   FinancialEntryDtoSchema,
   ListCategoriesQuerySchema,
@@ -27,6 +28,7 @@ import {
   parseEntryStatusFilter,
   PERMISSION_CODES,
   PreviewIndexedExpenseRequestSchema,
+  ReconcileRecurrencesResponseSchema,
   RegisterRequestSchema,
   ReorderCategoriesRequestSchema,
   ReparentCategoryRequestSchema,
@@ -37,6 +39,7 @@ import {
   UpdateCommitmentRequestSchema,
   UpdateEntryRequestSchema,
   UpdateRecurrenceRequestSchema,
+  UpdateRecurrenceResponseSchema,
 } from "../src/index.ts";
 
 const VALID_UUID_1 = "01937b50-1111-7000-8000-000000000001";
@@ -634,23 +637,24 @@ Deno.test("TASK-014 EntryClassificationPrefillQuerySchema, isUnplannedExtra subc
   });
   assertEquals(validSub.subcategoryId, VALID_UUID_2);
 
-  // isUnplannedExtra with subcategoryId must fail Zod validation
-  assertThrows(() =>
-    CreateEntryRequestSchema.parse({
-      entryKind: "EXPENSE",
-      currencyCode: "BRL",
-      categoryId: VALID_UUID_1,
-      subcategoryId: VALID_UUID_2,
-      competenceDate: "2026-12-10",
-      dueDate: "2026-12-10",
-      isUnplannedExtra: true,
-      immediateSettlement: {
-        accountId: VALID_UUID_1,
-        settledAmountMinor: 5000,
-        settlementDate: "2026-12-10",
-      },
-    })
-  );
+  // TASK-015 (PD-02=A): isUnplannedExtra with subcategoryId is allowed at Zod layer
+  // and validated contextually in domain against allowMultipleMonthlyEntries
+  const subExtra = CreateEntryRequestSchema.parse({
+    entryKind: "EXPENSE",
+    currencyCode: "BRL",
+    categoryId: VALID_UUID_1,
+    subcategoryId: VALID_UUID_2,
+    competenceDate: "2026-12-10",
+    dueDate: "2026-12-10",
+    isUnplannedExtra: true,
+    immediateSettlement: {
+      accountId: VALID_UUID_1,
+      settledAmountMinor: 5000,
+      settlementDate: "2026-12-10",
+    },
+  });
+  assertEquals(subExtra.isUnplannedExtra, true);
+  assertEquals(subExtra.subcategoryId, VALID_UUID_2);
 
   // isUnplannedExtra on Geral (subcategoryId: null) succeeds
   const geralExtra = CreateEntryRequestSchema.parse({
@@ -677,4 +681,106 @@ Deno.test("TASK-014 EntryClassificationPrefillQuerySchema, isUnplannedExtra subc
     ErrorCodeSchema.parse("SUBCATEGORY_RECURRENCE_CONFLICT"),
     "SUBCATEGORY_RECURRENCE_CONFLICT",
   );
+});
+
+Deno.test("TASK-015 contracts: allowMultipleMonthlyEntries, prefill monthActivitySummary, UpdateRecurrenceResponse, ReconcileRecurrencesResponse", () => {
+  const createCatDefault = CreateCategoryRequestSchema.parse({
+    name: "Farmácias",
+    nature: "EXPENSE",
+    parentId: VALID_UUID_1,
+  });
+  assertEquals(createCatDefault.allowMultipleMonthlyEntries, false);
+
+  const createCatMulti = CreateCategoryRequestSchema.parse({
+    name: "Supermercados",
+    nature: "EXPENSE",
+    parentId: VALID_UUID_1,
+    allowMultipleMonthlyEntries: true,
+  });
+  assertEquals(createCatMulti.allowMultipleMonthlyEntries, true);
+
+  const updCat = UpdateCategoryRequestSchema.parse({
+    allowMultipleMonthlyEntries: true,
+  });
+  assertEquals(updCat.allowMultipleMonthlyEntries, true);
+
+  const catDto = CategoryDtoSchema.parse({
+    id: VALID_UUID_2,
+    organizationId: VALID_UUID_1,
+    contextId: VALID_UUID_1,
+    parentId: VALID_UUID_1,
+    name: "Supermercados",
+    nature: "EXPENSE",
+    systemCode: null,
+    isActive: true,
+    createdAt: "2026-12-17T10:00:00.000Z",
+    updatedAt: "2026-12-17T10:00:00.000Z",
+  });
+  assertEquals(catDto.allowMultipleMonthlyEntries, false);
+
+  const prefillRes = EntryClassificationPrefillResponseSchema.parse({
+    state: "HISTORY_SUGGESTION",
+    competenceMonth: "2026-12",
+    allowMultipleMonthlyEntries: true,
+    monthActivitySummary: {
+      count: 2,
+      settledCount: 2,
+      openCount: 0,
+      totalSettledMinor: 19540,
+      currencyCode: "BRL",
+    },
+    openPendingEntry: null,
+    openPendingCandidates: [],
+    existingActiveEntry: null,
+    suggestion: null,
+  });
+  assertEquals(prefillRes.allowMultipleMonthlyEntries, true);
+  assertEquals(prefillRes.monthActivitySummary?.totalSettledMinor, 19540);
+
+  const reconcileRes = ReconcileRecurrencesResponseSchema.parse({
+    processedRulesCount: 3,
+    generatedCount: 1,
+    skippedExistingCount: 2,
+  });
+  assertEquals(reconcileRes.generatedCount, 1);
+
+  const updRecRes = UpdateRecurrenceResponseSchema.parse({
+    rule: {
+      id: VALID_UUID_1,
+      organizationId: VALID_UUID_1,
+      contextId: VALID_UUID_1,
+      description: "Despesas Pessoais · Mesada",
+      entryKind: "EXPENSE",
+      accountNature: "FIXED_CONTRACT",
+      defaultAmountMinor: 50000,
+      currencyCode: "BRL",
+      frequency: "MONTHLY",
+      customIntervalUnit: null,
+      customIntervalValue: null,
+      nominalDay: 1,
+      semiMonthlySecondDay: null,
+      weekday: null,
+      shortMonthPolicy: "LAST_CALENDAR_DAY",
+      weekendPolicy: "KEEP",
+      startDate: "2026-12-01",
+      endDate: null,
+      pausedAt: null,
+      endedAt: null,
+      expectedAccountId: null,
+      categoryId: VALID_UUID_1,
+      subcategoryId: VALID_UUID_2,
+      notes: null,
+      status: "ACTIVE",
+      deviationDismissedUntil: null,
+      createdByUserId: VALID_UUID_1,
+      createdAt: "2026-12-17T10:00:00.000Z",
+      updatedAt: "2026-12-17T10:00:00.000Z",
+    },
+    updatedCount: 0,
+    skippedManualOverridesCount: 0,
+    generatedCount: 1,
+    skippedConflictCount: 0,
+  });
+  assertEquals(updRecRes.generatedCount, 1);
+  assertEquals(updRecRes.skippedConflictCount, 0);
 });

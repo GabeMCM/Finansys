@@ -137,6 +137,7 @@ export type HelpTopicId =
   | "category.colorAndSortOrder"
   | "category.reorganize"
   | "category.mergeClosedPolicy"
+  | "category.allowMultipleMonthlyEntries"
   // B3 - Centros de Custo (3)
   | "costCenter.code"
   | "costCenter.monthlyBudgetLimit"
@@ -883,6 +884,16 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     impact:
       "Preservar anos encerrados mantém demonstrativos fechados intactos e arquiva a origem; Migrar histórico integral exige permissão e justificativa para liberar exclusão definitiva.",
   },
+  "category.allowMultipleMonthlyEntries": {
+    id: "category.allowMultipleMonthlyEntries",
+    section: "categories",
+    screen: "Categorias & Subcategorias",
+    title: "Permitir vários lançamentos no mesmo mês",
+    whatIs:
+      "Por padrão, cada subcategoria aceita apenas 1 lançamento por mês para proteger contas fixas (como Aluguel, Internet ou Salário). Ao marcar esta opção, a subcategoria passa a aceitar vários lançamentos no mesmo mês e recorrências diárias, semanais ou quinzenais (ideal para Farmácias, Postos ou Supermercados).",
+    impact:
+      "Você pode ativar ou desativar esta opção a qualquer momento sem perder lançamentos passados. Ao lançar novamente nessa subcategoria dentro do mesmo mês, o sistema deixa o campo Valor limpo para você digitar o novo valor e sugere apenas o banco e a forma de pagamento usuais.",
+  },
 
   // =========================================================================
   // B3. Centros de Custo (CostCentersPage & CostCenterDrawer)
@@ -1177,21 +1188,21 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     id: "entry.matchPendingOrExtra",
     section: "entries",
     screen: "Lançamento Rápido",
-    title: "Dar baixa em previsão existente vs. Lançamento extra",
+    title: "Dar baixa em previsão vs. Lançamento extra não previsto",
     whatIs:
-      "Quando já existe uma conta ou recorrência prevista na mesma categoria geral e mês, dar baixa quita ou abate essa previsão. Já o Lançamento extra registra um gasto ou ganho avulso na categoria raiz Geral sem somar no valor Previsto do mês.",
+      "Quando já existe uma conta ou recorrência prevista em aberto no mês, dar baixa quita ou abate essa previsão. Já em categorias Gerais ou em subcategorias que permitem vários lançamentos no mês, você pode criar um novo lançamento complementar ou marcar 'Lançamento extra não previsto'.",
     impact:
-      "Evita duplicar o valor Previsto em Planejamento vs. Realizado: a baixa mantém o Previsto original intacto, enquanto o lançamento extra entra apenas em Pago / Realizado.",
+      "Dar baixa mantém o Previsto original intacto. Um lançamento complementar normal soma tanto em Previsto quanto em Pago/Realizado; já ao marcar 'Lançamento extra não previsto', o gasto ou ganho entra com Previsto zerado e soma apenas em Pago / Realizado.",
   },
   "entry.subcategoryMonthlyUniqueness": {
     id: "entry.subcategoryMonthlyUniqueness",
     section: "entries",
     screen: "Lançamento Rápido & Recorrências",
-    title: "Um lançamento por subcategoria no mês",
+    title: "Subcategoria única vs. Vários lançamentos no mês",
     whatIs:
-      "Cada subcategoria aceita apenas 1 lançamento ativo por mês no mesmo perfil financeiro. Se você pagar ou receber em 2 ou mais vezes no mês, cada valor entra como pagamento parcial sobre o mesmo lançamento.",
+      "Por padrão, cada subcategoria aceita apenas 1 lançamento ativo por mês no mesmo perfil financeiro (protegendo contas como Aluguel, Internet ou Mesada). Subcategorias marcadas com 'Permitir vários lançamentos no mesmo mês' (como Farmácias, Postos e Supermercados) liberam múltiplos lançamentos no mês e recorrências diárias, semanais ou quinzenais.",
     impact:
-      "Mantém controle exato de cada conta ou receita fixa do mês. Para gastos do dia a dia que se repetem no mês, escolha apenas a categoria principal (Geral) ou lance no Cartão de Crédito.",
+      "Em subcategorias únicas, eventuais pagamentos parciais entram sobre o mesmo lançamento para evitar duplicidade. Para registrar vários gastos no mês na mesma rubrica, ative 'Permitir vários lançamentos no mesmo mês' na subcategoria ou lance na categoria principal (Geral).",
   },
   "entry.autofillAndDateRule": {
     id: "entry.autofillAndDateRule",
@@ -1199,9 +1210,9 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     screen: "Lançamento Rápido",
     title: "Auto-preenchimento e data ao dar baixa",
     whatIs:
-      "Ao escolher uma categoria ou subcategoria com previsão aberta, recorrência ativa ou histórico anterior, valor, conta bancária, forma de pagamento e centro de custo são sugeridos na hora. Em 'Sim, já paguei', a data fica em Hoje com botão rápido para usar o vencimento.",
+      "Ao escolher uma categoria ou subcategoria com previsão aberta, recorrência ativa ou histórico anterior, conta bancária, forma de pagamento e centro de custo são sugeridos na hora (e também o valor em contas únicas ou baixas). Em 'Sim, já paguei', a data fica em Hoje com botão rápido para usar o vencimento.",
     impact:
-      "Reduz digitação sem distorcer a data real do extrato bancário. Qualquer ajuste manual feito no valor é preservado, com atalho para restaurar o valor previsto.",
+      "Em subcategorias com vários lançamentos no mês, quando você cria um novo lançamento complementar sem dar baixa em uma previsão, o campo Valor fica limpo para evitar repetir o valor da compra anterior. Qualquer ajuste manual feito no valor é preservado.",
   },
 };
 

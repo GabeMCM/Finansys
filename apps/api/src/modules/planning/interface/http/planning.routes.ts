@@ -131,6 +131,17 @@ export function createPlanningRoutes(
     return jsonSuccess(c, created, 201);
   });
 
+  router.post("/contexts/:contextId/recurrences/reconcile", async (c) => {
+    const auth = requireAuth(c);
+    const contextId = parseUuidParam(c, "contextId");
+    const res = await planning.reconciliation.reconcileContext(
+      auth.organizationId,
+      auth.userId,
+      contextId,
+    );
+    return jsonSuccess(c, res);
+  });
+
   // Register static prefix /recurrences/occurrences/:entryId before /recurrences/:ruleId
   router.patch("/recurrences/occurrences/:entryId", async (c) => {
     const auth = requireAuth(c);

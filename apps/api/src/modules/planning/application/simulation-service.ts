@@ -49,6 +49,7 @@ import { computeDerivedBalanceMinor } from "../../ledger/domain/balance-calculat
 import {
   assertSubcategoryMonthlySlotAvailableInTx,
   assertSubcategoryMonthlySlotsAvailableBatchInTx,
+  loadSubcategoryMultipleAllowedInTx,
 } from "../../ledger/application/subcategory-uniqueness.ts";
 import {
   financialAccounts,
@@ -633,33 +634,39 @@ export class SimulationService {
             ? endDateOfYearMonth(adj.endYearMonth)
             : null;
           if (resolvedSubcatId) {
-            const effectiveEnd = endDate ?? "9999-12-31";
-            const [overlapRule] = await tx.db
-              .select({
-                id: recurrenceRules.id,
-                description: recurrenceRules.description,
-              })
-              .from(recurrenceRules)
-              .where(
-                and(
-                  eq(recurrenceRules.organizationId, tx.organizationId),
-                  eq(recurrenceRules.contextId, sim.contextId),
-                  eq(recurrenceRules.entryKind, kind),
-                  eq(recurrenceRules.subcategoryId, resolvedSubcatId),
-                  eq(recurrenceRules.status, "ACTIVE"),
-                  lte(recurrenceRules.startDate, effectiveEnd),
-                  or(
-                    isNull(recurrenceRules.endDate),
-                    gte(recurrenceRules.endDate, recStartDate),
+            const allowMultiple = await loadSubcategoryMultipleAllowedInTx(
+              tx,
+              resolvedSubcatId,
+            );
+            if (!allowMultiple) {
+              const effectiveEnd = endDate ?? "9999-12-31";
+              const [overlapRule] = await tx.db
+                .select({
+                  id: recurrenceRules.id,
+                  description: recurrenceRules.description,
+                })
+                .from(recurrenceRules)
+                .where(
+                  and(
+                    eq(recurrenceRules.organizationId, tx.organizationId),
+                    eq(recurrenceRules.contextId, sim.contextId),
+                    eq(recurrenceRules.entryKind, kind),
+                    eq(recurrenceRules.subcategoryId, resolvedSubcatId),
+                    eq(recurrenceRules.status, "ACTIVE"),
+                    lte(recurrenceRules.startDate, effectiveEnd),
+                    or(
+                      isNull(recurrenceRules.endDate),
+                      gte(recurrenceRules.endDate, recStartDate),
+                    ),
                   ),
-                ),
-              )
-              .limit(1);
-            if (overlapRule) {
-              throw new DomainInvariantError(
-                `Não é possível promover a simulação: já existe uma regra recorrente ativa ("${overlapRule.description}") para esta subcategoria com vigência sobreposta.`,
-                "SUBCATEGORY_RECURRENCE_CONFLICT",
-              );
+                )
+                .limit(1);
+              if (overlapRule) {
+                throw new DomainInvariantError(
+                  `Não é possível promover a simulação: já existe uma regra recorrente ativa ("${overlapRule.description}") para esta subcategoria com vigência sobreposta.`,
+                  "SUBCATEGORY_RECURRENCE_CONFLICT",
+                );
+              }
             }
           }
           const [createdRule] = await tx.db

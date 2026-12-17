@@ -1,6 +1,7 @@
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config/env.ts";
 import { AuditService } from "./modules/audit/application/audit-service.ts";
+import { CurrencyService } from "./modules/currency/application/currency-service.ts";
 import {
   DailyFxSyncService,
   startDailyFxSyncScheduler,
@@ -9,10 +10,8 @@ import {
   BcbPtaxRateProvider,
   FrankfurterRateProvider,
 } from "./modules/currency/infrastructure/rate-providers.ts";
-import {
-  OperationalWindowService,
-  startDailyOperationalWindowScheduler,
-} from "./modules/planning/application/operational-window-job.ts";
+import { startDailyOperationalWindowScheduler } from "./modules/planning/application/operational-window-job.ts";
+import { PlanningService } from "./modules/planning/application/planning-service.ts";
 import { AuthorizationService } from "./shared/application/authorization.ts";
 import { UnitOfWork } from "./shared/application/unit-of-work.ts";
 import { createDbConnection } from "./shared/db/client.ts";
@@ -27,16 +26,52 @@ if (import.meta.main) {
   const uow = new UnitOfWork(db.db);
   const authz = new AuthorizationService();
   const audit = new AuditService(db.db);
-  const windowService = new OperationalWindowService(uow, authz, audit, clock);
+  const rateProviders = [
+    new BcbPtaxRateProvider(),
+    new FrankfurterRateProvider(),
+  ];
+  const currencyService = new CurrencyService(
+    uow,
+    authz,
+    audit,
+    rateProviders,
+    clock,
+  );
+  const planningService = new PlanningService({
+    uow,
+    authz,
+    audit,
+    currencyService,
+    clock,
+  });
+
+  if (config.APP_ENV !== "test" && Boolean(config.ADMIN_DATABASE_URL)) {
+    void planningService.reconciliation
+      .reconcileAllActiveContexts(config.ADMIN_DATABASE_URL)
+      .then((res) => {
+        if (!res.skippedDueToLock) {
+          console.log(
+            `[RecurrenceReconciliation] contexts=${res.contextsProcessed} rules=${res.processedRulesCount} generated=${res.generatedCount} skipped=${res.skippedExistingCount}`,
+          );
+        }
+      })
+      .catch((err) => {
+        console.error(
+          "[RecurrenceReconciliation] Falha ao reconciliar recorrências no startup:",
+          err,
+        );
+      });
+  }
+
   const windowScheduler = config.APP_ENV !== "test"
-    ? startDailyOperationalWindowScheduler(windowService, {
+    ? startDailyOperationalWindowScheduler(planningService.operationalWindow, {
       adminDatabaseUrl: config.ADMIN_DATABASE_URL,
       runImmediately: Boolean(config.ADMIN_DATABASE_URL),
     })
     : null;
 
   const fxSyncService = new DailyFxSyncService(
-    [new BcbPtaxRateProvider(), new FrankfurterRateProvider()],
+    rateProviders,
     clock,
   );
   const fxScheduler = config.APP_ENV !== "test" && config.FX_SYNC_ENABLED

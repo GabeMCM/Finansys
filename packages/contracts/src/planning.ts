@@ -437,6 +437,26 @@ export type UpdateRecurrenceRequest = z.infer<
   typeof UpdateRecurrenceRequestSchema
 >;
 
+export const UpdateRecurrenceResponseSchema = z.object({
+  rule: RecurrenceRuleDtoSchema,
+  updatedCount: z.number().int().nonnegative(),
+  skippedManualOverridesCount: z.number().int().nonnegative(),
+  generatedCount: z.number().int().nonnegative().default(0),
+  skippedConflictCount: z.number().int().nonnegative().default(0),
+});
+export type UpdateRecurrenceResponse = z.infer<
+  typeof UpdateRecurrenceResponseSchema
+>;
+
+export const ReconcileRecurrencesResponseSchema = z.object({
+  processedRulesCount: z.number().int().nonnegative(),
+  generatedCount: z.number().int().nonnegative(),
+  skippedExistingCount: z.number().int().nonnegative(),
+});
+export type ReconcileRecurrencesResponse = z.infer<
+  typeof ReconcileRecurrencesResponseSchema
+>;
+
 export const DeleteRecurrenceResponseSchema = z.object({
   deletedRecurrenceId: UuidSchema,
   deletedOpenEntriesCount: z.number().int().nonnegative(),

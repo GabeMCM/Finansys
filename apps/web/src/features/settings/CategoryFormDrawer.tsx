@@ -20,6 +20,7 @@ import {
   resolveCategoryUsage,
 } from "@/shared/api/services.ts";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
+import { ToneBadge } from "@/shared/ui/Badge.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import { Drawer } from "@/shared/ui/Drawer.tsx";
 import { HelpTip, LabelWithHelp } from "@/shared/ui/HelpTip.tsx";
@@ -53,6 +54,7 @@ export function CategoryFormDrawer({
   const parentSelectId = useId();
   const dreSelectId = useId();
   const sortInputId = useId();
+  const allowMultipleId = useId();
 
   const [name, setName] = useState("");
   const [nature, setNature] = useState<CategoryNature>("EXPENSE");
@@ -62,6 +64,8 @@ export function CategoryFormDrawer({
     "OPERATIONAL_VARIABLE",
   );
   const [propagateDreToChildren, setPropagateDreToChildren] = useState(true);
+  const [allowMultipleMonthlyEntries, setAllowMultipleMonthlyEntries] =
+    useState(false);
   const [colorToken, setColorToken] = useState<CategoryColorToken | null>(null);
   const [iconName, setIconName] = useState<CategoryIconName | null>(null);
   const [sortOrderText, setSortOrderText] = useState("");
@@ -116,6 +120,7 @@ export function CategoryFormDrawer({
       setInheritParentDre(false);
       setDreClassification(defaultDreClassificationForNature(mode.defaultNature));
       setPropagateDreToChildren(true);
+      setAllowMultipleMonthlyEntries(false);
       setColorToken(null);
       setIconName(null);
       setSortOrderText("");
@@ -129,6 +134,7 @@ export function CategoryFormDrawer({
       setInheritParentDre(true);
       setDreClassification(pDre);
       setPropagateDreToChildren(true);
+      setAllowMultipleMonthlyEntries(false);
       setColorToken(null);
       setIconName(null);
       setSortOrderText("");
@@ -152,6 +158,7 @@ export function CategoryFormDrawer({
             : defaultDreClassificationForNature(cat.nature)),
       );
       setPropagateDreToChildren(true);
+      setAllowMultipleMonthlyEntries(Boolean(cat.allowMultipleMonthlyEntries));
       setColorToken(cat.colorToken ?? null);
       setIconName(cat.iconName ?? null);
       setSortOrderText(
@@ -236,6 +243,7 @@ export function CategoryFormDrawer({
           colorToken: isSubcategory ? null : colorToken,
           iconName: isSubcategory ? null : iconName,
           sortOrder: parsedSortOrder,
+          ...(isSubcategory ? { allowMultipleMonthlyEntries } : {}),
           propagateDreToChildren:
             !isSubcategory && editingHasChildren && editingRootDreChanged
               ? propagateDreToChildren
@@ -255,6 +263,7 @@ export function CategoryFormDrawer({
           colorToken: null,
           iconName: null,
           sortOrder: parsedSortOrder,
+          allowMultipleMonthlyEntries,
         });
         pushToast({
           tone: "success",
@@ -269,6 +278,7 @@ export function CategoryFormDrawer({
           colorToken,
           iconName,
           sortOrder: parsedSortOrder,
+          allowMultipleMonthlyEntries: false,
         });
         pushToast({
           tone: "success",
@@ -341,15 +351,20 @@ export function CategoryFormDrawer({
               </div>
             </div>
           </div>
-          <span
-            className={`px-2 py-0.5 text-[11px] font-medium rounded-[var(--radius-xs)] shrink-0 ${
-              nature === "INCOME"
-                ? "bg-[var(--semantic-income-bg)] text-[var(--semantic-income)]"
-                : "bg-[var(--semantic-expense-bg)] text-[var(--semantic-expense)]"
-            }`}
-          >
-            {nature === "INCOME" ? "Receita" : "Despesa"}
-          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {isSubcategory && allowMultipleMonthlyEntries && (
+              <ToneBadge tone="accent">Vários no mês</ToneBadge>
+            )}
+            <span
+              className={`px-2 py-0.5 text-[11px] font-medium rounded-[var(--radius-xs)] ${
+                nature === "INCOME"
+                  ? "bg-[var(--semantic-income-bg)] text-[var(--semantic-income)]"
+                  : "bg-[var(--semantic-expense-bg)] text-[var(--semantic-expense)]"
+              }`}
+            >
+              {nature === "INCOME" ? "Receita" : "Despesa"}
+            </span>
+          </div>
         </div>
 
         {/* Natureza (criação raiz ou edição de raiz vazia sem vínculos) */}
@@ -460,7 +475,7 @@ export function CategoryFormDrawer({
             onChange={(e) => setName(e.target.value)}
             placeholder={
               isSubcategory
-                ? "Ex.: Energia Elétrica, Combustível"
+                ? "Ex.: Energia Elétrica, Farmácias, Postos"
                 : nature === "INCOME"
                 ? "Ex.: Honorários, Dividendos"
                 : "Ex.: Moradia, Alimentação, Transporte"
@@ -468,6 +483,44 @@ export function CategoryFormDrawer({
             className="ledger-input"
           />
         </div>
+
+        {/* Regra mensal da subcategoria (FEAT-01 / PD-01) */}
+        {isSubcategory && (
+          <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)]/70 border border-[var(--border-hairline)] space-y-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <label
+                htmlFor={allowMultipleId}
+                className="flex items-start gap-2.5 text-[13px] font-medium text-[var(--text-primary)] cursor-pointer flex-1"
+              >
+                <input
+                  id={allowMultipleId}
+                  type="checkbox"
+                  checked={allowMultipleMonthlyEntries}
+                  onChange={(e) =>
+                    setAllowMultipleMonthlyEntries(e.target.checked)}
+                  className="mt-0.5 accent-[var(--accent-primary)]"
+                />
+                <span>Permitir vários lançamentos no mesmo mês</span>
+              </label>
+              <HelpTip topicId="category.allowMultipleMonthlyEntries" />
+            </div>
+            <p className="text-[11px] leading-[16px] text-[var(--text-secondary)] pl-6">
+              Use para gastos ou ganhos que se repetem no mês, como{" "}
+              <strong>Farmácias</strong>, <strong>Postos</strong> e{" "}
+              <strong>Supermercados</strong>. Deixe desmarcado para contas
+              únicas mensais como aluguel, internet, salário ou mesada.
+            </p>
+            {isEditing &&
+              editingCategory?.allowMultipleMonthlyEntries === true &&
+              !allowMultipleMonthlyEntries && (
+                <p className="text-[11px] leading-[16px] text-[var(--semantic-warning)] pl-6">
+                  Ao voltar para 1 lançamento por mês, todo o histórico já
+                  registrado permanece intacto; apenas novos lançamentos
+                  duplicados no mesmo mês passarão a ser bloqueados.
+                </p>
+              )}
+          </div>
+        )}
 
         {/* Classificação DRE (com herança/override na subcategoria - PD-03) */}
         <div className="space-y-2">

@@ -36,6 +36,7 @@ import {
 import type { AuditService } from "../../audit/application/audit-service.ts";
 import type { CurrencyService } from "../../currency/application/currency-service.ts";
 import { findSubcategoryMonthConflictInTx } from "../../ledger/application/subcategory-uniqueness.ts";
+import { computeEffectiveEntryStatus } from "../../ledger/domain/balance-calculator.ts";
 import {
   applySettledAccountsToEntryDtosInTx,
   loadSettledAccountsByEntryIdsInTx,
@@ -102,20 +103,6 @@ function monthBounds(yearMonth: string): { from: string; to: string } {
     from: `${yearMonth}-01`,
     to: `${yearMonth}-${String(last).padStart(2, "0")}`,
   };
-}
-
-function computeEffectiveStatus(
-  status: FinancialEntryDto["status"],
-  dueDate: string,
-  todayInTz: string,
-): FinancialEntryDto["effectiveStatus"] {
-  if (
-    (status === "PENDING" || status === "PARTIALLY_SETTLED") &&
-    dueDate < todayInTz
-  ) {
-    return "OVERDUE";
-  }
-  return status;
 }
 
 export class RevenueIndexationService implements RevenueIndexationCascadePort {
@@ -1803,7 +1790,7 @@ export class RevenueIndexationService implements RevenueIndexationCascadePort {
         dueDate: row.dueDate,
         lastSettlementDate: row.lastSettlementDate,
         status,
-        effectiveStatus: computeEffectiveStatus(
+        effectiveStatus: computeEffectiveEntryStatus(
           status,
           row.dueDate,
           todayInContextTz,

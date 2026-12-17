@@ -18,10 +18,12 @@ import type {
   RecurrenceIndexationInput,
   RecurrenceRuleDto,
   UpdateRecurrenceRequest,
+  UpdateRecurrenceResponse,
 } from "@finance/contracts";
 import {
   CivilDate,
   CurrencyRegistry,
+  daysInMonth,
   type RecurrenceCalendarSpec,
 } from "@finance/money";
 import {
@@ -68,6 +70,7 @@ import {
   assertSubcategoryMonthlySlotsAvailableBatchInTx,
   findSubcategoryMonthConflictInTx,
   isSubMonthlyRecurrenceFrequency,
+  loadSubcategoryMultipleAllowedInTx,
 } from "../../ledger/application/subcategory-uniqueness.ts";
 import {
   financialAccounts,
@@ -80,7 +83,10 @@ import {
 } from "../../organization/infrastructure/schema.ts";
 import { financialReserves } from "../../reserves/infrastructure/schema.ts";
 import { evaluateRecurrenceDeviation } from "../domain/deviation-detector.ts";
-import { planOccurrencesForRange } from "../domain/recurrence-calculator.ts";
+import {
+  type MaterializedOccurrencePlan,
+  planOccurrencesForRange,
+} from "../domain/recurrence-calculator.ts";
 import { annualCycles, recurrenceRules } from "../infrastructure/schema.ts";
 import type { ClosedCycleGuard } from "./closed-cycle-guard.ts";
 import {
@@ -559,13 +565,7 @@ export class RecurrenceService {
     userId: string,
     ruleId: string,
     input: UpdateRecurrenceRequest,
-  ): Promise<
-    {
-      rule: RecurrenceRuleDto;
-      updatedCount: number;
-      skippedManualOverridesCount: number;
-    }
-  > {
+  ): Promise<UpdateRecurrenceResponse> {
     return await this.uow.withTenant(organizationId, userId, async (tx) => {
       const rule = await this.findRuleOrAuditAnomaly(tx, ruleId, true);
       await this.authz.requireContextPermission(
@@ -737,6 +737,86 @@ export class RecurrenceService {
         nextIndexBaseSubcategoryId = null;
       }
 
+      const nextFrequency = input.frequency ?? rule.frequency;
+      const nextCustomUnit = input.customIntervalUnit !== undefined
+        ? input.customIntervalUnit
+        : rule.customIntervalUnit;
+      const nextCustomValue = input.customIntervalValue !== undefined
+        ? input.customIntervalValue
+        : rule.customIntervalValue;
+      const nextNominalDay = input.nominalDay !== undefined
+        ? input.nominalDay
+        : rule.nominalDay;
+      const nextSemiMonthlySecondDay = input.semiMonthlySecondDay !== undefined
+        ? input.semiMonthlySecondDay
+        : rule.semiMonthlySecondDay;
+      const nextWeekday = input.weekday !== undefined
+        ? input.weekday
+        : rule.weekday;
+      const nextShortMonthPolicy = input.shortMonthPolicy ??
+        rule.shortMonthPolicy;
+      const nextWeekendPolicy = input.weekendPolicy ?? rule.weekendPolicy;
+      const nextStartDate = input.startDate ?? rule.startDate;
+      const nextEndDate = input.endDate !== undefined
+        ? input.endDate
+        : rule.endDate;
+
+      const calendarChanged = nextFrequency !== rule.frequency ||
+        nextCustomUnit !== rule.customIntervalUnit ||
+        nextCustomValue !== rule.customIntervalValue ||
+        nextNominalDay !== rule.nominalDay ||
+        nextSemiMonthlySecondDay !== rule.semiMonthlySecondDay ||
+        nextWeekday !== rule.weekday ||
+        nextShortMonthPolicy !== rule.shortMonthPolicy ||
+        nextWeekendPolicy !== rule.weekendPolicy ||
+        nextStartDate !== rule.startDate ||
+        nextEndDate !== rule.endDate;
+
+      const classificationChanged = nextEntryKind !== rule.entryKind ||
+        nextCategoryId !== rule.categoryId ||
+        nextSubcategoryId !== rule.subcategoryId ||
+        nextAmountMode !== rule.amountMode ||
+        nextIndexPercentageBps !== rule.indexPercentageBps ||
+        nextIndexTargetType !== rule.indexTargetType ||
+        nextIndexBaseRecurrenceRuleId !== rule.indexBaseRecurrenceRuleId ||
+        nextIndexBaseCategoryId !== rule.indexBaseCategoryId ||
+        nextIndexBaseSubcategoryId !== rule.indexBaseSubcategoryId;
+
+      const activeCycleRows = await tx.db
+        .select()
+        .from(annualCycles)
+        .where(
+          and(
+            eq(annualCycles.organizationId, tx.organizationId),
+            eq(annualCycles.contextId, rule.contextId),
+            eq(annualCycles.status, "ACTIVE"),
+          ),
+        )
+        .orderBy(asc(annualCycles.year));
+
+      const checkRangeStart = activeCycleRows.length > 0
+        ? activeCycleRows[0].startDate
+        : `${nextStartDate.slice(0, 4)}-01-01`;
+      const checkRangeEnd = activeCycleRows.length > 0
+        ? activeCycleRows[activeCycleRows.length - 1].endDate
+        : `${nextStartDate.slice(0, 4)}-12-31`;
+
+      const existingActiveEntryRows = await tx.db
+        .select({ id: financialEntries.id })
+        .from(financialEntries)
+        .where(
+          and(
+            eq(financialEntries.organizationId, tx.organizationId),
+            eq(financialEntries.recurrenceRuleId, rule.id),
+            ne(financialEntries.status, "CANCELLED"),
+            gte(financialEntries.competenceDate, checkRangeStart),
+            lte(financialEntries.competenceDate, checkRangeEnd),
+          ),
+        )
+        .limit(1);
+      const hasNonCancelledEntriesInActiveCycles =
+        existingActiveEntryRows.length > 0;
+
       const nextDescription = await this.resolveNextRecurrenceDescriptionInTx(
         tx,
         {
@@ -758,21 +838,13 @@ export class RecurrenceService {
           defaultAmountMinor: nextDefaultAmountMinor,
           amountMode: nextAmountMode,
           currencyCode: nextCurrencyCode,
-          frequency: input.frequency ?? rule.frequency,
-          customIntervalUnit: input.customIntervalUnit !== undefined
-            ? input.customIntervalUnit
-            : rule.customIntervalUnit,
-          customIntervalValue: input.customIntervalValue !== undefined
-            ? input.customIntervalValue
-            : rule.customIntervalValue,
-          nominalDay: input.nominalDay !== undefined
-            ? input.nominalDay
-            : rule.nominalDay,
-          semiMonthlySecondDay: input.semiMonthlySecondDay !== undefined
-            ? input.semiMonthlySecondDay
-            : rule.semiMonthlySecondDay,
-          weekday: input.weekday !== undefined ? input.weekday : rule.weekday,
-          startDate: input.startDate ?? rule.startDate,
+          frequency: nextFrequency,
+          customIntervalUnit: nextCustomUnit,
+          customIntervalValue: nextCustomValue,
+          nominalDay: nextNominalDay,
+          semiMonthlySecondDay: nextSemiMonthlySecondDay,
+          weekday: nextWeekday,
+          startDate: nextStartDate,
           indexPercentageBps: nextIndexPercentageBps,
           indexTargetType: nextIndexTargetType,
           indexBaseRecurrenceRuleId: nextIndexBaseRecurrenceRuleId,
@@ -783,9 +855,9 @@ export class RecurrenceService {
           categoryId: nextCategoryId,
           subcategoryId: nextSubcategoryId,
           costCenterId: nextCostCenterId,
-          shortMonthPolicy: input.shortMonthPolicy ?? rule.shortMonthPolicy,
-          weekendPolicy: input.weekendPolicy ?? rule.weekendPolicy,
-          endDate: input.endDate !== undefined ? input.endDate : rule.endDate,
+          shortMonthPolicy: nextShortMonthPolicy,
+          weekendPolicy: nextWeekendPolicy,
+          endDate: nextEndDate,
           notes: input.notes !== undefined ? input.notes : rule.notes,
           updatedAt: new Date(),
         })
@@ -796,17 +868,71 @@ export class RecurrenceService {
         updatedCount,
         skippedManualOverridesCount,
         updatedEntries,
+        prunedIncomeScopes,
       } = await this.propagateRuleChangesToOpenEntriesInTx(tx, {
         rule: updated,
         fromDueDateInclusive: null,
         overwriteManualOverrides: input.overwriteFutureManualOverrides,
+        calendarChanged,
       });
+
+      let generatedCount = 0;
+      let skippedConflictCount = 0;
+      if (
+        updated.status === "ACTIVE" &&
+        updated.entryKind !== "PLANNED_RESERVE"
+      ) {
+        if (
+          !hasNonCancelledEntriesInActiveCycles ||
+          calendarChanged ||
+          classificationChanged
+        ) {
+          const genRes = await this.generateForActiveCyclesInTx(tx, updated);
+          generatedCount = genRes.generatedCount;
+          skippedConflictCount = genRes.skippedConflictCount ?? 0;
+        } else {
+          const today = await this.getContextTodayInTx(tx, updated.contextId);
+          if (activeCycleRows.length === 0) {
+            const startYear = Number(updated.startDate.slice(0, 4));
+            const minDateStr = `${startYear}-01-01`;
+            const maxDateStr = `${startYear}-12-31`;
+            const effectiveStartStr = minDateStr > today ? minDateStr : today;
+            if (effectiveStartStr <= maxDateStr) {
+              const genRes = await this.generateForRangeInTx(
+                tx,
+                updated,
+                CivilDate.parse(effectiveStartStr),
+                CivilDate.parse(maxDateStr),
+              );
+              generatedCount += genRes.generatedCount;
+              skippedConflictCount += genRes.skippedConflictCount ?? 0;
+            }
+          } else {
+            for (const cycle of activeCycleRows) {
+              const effectiveStartStr = cycle.startDate > today
+                ? cycle.startDate
+                : today;
+              if (effectiveStartStr <= cycle.endDate) {
+                const genRes = await this.generateForRangeInTx(
+                  tx,
+                  updated,
+                  CivilDate.parse(effectiveStartStr),
+                  CivilDate.parse(cycle.endDate),
+                  cycle.id,
+                );
+                generatedCount += genRes.generatedCount;
+                skippedConflictCount += genRes.skippedConflictCount ?? 0;
+              }
+            }
+          }
+        }
+      }
 
       if (
         (rule.entryKind === "INCOME" || updated.entryKind === "INCOME") &&
         this.revenueIndexationPort
       ) {
-        const scopes: RevenueAffectedScope[] = [];
+        const scopes: RevenueAffectedScope[] = [...prunedIncomeScopes];
         for (const e of updatedEntries) {
           const ym = e.competenceDate.slice(0, 7);
           scopes.push({
@@ -848,6 +974,8 @@ export class RecurrenceService {
           defaultAmountMinor: Number(updated.defaultAmountMinor),
           updatedOccurrencesCount: updatedCount,
           skippedManualOverridesCount,
+          generatedCount,
+          skippedConflictCount,
         },
       });
 
@@ -856,6 +984,8 @@ export class RecurrenceService {
         rule: await this.enrichSingleRuleDtoInTx(tx, updated, deviation),
         updatedCount,
         skippedManualOverridesCount,
+        generatedCount,
+        skippedConflictCount,
       };
     });
   }
@@ -1291,15 +1421,23 @@ export class RecurrenceService {
             "A data inicial não pode ser posterior à data final.",
           );
         }
-        return await this.generateForRangeInTx(
+        const res = await this.generateForRangeInTx(
           tx,
           rule,
           CivilDate.parse(input.fromDate),
           CivilDate.parse(input.toDate),
         );
+        return {
+          generatedCount: res.generatedCount,
+          skippedExistingCount: res.skippedExistingCount,
+        };
       }
 
-      return await this.generateForActiveCyclesInTx(tx, rule);
+      const res = await this.generateForActiveCyclesInTx(tx, rule);
+      return {
+        generatedCount: res.generatedCount,
+        skippedExistingCount: res.skippedExistingCount,
+      };
     });
   }
 
@@ -1821,6 +1959,60 @@ export class RecurrenceService {
         overwriteManualOverrides: input.overwriteFutureManualOverrides,
       });
 
+      if (
+        updatedRule.status === "ACTIVE" &&
+        updatedRule.entryKind !== "PLANNED_RESERVE" &&
+        (nextRuleCategoryId !== rule.categoryId ||
+          nextRuleSubcategoryId !== rule.subcategoryId)
+      ) {
+        if (input.scope === "ENTIRE_RULE") {
+          await this.generateForActiveCyclesInTx(tx, updatedRule);
+        } else if (input.scope === "THIS_AND_FUTURE") {
+          const activeCycleRows = await tx.db
+            .select()
+            .from(annualCycles)
+            .where(
+              and(
+                eq(annualCycles.organizationId, tx.organizationId),
+                eq(annualCycles.contextId, updatedRule.contextId),
+                eq(annualCycles.status, "ACTIVE"),
+              ),
+            )
+            .orderBy(asc(annualCycles.year));
+          if (activeCycleRows.length === 0) {
+            const startYear = Number(updatedRule.startDate.slice(0, 4));
+            const minDate = `${startYear}-01-01`;
+            const maxDate = `${startYear}-12-31`;
+            const effStart = minDate > entry.competenceDate
+              ? minDate
+              : entry.competenceDate;
+            if (effStart <= maxDate) {
+              await this.generateForRangeInTx(
+                tx,
+                updatedRule,
+                CivilDate.parse(effStart),
+                CivilDate.parse(maxDate),
+              );
+            }
+          } else {
+            for (const cycle of activeCycleRows) {
+              const effStart = cycle.startDate > entry.competenceDate
+                ? cycle.startDate
+                : entry.competenceDate;
+              if (effStart <= cycle.endDate) {
+                await this.generateForRangeInTx(
+                  tx,
+                  updatedRule,
+                  CivilDate.parse(effStart),
+                  CivilDate.parse(cycle.endDate),
+                  cycle.id,
+                );
+              }
+            }
+          }
+        }
+      }
+
       if (updatedRule.entryKind === "INCOME" && this.revenueIndexationPort) {
         const scopes: RevenueAffectedScope[] = [];
         for (const e of updatedEntries) {
@@ -2022,7 +2214,7 @@ export class RecurrenceService {
   async generateForActiveCyclesInTx(
     tx: TenantTransaction,
     rule: typeof recurrenceRules.$inferSelect,
-  ): Promise<GenerateOccurrencesResponse> {
+  ): Promise<GenerateOccurrencesResponse & { skippedConflictCount: number }> {
     const cycles = await tx.db
       .select()
       .from(annualCycles)
@@ -2037,6 +2229,7 @@ export class RecurrenceService {
 
     let totalGenerated = 0;
     let totalSkipped = 0;
+    let totalSkippedConflict = 0;
 
     if (cycles.length === 0) {
       // Fallback: generate for the civil year of startDate (or current year) if no annual cycle row exists yet
@@ -2060,11 +2253,13 @@ export class RecurrenceService {
       );
       totalGenerated += res.generatedCount;
       totalSkipped += res.skippedExistingCount;
+      totalSkippedConflict += res.skippedConflictCount;
     }
 
     return {
       generatedCount: totalGenerated,
       skippedExistingCount: totalSkipped,
+      skippedConflictCount: totalSkippedConflict,
     };
   }
 
@@ -2074,9 +2269,13 @@ export class RecurrenceService {
     rangeStart: CivilDate,
     rangeEnd: CivilDate,
     explicitCycleId?: string,
-  ): Promise<GenerateOccurrencesResponse> {
+  ): Promise<GenerateOccurrencesResponse & { skippedConflictCount: number }> {
     if (rule.entryKind === "PLANNED_RESERVE" || !rule.categoryId) {
-      return { generatedCount: 0, skippedExistingCount: 0 };
+      return {
+        generatedCount: 0,
+        skippedExistingCount: 0,
+        skippedConflictCount: 0,
+      };
     }
 
     const [ctxRows, orgRows, cycleRows] = await Promise.all([
@@ -2125,7 +2324,11 @@ export class RecurrenceService {
     });
 
     if (plannedSlots.length === 0) {
-      return { generatedCount: 0, skippedExistingCount: 0 };
+      return {
+        generatedCount: 0,
+        skippedExistingCount: 0,
+        skippedConflictCount: 0,
+      };
     }
 
     // Never auto-generate into CLOSED cycles
@@ -2135,13 +2338,22 @@ export class RecurrenceService {
     });
 
     if (writableSlots.length === 0) {
-      return { generatedCount: 0, skippedExistingCount: 0 };
+      return {
+        generatedCount: 0,
+        skippedExistingCount: 0,
+        skippedConflictCount: 0,
+      };
     }
 
     let slotsToInsert = writableSlots;
     let skippedOccupiedCount = 0;
+    let skippedSelfExistingCount = 0;
+    const allowMultiple = rule.subcategoryId
+      ? await loadSubcategoryMultipleAllowedInTx(tx, rule.subcategoryId)
+      : true;
     if (
       rule.subcategoryId &&
+      !allowMultiple &&
       (rule.entryKind === "INCOME" || rule.entryKind === "EXPENSE")
     ) {
       const uniqueMonths = [
@@ -2149,7 +2361,10 @@ export class RecurrenceService {
           writableSlots.map((s) => s.competenceDate.slice(0, 7)),
         ),
       ].sort();
-      const occupiedMonths = new Set<string>();
+      const conflictByMonth = new Map<
+        string,
+        typeof financialEntries.$inferSelect
+      >();
       for (const ym of uniqueMonths) {
         const conflict = await findSubcategoryMonthConflictInTx(tx, {
           contextId: rule.contextId,
@@ -2159,14 +2374,23 @@ export class RecurrenceService {
           lockRows: true,
         });
         if (conflict) {
-          occupiedMonths.add(ym);
+          conflictByMonth.set(ym, conflict);
         }
       }
       const seenMonthsInBatch = new Set<string>();
       slotsToInsert = [];
       for (const slot of writableSlots) {
         const ym = slot.competenceDate.slice(0, 7);
-        if (occupiedMonths.has(ym) || seenMonthsInBatch.has(ym)) {
+        const existingConflict = conflictByMonth.get(ym);
+        if (existingConflict) {
+          if (existingConflict.recurrenceRuleId === rule.id) {
+            skippedSelfExistingCount += 1;
+          } else {
+            skippedOccupiedCount += 1;
+          }
+          continue;
+        }
+        if (seenMonthsInBatch.has(ym)) {
           skippedOccupiedCount += 1;
           continue;
         }
@@ -2176,7 +2400,8 @@ export class RecurrenceService {
       if (slotsToInsert.length === 0) {
         return {
           generatedCount: 0,
-          skippedExistingCount: skippedOccupiedCount,
+          skippedExistingCount: skippedSelfExistingCount + skippedOccupiedCount,
+          skippedConflictCount: skippedOccupiedCount,
         };
       }
     }
@@ -2292,8 +2517,9 @@ export class RecurrenceService {
 
     return {
       generatedCount: inserted.length,
-      skippedExistingCount: skippedOccupiedCount +
+      skippedExistingCount: skippedSelfExistingCount + skippedOccupiedCount +
         (valuesToInsert.length - inserted.length),
+      skippedConflictCount: skippedOccupiedCount,
     };
   }
 
@@ -2304,17 +2530,20 @@ export class RecurrenceService {
       fromDueDateInclusive: string | null;
       anchorEntryId?: string;
       overwriteManualOverrides: boolean;
+      calendarChanged?: boolean;
     },
   ): Promise<{
     updatedCount: number;
     skippedManualOverridesCount: number;
     updatedEntries: (typeof financialEntries.$inferSelect)[];
+    prunedIncomeScopes: RevenueAffectedScope[];
   }> {
     const {
       rule,
       fromDueDateInclusive,
       anchorEntryId,
       overwriteManualOverrides,
+      calendarChanged = false,
     } = params;
 
     const closedYears = await this.getClosedYearsSetInTx(tx, rule.contextId);
@@ -2337,7 +2566,7 @@ export class RecurrenceService {
       !closedYears.has(Number(c.competenceDate.slice(0, 4)))
     );
 
-    const toUpdateEntries: (typeof financialEntries.$inferSelect)[] = [];
+    let toUpdateEntries: (typeof financialEntries.$inferSelect)[] = [];
     let skippedManualOverridesCount = 0;
 
     for (const c of openCandidates) {
@@ -2349,6 +2578,148 @@ export class RecurrenceService {
       toUpdateEntries.push(c);
     }
 
+    const slotByEntryId = new Map<string, MaterializedOccurrencePlan>();
+    const prunedIncomeScopes: RevenueAffectedScope[] = [];
+
+    if (calendarChanged && toUpdateEntries.length > 0) {
+      const [ctxRows, orgRows] = await Promise.all([
+        tx.db
+          .select({ timezone: financialContexts.timezone })
+          .from(financialContexts)
+          .where(
+            and(
+              eq(financialContexts.id, rule.contextId),
+              eq(financialContexts.organizationId, tx.organizationId),
+            ),
+          )
+          .limit(1),
+        tx.db
+          .select({ committedHorizonMode: organizations.committedHorizonMode })
+          .from(organizations)
+          .where(eq(organizations.id, tx.organizationId))
+          .limit(1),
+      ]);
+      const today = this.clock.today(
+        ctxRows[0]?.timezone ?? "America/Sao_Paulo",
+      );
+      const horizonMode =
+        (orgRows[0]?.committedHorizonMode ?? "END_OF_MONTH") as
+          | "END_OF_MONTH"
+          | "NEXT_30_DAYS";
+
+      let maxDateStr = rule.startDate;
+      for (const e of toUpdateEntries) {
+        if (e.competenceDate > maxDateStr) maxDateStr = e.competenceDate;
+        if (e.dueDate > maxDateStr) maxDateStr = e.dueDate;
+      }
+      const maxYear = Number(maxDateStr.slice(0, 4));
+      const maxMonth = Number(maxDateStr.slice(5, 7));
+      const maxMonthEnd = CivilDate.fromParts(
+        maxYear,
+        maxMonth,
+        daysInMonth(maxYear, maxMonth),
+      ).toString();
+      const effectiveEndStr = rule.endDate && rule.endDate < maxMonthEnd
+        ? rule.endDate
+        : maxMonthEnd;
+
+      const plannedSlots = effectiveEndStr >= rule.startDate
+        ? planOccurrencesForRange({
+          spec: ruleRowToCalendarSpec(rule),
+          rangeStart: CivilDate.parse(rule.startDate),
+          rangeEnd: CivilDate.parse(effectiveEndStr),
+          todayInContextTz: today,
+          committedHorizonMode: horizonMode,
+        })
+        : [];
+      const slotByOccurrenceKey = new Map(
+        plannedSlots.map((s) => [s.occurrenceKey, s]),
+      );
+
+      const keptEntries: (typeof financialEntries.$inferSelect)[] = [];
+      const orphanCandidates: (typeof financialEntries.$inferSelect)[] = [];
+
+      for (const e of toUpdateEntries) {
+        const matchedSlot = e.recurrenceOccurrenceKey
+          ? slotByOccurrenceKey.get(e.recurrenceOccurrenceKey)
+          : undefined;
+        if (matchedSlot) {
+          slotByEntryId.set(e.id, matchedSlot);
+          keptEntries.push(e);
+        } else if (
+          e.settledAmountMinor === 0n &&
+          (!e.isRecurrenceOverride || overwriteManualOverrides) &&
+          !(anchorEntryId && e.id === anchorEntryId)
+        ) {
+          orphanCandidates.push(e);
+        } else {
+          keptEntries.push(e);
+        }
+      }
+
+      if (orphanCandidates.length > 0) {
+        const candidateIdsSql = sql.join(
+          orphanCandidates.map((e) => sql`${e.id}::uuid`),
+          sql`, `,
+        );
+        const refRows = await tx.db.execute(sql`
+          SELECT id FROM financial_entries e
+          WHERE e.id IN (${candidateIdsSql})
+            AND (
+              EXISTS (SELECT 1 FROM ledger_movements lm WHERE lm.financial_entry_id = e.id)
+              OR EXISTS (SELECT 1 FROM reserve_movements rm WHERE rm.linked_entry_id = e.id)
+              OR EXISTS (SELECT 1 FROM bank_reconciliations br WHERE br.created_entry_id = e.id)
+              OR EXISTS (SELECT 1 FROM financial_entries idx WHERE idx.index_base_entry_id = e.id)
+            )
+        `);
+        const referencedIds = new Set(
+          (refRows as unknown as Array<{ id: string }>).map((r) => r.id),
+        );
+        const deletable = orphanCandidates.filter((e) =>
+          !referencedIds.has(e.id)
+        );
+        for (const e of orphanCandidates) {
+          if (referencedIds.has(e.id)) {
+            keptEntries.push(e);
+          }
+        }
+        if (deletable.length > 0) {
+          const delIds = deletable.map((e) => e.id);
+          const delIdsSql = sql.join(
+            delIds.map((id) => sql`${id}::uuid`),
+            sql`, `,
+          );
+          await tx.db.execute(sql`
+            UPDATE indexed_expense_divergences
+            SET trigger_entry_id = NULL, updated_at = now()
+            WHERE organization_id = ${tx.organizationId}
+              AND trigger_entry_id IN (${delIdsSql})
+          `);
+          await tx.db.execute(sql`
+            UPDATE indexed_expense_divergences
+            SET complementary_entry_id = NULL, status = 'OPEN', updated_at = now()
+            WHERE organization_id = ${tx.organizationId}
+              AND complementary_entry_id IN (${delIdsSql})
+          `);
+          await tx.db
+            .delete(financialEntries)
+            .where(
+              and(
+                eq(financialEntries.organizationId, tx.organizationId),
+                inArray(financialEntries.id, delIds),
+              ),
+            );
+          for (const d of deletable) {
+            if (d.entryKind === "INCOME") {
+              prunedIncomeScopes.push(extractAffectedScopeFromEntry(d));
+            }
+          }
+        }
+      }
+
+      toUpdateEntries = keptEntries;
+    }
+
     const updatedEntries: (typeof financialEntries.$inferSelect)[] = [];
     if (toUpdateEntries.length > 0 && rule.categoryId) {
       if (
@@ -2356,17 +2727,29 @@ export class RecurrenceService {
         (rule.entryKind === "INCOME" || rule.entryKind === "EXPENSE")
       ) {
         const slotsToValidate = toUpdateEntries
-          .filter((e) =>
-            e.subcategoryId !== rule.subcategoryId ||
-            e.entryKind !== rule.entryKind
-          )
-          .map((e) => ({
-            contextId: rule.contextId,
-            entryKind: rule.entryKind as "INCOME" | "EXPENSE",
-            subcategoryId: rule.subcategoryId,
-            competenceMonth: e.competenceDate.slice(0, 7),
-            excludeEntryId: e.id,
-          }));
+          .filter((e) => {
+            const slot = slotByEntryId.get(e.id);
+            const nextYm = (slot?.competenceDate ?? e.competenceDate).slice(
+              0,
+              7,
+            );
+            return e.subcategoryId !== rule.subcategoryId ||
+              e.entryKind !== rule.entryKind ||
+              nextYm !== e.competenceDate.slice(0, 7);
+          })
+          .map((e) => {
+            const slot = slotByEntryId.get(e.id);
+            return {
+              contextId: rule.contextId,
+              entryKind: rule.entryKind as "INCOME" | "EXPENSE",
+              subcategoryId: rule.subcategoryId,
+              competenceMonth: (slot?.competenceDate ?? e.competenceDate).slice(
+                0,
+                7,
+              ),
+              excludeEntryId: e.id,
+            };
+          });
         if (slotsToValidate.length > 0) {
           await assertSubcategoryMonthlySlotsAvailableBatchInTx(
             tx,
@@ -2394,7 +2777,14 @@ export class RecurrenceService {
         const calcByMonth = new Map<string, ComputedEntryIndexationResult>();
         const now = new Date();
         for (const entry of toUpdateEntries) {
-          const ym = entry.competenceDate.slice(0, 7);
+          const slot = slotByEntryId.get(entry.id);
+          const nextCompetenceDate = slot?.competenceDate ??
+            entry.competenceDate;
+          const nextDueDate = slot?.dueDate ?? entry.dueDate;
+          const nextStatus = slot && entry.settledAmountMinor === 0n
+            ? slot.initialStatus
+            : entry.status;
+          const ym = nextCompetenceDate.slice(0, 7);
           let calc = calcByMonth.get(ym);
           if (!calc) {
             calc = await this.revenueIndexationPort!
@@ -2402,7 +2792,7 @@ export class RecurrenceService {
                 contextId: rule.contextId,
                 entryKind: "EXPENSE",
                 currencyCode: rule.currencyCode.trim(),
-                competenceDate: entry.competenceDate,
+                competenceDate: nextCompetenceDate,
                 indexation: spec,
                 selfEntryId: entry.id,
               });
@@ -2430,6 +2820,52 @@ export class RecurrenceService {
               costCenterId: rule.costCenterId ?? null,
               expectedAccountId: rule.expectedAccountId,
               expectedPaymentMethodId: rule.expectedPaymentMethodId ?? null,
+              competenceDate: nextCompetenceDate,
+              dueDate: nextDueDate,
+              status: nextStatus,
+              notes: rule.notes,
+              isRecurrenceOverride: false,
+              updatedAt: now,
+            })
+            .where(eq(financialEntries.id, entry.id))
+            .returning();
+          if (upd) updatedEntries.push(upd);
+        }
+      } else if (slotByEntryId.size > 0) {
+        const now = new Date();
+        for (const entry of toUpdateEntries) {
+          const slot = slotByEntryId.get(entry.id);
+          const nextCompetenceDate = slot?.competenceDate ??
+            entry.competenceDate;
+          const nextDueDate = slot?.dueDate ?? entry.dueDate;
+          const nextStatus = slot && entry.settledAmountMinor === 0n
+            ? slot.initialStatus
+            : entry.status;
+          const [upd] = await tx.db
+            .update(financialEntries)
+            .set({
+              description: rule.description,
+              isDescriptionAutoDerived,
+              entryKind: rule.entryKind as "INCOME" | "EXPENSE",
+              currencyCode: rule.currencyCode.trim(),
+              plannedAmountMinor: rule.defaultAmountMinor,
+              amountMode: "FIXED",
+              indexPercentageBps: null,
+              indexTargetType: null,
+              indexBaseEntryId: null,
+              indexBaseRecurrenceRuleId: null,
+              indexBaseCategoryId: null,
+              indexBaseSubcategoryId: null,
+              lastComputedBaseMinor: null,
+              lastComputedAt: null,
+              categoryId: rule.categoryId,
+              subcategoryId: rule.subcategoryId,
+              costCenterId: rule.costCenterId ?? null,
+              expectedAccountId: rule.expectedAccountId,
+              expectedPaymentMethodId: rule.expectedPaymentMethodId ?? null,
+              competenceDate: nextCompetenceDate,
+              dueDate: nextDueDate,
+              status: nextStatus,
               notes: rule.notes,
               isRecurrenceOverride: false,
               updatedAt: now,
@@ -2476,6 +2912,7 @@ export class RecurrenceService {
       updatedCount: toUpdateEntries.length,
       skippedManualOverridesCount,
       updatedEntries,
+      prunedIncomeScopes,
     };
   }
 
@@ -2701,6 +3138,12 @@ export class RecurrenceService {
     },
   ): Promise<void> {
     if (!params.subcategoryId) return;
+
+    const allowMultiple = await loadSubcategoryMultipleAllowedInTx(
+      tx,
+      params.subcategoryId,
+    );
+    if (allowMultiple) return;
 
     if (
       isSubMonthlyRecurrenceFrequency(

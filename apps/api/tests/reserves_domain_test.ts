@@ -240,3 +240,52 @@ Deno.test("Reserve domain: schedule calculator respects skipped occurrences and 
   assertEquals(monthly[2], 50_000n);
   assertEquals(monthly[3], 0n); // after endDate
 });
+
+Deno.test("Reserve domain (TASK-015 PD-05=A): overdue PLANNED counts in committed only for RECURRENCE/COMMITMENT, never MANUAL", () => {
+  const result = computeFourBalances({
+    accounts: [
+      {
+        accountId: "acc1",
+        isLiquid: true,
+        balanceInViewCurrencyMinor: 1_000_000n,
+      },
+    ],
+    reserves: [],
+    expenses: [
+      {
+        status: "PLANNED",
+        entryKind: "EXPENSE",
+        originType: "RECURRENCE",
+        dueDate: "2026-12-01",
+        remainingInViewCurrencyMinor: 50_000n,
+      },
+      {
+        status: "PLANNED",
+        entryKind: "EXPENSE",
+        originType: "COMMITMENT",
+        dueDate: "2026-12-10",
+        remainingInViewCurrencyMinor: 30_000n,
+      },
+      {
+        status: "PLANNED",
+        entryKind: "EXPENSE",
+        originType: "MANUAL",
+        dueDate: "2026-12-05",
+        remainingInViewCurrencyMinor: 200_000n,
+      },
+      {
+        status: "PLANNED",
+        entryKind: "EXPENSE",
+        originType: "RECURRENCE",
+        dueDate: "2026-12-20",
+        remainingInViewCurrencyMinor: 70_000n,
+      },
+    ],
+    horizonEndDate: "2026-12-31",
+    asOfDate: "2026-12-17",
+  });
+
+  assertEquals(result.committedBalanceMinor, 80_000n);
+  assertEquals(result.committedCount, 2);
+  assertEquals(result.freeBalanceMinor, 920_000n);
+});

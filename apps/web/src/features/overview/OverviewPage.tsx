@@ -28,6 +28,7 @@ import { MissingFxBanner } from "@/shared/ui/MissingFxBanner.tsx";
 import {
   balancesSummaryApi,
   cardsApi,
+  fetchAllEntriesPages,
   indexedExpensesApi,
   ledgerApi,
 } from "@/shared/api/services.ts";
@@ -107,48 +108,76 @@ export function OverviewPage() {
     null,
   );
   const [settleUseReserve, setSettleUseReserve] = useState(false);
+  const [showAllPending, setShowAllPending] = useState(false);
+
+  useEffect(() => {
+    setShowAllPending(false);
+  }, [activeContext?.id, period.year, period.month]);
 
   const loadOverview = useCallback(async () => {
     if (!activeContext) return;
     setLoading(true);
     try {
       const canReadCards = hasPermission(activeContext.id, "card:read");
-      const [entriesRes, pvaRes, balancesRes, cardsRes, divergencesRes] =
-        await Promise.all([
-          ledgerApi.listEntries(activeContext.id, {
+      const [
+        overdueEntries,
+        monthOpenEntries,
+        pvaRes,
+        balancesRes,
+        cardsRes,
+        divergencesRes,
+      ] = await Promise.all([
+        fetchAllEntriesPages(activeContext.id, {
+          dateField: "due",
+          status: "OVERDUE",
+        }),
+        fetchAllEntriesPages(activeContext.id, {
+          from: bounds.from,
+          to: bounds.to,
+          dateField: "due",
+          status: "PENDING,PARTIALLY_SETTLED",
+        }),
+        ledgerApi
+          .getPlannedVsActual(activeContext.id, {
             from: bounds.from,
             to: bounds.to,
-            dateField: "due",
-            page: 1,
-            pageSize: 50,
-          }),
-          ledgerApi
-            .getPlannedVsActual(activeContext.id, {
-              from: bounds.from,
-              to: bounds.to,
-              groupBy: "category",
-            })
-            .catch(() => ({ data: [] as PlannedVsActualRowDto[] })),
-          balancesSummaryApi
-            .getContextSummary(activeContext.id)
-            .catch(() => null),
-          canReadCards
-            ? cardsApi.list(activeContext.id).catch(() => ({
-              data: [] as CreditCardDto[],
-            }))
-            : Promise.resolve({ data: [] as CreditCardDto[] }),
-          indexedExpensesApi
-            .listDivergences(activeContext.id, { status: "OPEN" })
-            .catch(() => ({ data: [] as IndexedExpenseDivergenceDto[] })),
-        ]);
+            groupBy: "category",
+          })
+          .catch(() => ({ data: [] as PlannedVsActualRowDto[] })),
+        balancesSummaryApi
+          .getContextSummary(activeContext.id)
+          .catch(() => null),
+        canReadCards
+          ? cardsApi.list(activeContext.id).catch(() => ({
+            data: [] as CreditCardDto[],
+          }))
+          : Promise.resolve({ data: [] as CreditCardDto[] }),
+        indexedExpensesApi
+          .listDivergences(activeContext.id, { status: "OPEN" })
+          .catch(() => ({ data: [] as IndexedExpenseDivergenceDto[] })),
+      ]);
 
-      const openEntries = entriesRes.data.filter(
-        (e) =>
-          e.effectiveStatus === "OVERDUE" ||
-          e.effectiveStatus === "PENDING" ||
-          e.effectiveStatus === "PARTIALLY_SETTLED",
-      );
-      openEntries.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+      const mergedById = new Map<string, FinancialEntryDto>();
+      for (const entry of [...overdueEntries, ...monthOpenEntries]) {
+        if (
+          entry.effectiveStatus === "OVERDUE" ||
+          entry.effectiveStatus === "PENDING" ||
+          entry.effectiveStatus === "PARTIALLY_SETTLED"
+        ) {
+          mergedById.set(entry.id, entry);
+        }
+      }
+
+      const openEntries = Array.from(mergedById.values()).sort((a, b) => {
+        const aOverdue = a.effectiveStatus === "OVERDUE" ? 0 : 1;
+        const bOverdue = b.effectiveStatus === "OVERDUE" ? 0 : 1;
+        if (aOverdue !== bOverdue) return aOverdue - bOverdue;
+        const dueCmp = a.dueDate.localeCompare(b.dueDate);
+        if (dueCmp !== 0) return dueCmp;
+        const descCmp = a.description.localeCompare(b.description, "pt-BR");
+        if (descCmp !== 0) return descCmp;
+        return a.id.localeCompare(b.id);
+      });
       setPendingEntries(openEntries);
       setPlannedVsActual(pvaRes.data);
       setCards(Array.isArray(cardsRes.data) ? cardsRes.data : []);
@@ -215,13 +244,61 @@ export function OverviewPage() {
     let total = 0;
     let count = 0;
     for (const e of pendingEntries) {
-      if (e.entryKind === "EXPENSE" && e.currencyCode === currencyCode) {
-        total += Math.max(0, e.remainingAmountMinor);
-        count += 1;
-      }
+      if (e.entryKind !== "EXPENSE" || e.currencyCode !== currencyCode) continue;
+      // PD-05 = A: Previsões manuais vencidas (PLANNED sem origem RECURRENCE/COMMITMENT)
+      // aparecem como Atrasado na lista, mas não travam o Saldo Livre até confirmação.
+      const isUncommittedPlanned =
+        e.status === "PLANNED" &&
+        e.originType !== "RECURRENCE" &&
+        e.originType !== "COMMITMENT";
+      if (isUncommittedPlanned) continue;
+      total += Math.max(0, e.remainingAmountMinor);
+      count += 1;
     }
     return { total, count };
   }, [pendingEntries, currencyCode]);
+
+  const { overduePendingEntries, upcomingPendingEntries } = useMemo(() => {
+    const overdue: FinancialEntryDto[] = [];
+    const upcoming: FinancialEntryDto[] = [];
+    for (const e of pendingEntries) {
+      if (e.effectiveStatus === "OVERDUE") {
+        overdue.push(e);
+      } else {
+        upcoming.push(e);
+      }
+    }
+    return {
+      overduePendingEntries: overdue,
+      upcomingPendingEntries: upcoming,
+    };
+  }, [pendingEntries]);
+
+  const COLLAPSED_MAX_VISIBLE = 8;
+  const visiblePendingEntries = useMemo(() => {
+    if (showAllPending) return pendingEntries;
+    const upcomingLimit = Math.max(
+      0,
+      COLLAPSED_MAX_VISIBLE - overduePendingEntries.length,
+    );
+    return [
+      ...overduePendingEntries,
+      ...upcomingPendingEntries.slice(0, upcomingLimit),
+    ];
+  }, [
+    showAllPending,
+    pendingEntries,
+    overduePendingEntries,
+    upcomingPendingEntries,
+  ]);
+  const hiddenUpcomingCount =
+    pendingEntries.length - visiblePendingEntries.length;
+  const canToggleExpandPending =
+    hiddenUpcomingCount > 0 ||
+    (showAllPending &&
+      pendingEntries.length > COLLAPSED_MAX_VISIBLE &&
+      upcomingPendingEntries.length >
+        Math.max(0, COLLAPSED_MAX_VISIBLE - overduePendingEntries.length));
 
   const monthResult = useMemo(() => {
     let plannedIncome = 0;
@@ -457,13 +534,38 @@ export function OverviewPage() {
         <div className="space-y-4">
           {/* 1. Pendências e Vencimentos Próximos */}
           <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] overflow-hidden">
-            <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2">
+            <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
-                  Pendências e vencimentos do mês
-                </h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-[14px] font-semibold text-[var(--text-primary)]">
+                    Pendências e vencimentos do mês
+                  </h2>
+                  {overduePendingEntries.length > 0 && (
+                    <ToneBadge tone="expense">
+                      {overduePendingEntries.length}{" "}
+                      {overduePendingEntries.length === 1
+                        ? "atrasada"
+                        : "atrasadas"}
+                    </ToneBadge>
+                  )}
+                </div>
                 <p className="text-[12px] text-[var(--text-secondary)]">
-                  Contas em aberto com baixa rápida em 1 clique
+                  {pendingEntries.length === 0
+                    ? "Contas em aberto com baixa rápida em 1 clique"
+                    : overduePendingEntries.length > 0 &&
+                        upcomingPendingEntries.length > 0
+                    ? `${overduePendingEntries.length} ${
+                        overduePendingEntries.length === 1
+                          ? "atrasada"
+                          : "atrasadas"
+                      } · ${upcomingPendingEntries.length} a vencer · baixa rápida em 1 clique`
+                    : overduePendingEntries.length > 0
+                    ? `${overduePendingEntries.length} ${
+                        overduePendingEntries.length === 1
+                          ? "atrasada"
+                          : "atrasadas"
+                      } em aberto · baixa rápida em 1 clique`
+                    : `${upcomingPendingEntries.length} a vencer em ${bounds.label} · baixa rápida em 1 clique`}
                 </p>
               </div>
               <button
@@ -479,7 +581,7 @@ export function OverviewPage() {
               <EmptyState
                 icon={<Plus className="w-5 h-5" aria-hidden="true" />}
                 title="Nenhuma pendência em aberto neste mês"
-                description="Todas as contas vencidas ou previstas para este período já foram pagas/recebidas ou ainda não foram lançadas."
+                description="Todas as contas atrasadas ou previstas para este período já foram pagas/recebidas ou ainda não foram lançadas."
                 action={
                   canCreate ? (
                     <Button
@@ -493,117 +595,155 @@ export function OverviewPage() {
                 }
               />
             ) : (
-              <div className="divide-y divide-[var(--border-hairline)]">
-                {pendingEntries.slice(0, 8).map((entry) => {
-                  const displayHeader = formatEntryDisplayHeader(
-                    entry,
-                    activeContextCategories,
-                  );
-                  return (
-                    <div
-                      key={entry.id}
-                      className="px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 hover:bg-[var(--bg-surface-subtle)]/60"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-[13px] font-medium text-[var(--text-primary)] truncate">
-                            {displayHeader.title}
-                          </span>
-                          <EntryStatusBadge
-                            status={entry.effectiveStatus}
-                            plannedMinor={entry.plannedAmountMinor}
-                            settledMinor={entry.settledAmountMinor}
-                          />
-                        </div>
-                        <div className="mt-0.5 text-[12px] text-[var(--text-secondary)] flex items-center gap-2 flex-wrap">
-                          <span className="font-mono-ledger">
-                            Venc. {formatCivilDateBR(entry.dueDate)}
-                          </span>
-                          {displayHeader.secondaryCategoryLabel && (
-                            <>
-                              <span>·</span>
-                              <span className="truncate">
-                                {displayHeader.secondaryCategoryLabel}
-                              </span>
-                            </>
-                          )}
-                          {entry.amountMode === "PERCENTAGE_OF_REVENUE" &&
-                            entry.indexation && (
-                            <ToneBadge tone="accent">
-                              <Percent className="w-2.5 h-2.5" aria-hidden="true" />
-                              {entry.indexation.formulaLabelPT}
-                            </ToneBadge>
-                          )}
-                          {entry.amountMode === "PERCENTAGE_OF_REVENUE" &&
-                            entry.indexation?.awaitingBaseRevenue &&
-                            entry.plannedAmountMinor === 0 && (
-                            <ToneBadge tone="flow">
-                              Aguardando receita base
-                            </ToneBadge>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-3 shrink-0 ml-auto">
-                        <div className="text-right">
-                          <div
-                            className={`text-[13px] font-semibold tabular-nums ${
-                              entry.entryKind === "INCOME"
-                                ? "text-[var(--semantic-income)]"
-                                : "text-[var(--text-primary)]"
-                            }`}
-                          >
-                            {entry.entryKind === "INCOME" ? "+" : "−"}
-                            {formatMinor(
-                              entry.remainingAmountMinor,
-                              entry.currencyCode,
+              <>
+                <div className="divide-y divide-[var(--border-hairline)]">
+                  {visiblePendingEntries.map((entry) => {
+                    const displayHeader = formatEntryDisplayHeader(
+                      entry,
+                      activeContextCategories,
+                    );
+                    const isOverdue = entry.effectiveStatus === "OVERDUE";
+                    const isOverdueForecast =
+                      isOverdue && entry.status === "PLANNED";
+                    return (
+                      <div
+                        key={entry.id}
+                        className={`px-4 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 hover:bg-[var(--bg-surface-subtle)]/60 ${
+                          isOverdue
+                            ? "border-l-2 border-l-[var(--semantic-expense)]"
+                            : ""
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-[13px] font-medium text-[var(--text-primary)] truncate">
+                              {displayHeader.title}
+                            </span>
+                            <EntryStatusBadge
+                              status={entry.effectiveStatus}
+                              plannedMinor={entry.plannedAmountMinor}
+                              settledMinor={entry.settledAmountMinor}
+                            />
+                          </div>
+                          <div className="mt-0.5 text-[12px] text-[var(--text-secondary)] flex items-center gap-2 flex-wrap">
+                            <span className="font-mono-ledger">
+                              Venc. {formatCivilDateBR(entry.dueDate)}
+                            </span>
+                            {isOverdueForecast && (
+                              <>
+                                <span>·</span>
+                                <span className="text-[var(--semantic-expense)] font-medium">
+                                  Previsão vencida
+                                </span>
+                              </>
+                            )}
+                            {displayHeader.secondaryCategoryLabel && (
+                              <>
+                                <span>·</span>
+                                <span className="truncate">
+                                  {displayHeader.secondaryCategoryLabel}
+                                </span>
+                              </>
+                            )}
+                            {entry.amountMode === "PERCENTAGE_OF_REVENUE" &&
+                              entry.indexation && (
+                              <ToneBadge tone="accent">
+                                <Percent className="w-2.5 h-2.5" aria-hidden="true" />
+                                {entry.indexation.formulaLabelPT}
+                              </ToneBadge>
+                            )}
+                            {entry.amountMode === "PERCENTAGE_OF_REVENUE" &&
+                              entry.indexation?.awaitingBaseRevenue &&
+                              entry.plannedAmountMinor === 0 && (
+                              <ToneBadge tone="flow">
+                                Aguardando receita base
+                              </ToneBadge>
                             )}
                           </div>
-                          {entry.settledAmountMinor > 0 && (
-                            <div className="text-[11px] tabular-nums text-[var(--text-muted)]">
-                              Plan.{" "}
+                        </div>
+
+                        <div className="flex items-center gap-3 shrink-0 ml-auto">
+                          <div className="text-right">
+                            <div
+                              className={`text-[13px] font-semibold tabular-nums ${
+                                entry.entryKind === "INCOME"
+                                  ? "text-[var(--semantic-income)]"
+                                  : "text-[var(--text-primary)]"
+                              }`}
+                            >
+                              {entry.entryKind === "INCOME" ? "+" : "−"}
                               {formatMinor(
-                                entry.plannedAmountMinor,
+                                entry.remainingAmountMinor,
                                 entry.currencyCode,
                               )}
                             </div>
-                          )}
-                        </div>
+                            {entry.settledAmountMinor > 0 && (
+                              <div className="text-[11px] tabular-nums text-[var(--text-muted)]">
+                                Plan.{" "}
+                                {formatMinor(
+                                  entry.plannedAmountMinor,
+                                  entry.currencyCode,
+                                )}
+                              </div>
+                            )}
+                          </div>
 
-                        {canSettle && (
-                          <div className="flex items-center gap-1.5">
-                            {canManageReserves &&
-                              entry.entryKind === "EXPENSE" &&
-                              (balancesSummary?.reservedBalanceMinor ?? 0) >
-                                0 && (
+                          {canSettle && (
+                            <div className="flex items-center gap-1.5">
+                              {canManageReserves &&
+                                entry.entryKind === "EXPENSE" &&
+                                (balancesSummary?.reservedBalanceMinor ?? 0) >
+                                  0 && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  onClick={() => {
+                                    setSettleUseReserve(true);
+                                    setSettleTarget(entry);
+                                  }}
+                                >
+                                  Pagar com reserva
+                                </Button>
+                              )}
                               <Button
-                                variant="ghost"
+                                variant="subtle"
                                 size="sm"
                                 onClick={() => {
-                                  setSettleUseReserve(true);
+                                  setSettleUseReserve(false);
                                   setSettleTarget(entry);
                                 }}
                               >
-                                Pagar com reserva
+                                {entry.entryKind === "INCOME" ? "Receber" : "Pagar"}
                               </Button>
-                            )}
-                            <Button
-                              variant="subtle"
-                              size="sm"
-                              onClick={() => {
-                                setSettleUseReserve(false);
-                                setSettleTarget(entry);
-                              }}
-                            >
-                              {entry.entryKind === "INCOME" ? "Receber" : "Pagar"}
-                            </Button>
-                          </div>
-                        )}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+                {canToggleExpandPending && (
+                  <div className="px-4 py-2.5 bg-[var(--bg-surface-subtle)]/50 border-t border-[var(--border-hairline)] flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[12px] text-[var(--text-secondary)]">
+                      {showAllPending
+                        ? `Exibindo todas as ${pendingEntries.length} pendências em aberto`
+                        : `Mostrando ${visiblePendingEntries.length} de ${pendingEntries.length} (${hiddenUpcomingCount} a vencer ${
+                            hiddenUpcomingCount === 1 ? "oculta" : "ocultas"
+                          } abaixo)`}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setShowAllPending((v) => !v)}
+                    >
+                      {showAllPending
+                        ? "Recolher"
+                        : `Ver todas as ${pendingEntries.length} pendências`}
+                    </Button>
+                  </div>
+                )}
+              </>
             )}
           </section>
 

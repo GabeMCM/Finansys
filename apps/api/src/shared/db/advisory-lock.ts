@@ -2,6 +2,7 @@ import { createDbConnection } from "./client.ts";
 
 export const OPERATIONAL_WINDOW_LOCK_ID = 4842901001n;
 export const DAILY_FX_SYNC_LOCK_ID = 4842901002n;
+export const RECURRENCE_RECONCILIATION_LOCK_ID = 4842901003n;
 
 export type AdvisoryLockResult<T> =
   | { readonly acquired: true; readonly result: T }

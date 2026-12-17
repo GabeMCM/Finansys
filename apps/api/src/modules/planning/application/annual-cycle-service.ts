@@ -301,38 +301,11 @@ export class AnnualCycleService {
         );
 
       if (input.status === "ACTIVE" && input.seedFromActiveRules) {
-        const activeRules = await tx.db
-          .select()
-          .from(recurrenceRules)
-          .where(
-            and(
-              eq(recurrenceRules.organizationId, tx.organizationId),
-              eq(recurrenceRules.contextId, contextId),
-              eq(recurrenceRules.status, "ACTIVE"),
-            ),
-          );
-
-        const orderedRules = [...activeRules].sort((a, b) => {
-          const rank = (r: typeof recurrenceRules.$inferSelect) =>
-            r.entryKind === "INCOME"
-              ? 0
-              : r.amountMode === "PERCENTAGE_OF_REVENUE"
-              ? 2
-              : 1;
-          return rank(a) - rank(b);
-        });
-
-        for (const rule of orderedRules) {
-          if (rule.entryKind !== "PLANNED_RESERVE") {
-            await this.recurrenceService.generateForRangeInTx(
-              tx,
-              rule,
-              CivilDate.parse(startDate),
-              CivilDate.parse(endDate),
-              cycleId,
-            );
-          }
-        }
+        await this.materializeMissingActiveRecurrencesForCycleInTx(
+          tx,
+          contextId,
+          created,
+        );
       }
 
       await this.audit.log(tx, {
@@ -1267,8 +1240,12 @@ export class AnnualCycleService {
         return rank(a) - rank(b);
       });
       const incomeScopesForCascade: RevenueAffectedScope[] = [];
+      const reviewedRuleIds = new Set<string>();
 
       for (const item of orderedReviewItems) {
+        if (item.recurrenceRuleId) {
+          reviewedRuleIds.add(item.recurrenceRuleId);
+        }
         if (item.reviewStatus === "EXCLUDED") continue;
 
         if (
@@ -1437,6 +1414,14 @@ export class AnnualCycleService {
         }
         // PLANNED_RESERVE items stay purely in annual_budget_items (never create EXPENSE entries — PD-04!)
       }
+
+      generatedEntriesCount += await this
+        .materializeMissingActiveRecurrencesForCycleInTx(
+          tx,
+          contextId,
+          activeNextCycle,
+          reviewedRuleIds,
+        );
 
       if (incomeScopesForCascade.length > 0 && this.revenueIndexationPort) {
         await this.revenueIndexationPort.recalculateForRevenueMutationInTx(
@@ -1995,6 +1980,51 @@ export class AnnualCycleService {
       )
       .limit(1);
     return rows[0]?.id ?? null;
+  }
+
+  private async materializeMissingActiveRecurrencesForCycleInTx(
+    tx: TenantTransaction,
+    contextId: string,
+    cycle: { id: string; startDate: string; endDate: string },
+    excludedRuleIds: ReadonlySet<string> = new Set(),
+  ): Promise<number> {
+    const activeRules = await tx.db
+      .select()
+      .from(recurrenceRules)
+      .where(
+        and(
+          eq(recurrenceRules.organizationId, tx.organizationId),
+          eq(recurrenceRules.contextId, contextId),
+          eq(recurrenceRules.status, "ACTIVE"),
+          ne(recurrenceRules.entryKind, "PLANNED_RESERVE"),
+        ),
+      );
+
+    const eligibleRules = activeRules.filter((r) => !excludedRuleIds.has(r.id));
+    const orderedRules = [...eligibleRules].sort((a, b) => {
+      const rank = (r: typeof recurrenceRules.$inferSelect) =>
+        r.entryKind === "INCOME"
+          ? 0
+          : r.amountMode === "PERCENTAGE_OF_REVENUE"
+          ? 2
+          : 1;
+      return rank(a) - rank(b);
+    });
+
+    let totalGenerated = 0;
+    const rangeStart = CivilDate.parse(cycle.startDate);
+    const rangeEnd = CivilDate.parse(cycle.endDate);
+    for (const rule of orderedRules) {
+      const gen = await this.recurrenceService.generateForRangeInTx(
+        tx,
+        rule,
+        rangeStart,
+        rangeEnd,
+        cycle.id,
+      );
+      totalGenerated += gen.generatedCount;
+    }
+    return totalGenerated;
   }
 
   private async getContextTodayInTx(

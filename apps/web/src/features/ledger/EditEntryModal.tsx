@@ -15,6 +15,7 @@ import {
   costCentersApi,
   type FinancialEntryViewDto,
   ledgerApi,
+  type PrefillMonthActivitySummaryDto,
 } from "@/shared/api/services.ts";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import { formatMinor } from "@/shared/money/moneyFormatters.ts";
@@ -102,12 +103,15 @@ export function EditEntryModal({
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [monthActivitySummary, setMonthActivitySummary] =
+    useState<PrefillMonthActivitySummaryDto | null>(null);
 
   const lastEntryIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!entry) {
       lastEntryIdRef.current = null;
+      setMonthActivitySummary(null);
       return;
     }
     if (lastEntryIdRef.current === entry.id) return;
@@ -131,6 +135,7 @@ export function EditEntryModal({
     setCreateAccountOpen(false);
     setErrorMsg(null);
     setFieldErrors({});
+    setMonthActivitySummary(null);
 
     let active = true;
     costCentersApi
@@ -147,6 +152,56 @@ export function EditEntryModal({
       active = false;
     };
   }, [entry]);
+
+  const selectedSubcategoryObj = useMemo(
+    () =>
+      subcategoryId
+        ? mergedCategories.find((c) => c.id === subcategoryId) ?? null
+        : null,
+    [subcategoryId, mergedCategories],
+  );
+  const allowsMultipleMonthly =
+    !subcategoryId || Boolean(selectedSubcategoryObj?.allowMultipleMonthlyEntries);
+
+  useEffect(() => {
+    if (
+      !entry ||
+      !categoryId ||
+      !subcategoryId ||
+      !selectedSubcategoryObj?.allowMultipleMonthlyEntries ||
+      competenceDate.length < 7
+    ) {
+      setMonthActivitySummary(null);
+      return;
+    }
+    let active = true;
+    const competenceMonth = competenceDate.slice(0, 7);
+    ledgerApi
+      .getClassificationPrefill(entry.contextId, {
+        entryKind,
+        categoryId,
+        subcategoryId,
+        competenceMonth,
+      })
+      .then((res) => {
+        if (!active) return;
+        const summary = res?.data?.monthActivitySummary ?? null;
+        setMonthActivitySummary(summary);
+      })
+      .catch(() => {
+        if (active) setMonthActivitySummary(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [
+    entry,
+    entryKind,
+    categoryId,
+    subcategoryId,
+    selectedSubcategoryObj?.allowMultipleMonthlyEntries,
+    competenceDate,
+  ]);
 
   if (!entry) return null;
 
@@ -221,7 +276,12 @@ export function EditEntryModal({
         setNeedsClosedOverride(true);
       }
       setErrorMsg(h.message);
-      setFieldErrors(h.fieldErrors);
+      setFieldErrors(
+        h.code === "SUBCATEGORY_MONTHLY_ENTRY_EXISTS" &&
+          !h.fieldErrors.subcategoryId
+          ? { ...h.fieldErrors, subcategoryId: h.message }
+          : h.fieldErrors,
+      );
     } finally {
       setSubmitting(false);
     }
@@ -461,29 +521,42 @@ export function EditEntryModal({
           />
         )}
 
-        <CategorySubcategorySelector
-          contextId={entry.contextId}
-          contextName={contextObj?.name}
-          nature={entryKind}
-          categories={mergedCategories}
-          categoryId={categoryId}
-          subcategoryId={subcategoryId}
-          onChangeCategoryId={(nextId) => {
-            setCategoryId(nextId);
-            setSubcategoryId("");
-          }}
-          onChangeSubcategoryId={setSubcategoryId}
-          onCategoryCreated={registerCreatedCategory}
-          categorySelectId="edit-entry-category"
-          subcategorySelectId="edit-entry-subcategory"
-          categoryLabel="Categoria"
-          subcategoryLabel="Subcategoria"
-          categoryHelpId="entry.categoryAsTitle"
-          subcategoryHelpId="entry.subcategoryMonthlyUniqueness"
-          emptySubcategoryOptionLabel="Geral"
-          categoryError={fieldErrors.subcategoryId ?? fieldErrors.categoryId}
-          required
-        />
+        <div className="space-y-1.5">
+          <CategorySubcategorySelector
+            contextId={entry.contextId}
+            contextName={contextObj?.name}
+            nature={entryKind}
+            categories={mergedCategories}
+            categoryId={categoryId}
+            subcategoryId={subcategoryId}
+            onChangeCategoryId={(nextId) => {
+              setCategoryId(nextId);
+              setSubcategoryId("");
+            }}
+            onChangeSubcategoryId={setSubcategoryId}
+            onCategoryCreated={registerCreatedCategory}
+            categorySelectId="edit-entry-category"
+            subcategorySelectId="edit-entry-subcategory"
+            categoryLabel="Categoria"
+            subcategoryLabel="Subcategoria"
+            categoryHelpId="entry.categoryAsTitle"
+            subcategoryHelpId="entry.subcategoryMonthlyUniqueness"
+            emptySubcategoryOptionLabel="Geral"
+            categoryError={fieldErrors.subcategoryId ?? fieldErrors.categoryId}
+            required
+          />
+          {Boolean(subcategoryId) && allowsMultipleMonthly && (
+            <p className="text-[11px] text-[var(--accent-link)]">
+              Esta subcategoria aceita vários lançamentos no mesmo mês
+              {monthActivitySummary && monthActivitySummary.count > 0
+                ? ` (${monthActivitySummary.count} no mês · total pago ${formatMinor(
+                    monthActivitySummary.totalSettledMinor,
+                    monthActivitySummary.currencyCode,
+                  )}).`
+                : "."}
+            </p>
+          )}
+        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>

@@ -17,6 +17,14 @@ Deno.test("computeDerivedBalanceMinor derives exact balance from initial balance
 
 Deno.test("computeEffectiveEntryStatus dynamically computes OVERDUE without batch jobs", () => {
   assertEquals(
+    computeEffectiveEntryStatus("PLANNED", "2026-11-26", "2026-11-27"),
+    "OVERDUE",
+  );
+  assertEquals(
+    computeEffectiveEntryStatus("PLANNED", "2026-11-27", "2026-11-27"),
+    "PLANNED",
+  );
+  assertEquals(
     computeEffectiveEntryStatus("PENDING", "2026-11-26", "2026-11-27"),
     "OVERDUE",
   );

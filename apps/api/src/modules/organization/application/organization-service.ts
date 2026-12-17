@@ -120,6 +120,7 @@ function toCategoryDto(
     iconName: (row.iconName as CategoryIconName | null) ?? null,
     sortOrder: row.sortOrder ?? 0,
     systemCode: row.systemCode,
+    allowMultipleMonthlyEntries: row.allowMultipleMonthlyEntries ?? false,
     isActive: row.isActive,
     ...(usageCounts !== undefined ? { usageCounts } : {}),
     createdAt: row.createdAt.toISOString(),
@@ -952,6 +953,13 @@ export class OrganizationModuleService {
         );
       }
 
+      if (!input.parentId && input.allowMultipleMonthlyEntries === true) {
+        throw new DomainInvariantError(
+          "A opção de múltiplos lançamentos mensais aplica-se apenas a subcategorias. Categorias raiz (Geral) já aceitam múltiplos lançamentos.",
+          "VALIDATION_ERROR",
+        );
+      }
+
       let parent: typeof categories.$inferSelect | undefined;
       if (input.parentId) {
         const parentRows = await tx.db
@@ -1025,6 +1033,9 @@ export class OrganizationModuleService {
       const colorToken = parent ? null : (input.colorToken ?? null);
       const iconName = input.iconName ?? null;
       const sortOrder = input.sortOrder ?? 0;
+      const allowMultipleMonthlyEntries = parent
+        ? Boolean(input.allowMultipleMonthlyEntries)
+        : false;
 
       try {
         const inserted = await tx.db
@@ -1041,6 +1052,7 @@ export class OrganizationModuleService {
             iconName,
             sortOrder,
             systemCode: null,
+            allowMultipleMonthlyEntries,
             isActive: true,
           })
           .returning();
@@ -1058,6 +1070,7 @@ export class OrganizationModuleService {
             colorToken,
             iconName,
             sortOrder,
+            allowMultipleMonthlyEntries,
           },
         });
 
@@ -1277,6 +1290,48 @@ export class OrganizationModuleService {
         ? input.sortOrder
         : existing.sortOrder;
 
+      if (
+        existing.parentId === null &&
+        input.allowMultipleMonthlyEntries === true
+      ) {
+        throw new DomainInvariantError(
+          "A opção de múltiplos lançamentos mensais aplica-se apenas a subcategorias. Categorias raiz (Geral) já aceitam múltiplos lançamentos.",
+          "VALIDATION_ERROR",
+        );
+      }
+
+      const nextAllowMultiple = existing.parentId !== null
+        ? (input.allowMultipleMonthlyEntries !== undefined
+          ? input.allowMultipleMonthlyEntries
+          : existing.allowMultipleMonthlyEntries)
+        : false;
+
+      // PD-01 = A: When reverting from multiple -> unique, preserve 100% of historical entries
+      // (never block because of past/current months with 2+ entries). Only validate incompatible
+      // active recurrence rules (sub-monthly or overlapping active rules).
+      if (
+        existing.parentId !== null &&
+        existing.allowMultipleMonthlyEntries === true &&
+        nextAllowMultiple === false
+      ) {
+        const activeSubRules = await tx.db
+          .select()
+          .from(recurrenceRules)
+          .where(
+            and(
+              eq(recurrenceRules.organizationId, tx.organizationId),
+              eq(recurrenceRules.contextId, contextId),
+              eq(recurrenceRules.subcategoryId, existing.id),
+              eq(recurrenceRules.status, "ACTIVE"),
+            ),
+          );
+        this.assertActiveRulesValidForSubcategory(
+          activeSubRules,
+          [],
+          `Não é possível restringir "${existing.name}" para 1 lançamento por mês`,
+        );
+      }
+
       const [updated] = await tx.db
         .update(categories)
         .set({
@@ -1286,6 +1341,7 @@ export class OrganizationModuleService {
           colorToken: nextColorToken,
           iconName: nextIconName,
           sortOrder: nextSortOrder,
+          allowMultipleMonthlyEntries: nextAllowMultiple,
           isActive: input.isActive ?? existing.isActive,
           updatedAt: now,
         })
@@ -1334,6 +1390,7 @@ export class OrganizationModuleService {
           colorToken: existing.colorToken,
           iconName: existing.iconName,
           sortOrder: existing.sortOrder,
+          allowMultipleMonthlyEntries: existing.allowMultipleMonthlyEntries,
           isActive: existing.isActive,
         },
         afterState: {
@@ -1342,6 +1399,7 @@ export class OrganizationModuleService {
           colorToken: updated.colorToken,
           iconName: updated.iconName,
           sortOrder: updated.sortOrder,
+          allowMultipleMonthlyEntries: updated.allowMultipleMonthlyEntries,
           isActive: updated.isActive,
         },
         metadata: {
@@ -1609,6 +1667,9 @@ export class OrganizationModuleService {
         .set({
           parentId: targetParentId,
           colorToken: targetParentId !== null ? null : existing.colorToken,
+          allowMultipleMonthlyEntries: targetParentId === null
+            ? false
+            : existing.allowMultipleMonthlyEntries,
           updatedAt: now,
         })
         .where(
@@ -1960,7 +2021,7 @@ export class OrganizationModuleService {
         }
       }
 
-      if (destSubcategoryId !== null) {
+      if (destSubcategoryId !== null && !target.allowMultipleMonthlyEntries) {
         const closedYearClause =
           !migrateClosed && closedInfo.closedCycleYears.length > 0
             ? sql`AND EXTRACT(YEAR FROM competence_date)::int NOT IN (${

@@ -1,5 +1,5 @@
 import { CivilDate, CurrencyRegistry, daysInMonth } from "@finance/money";
-import { and, asc, eq, gte, lte, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
 import type { TenantTransaction } from "../../../shared/application/unit-of-work.ts";
 import { DomainInvariantError } from "../../../shared/domain/errors.ts";
 import { categories } from "../../organization/infrastructure/schema.ts";
@@ -105,6 +105,61 @@ export async function acquireSubcategoryMonthLockInTx(
   `);
 }
 
+export async function loadSubcategoryMultipleAllowedInTx(
+  tx: TenantTransaction,
+  subcategoryId: string | null | undefined,
+): Promise<boolean> {
+  if (!subcategoryId) return true;
+  const rows = await tx.db
+    .select({
+      parentId: categories.parentId,
+      allowMultipleMonthlyEntries: categories.allowMultipleMonthlyEntries,
+    })
+    .from(categories)
+    .where(
+      and(
+        eq(categories.id, subcategoryId),
+        eq(categories.organizationId, tx.organizationId),
+      ),
+    )
+    .limit(1);
+  const row = rows[0];
+  if (!row) return false;
+  return row.parentId === null ? true : row.allowMultipleMonthlyEntries;
+}
+
+export async function loadSubcategoryMultipleAllowedMapInTx(
+  tx: TenantTransaction,
+  subcategoryIds: readonly (string | null | undefined)[],
+): Promise<Map<string, boolean>> {
+  const distinct = [
+    ...new Set(subcategoryIds.filter((id): id is string => Boolean(id))),
+  ];
+  const map = new Map<string, boolean>();
+  if (distinct.length === 0) return map;
+
+  const rows = await tx.db
+    .select({
+      id: categories.id,
+      parentId: categories.parentId,
+      allowMultipleMonthlyEntries: categories.allowMultipleMonthlyEntries,
+    })
+    .from(categories)
+    .where(
+      and(
+        eq(categories.organizationId, tx.organizationId),
+        inArray(categories.id, distinct),
+      ),
+    );
+  for (const row of rows) {
+    map.set(
+      row.id,
+      row.parentId === null ? true : row.allowMultipleMonthlyEntries,
+    );
+  }
+  return map;
+}
+
 export async function findSubcategoryMonthConflictInTx(
   tx: TenantTransaction,
   params: {
@@ -116,6 +171,14 @@ export async function findSubcategoryMonthConflictInTx(
     lockRows?: boolean;
   },
 ): Promise<(typeof financialEntries.$inferSelect) | null> {
+  const allowMultiple = await loadSubcategoryMultipleAllowedInTx(
+    tx,
+    params.subcategoryId,
+  );
+  if (allowMultiple) {
+    return null;
+  }
+
   await acquireSubcategoryMonthLockInTx(tx, {
     contextId: params.contextId,
     entryKind: params.entryKind,
@@ -208,9 +271,14 @@ export async function assertSubcategoryMonthlySlotsAvailableBatchInTx(
   tx: TenantTransaction,
   slots: readonly SubcategoryMonthlySlotParams[],
 ): Promise<void> {
+  const allowMap = await loadSubcategoryMultipleAllowedMapInTx(
+    tx,
+    slots.map((s) => s.subcategoryId),
+  );
   const deduped = new Map<string, SubcategoryMonthlySlotParams>();
   for (const slot of slots) {
     if (!slot.subcategoryId) continue;
+    if (allowMap.get(slot.subcategoryId) === true) continue;
     const key =
       `${slot.contextId}:${slot.entryKind}:${slot.subcategoryId}:${slot.competenceMonth}:${
         slot.excludeEntryId ?? ""

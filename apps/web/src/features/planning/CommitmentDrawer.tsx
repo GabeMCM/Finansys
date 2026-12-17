@@ -292,6 +292,14 @@ export function CommitmentDrawer({
     weekendPolicy,
   ]);
 
+  const selectedSubcategoryObj = useMemo(
+    () => mergedCategories.find((c) => c.id === subcategoryId) ?? null,
+    [mergedCategories, subcategoryId],
+  );
+
+  const allowsMultipleMonthlyForSub =
+    !subcategoryId || Boolean(selectedSubcategoryObj?.allowMultipleMonthlyEntries);
+
   const isSubmonthlyCommitmentFreq =
     frequency === "BIWEEKLY_14D" ||
     frequency === "SEMI_MONTHLY" ||
@@ -300,7 +308,10 @@ export function CommitmentDrawer({
         (customIntervalUnit === "WEEK" && customIntervalValue < 4)));
 
   const hasSubmonthlySubcategoryConflict =
-    canEditStructural && Boolean(subcategoryId) && isSubmonthlyCommitmentFreq;
+    canEditStructural &&
+    Boolean(subcategoryId) &&
+    !allowsMultipleMonthlyForSub &&
+    isSubmonthlyCommitmentFreq;
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
@@ -797,6 +808,19 @@ export function CommitmentDrawer({
           emptySubcategoryOptionLabel="Nenhuma"
           subcategoryHelpId="entry.subcategoryMonthlyUniqueness"
         />
+        {Boolean(subcategoryId) &&
+          Boolean(selectedSubcategoryObj?.allowMultipleMonthlyEntries) && (
+          <p
+            role="note"
+            className="text-[11px] text-[var(--accent-primary)] flex items-center gap-1.5"
+          >
+            <Info className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>
+              Subcategoria múltipla: permite parcelamentos quinzenais ou com
+              intervalo menor que 1 mês.
+            </span>
+          </p>
+        )}
         {hasSubmonthlySubcategoryConflict && (
           <div
             role="status"
@@ -810,8 +834,9 @@ export function CommitmentDrawer({
               <span>
                 Parcelamentos quinzenais ou com intervalo menor que 1 mês geram
                 mais de uma parcela no mesmo mês. Use a categoria{" "}
-                <strong>Geral (sem subcategoria)</strong> ou periodicidade
-                mensal ou superior.
+                <strong>Geral (sem subcategoria)</strong>, ative{" "}
+                <strong>Permitir vários lançamentos no mesmo mês</strong>{" "}
+                nesta subcategoria ou escolha periodicidade mensal ou superior.
               </span>
             </div>
             <Button

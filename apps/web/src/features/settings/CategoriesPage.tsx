@@ -1115,6 +1115,16 @@ export function CategoriesPage() {
                                   Sistema
                                 </span>
                               )}
+                              {sub.allowMultipleMonthlyEntries && (
+                                <span
+                                  title="Esta subcategoria aceita vários lançamentos e recorrências no mesmo mês"
+                                  className="shrink-0"
+                                >
+                                  <ToneBadge tone="accent">
+                                    Vários no mês
+                                  </ToneBadge>
+                                </span>
+                              )}
                               {!sub.isActive && (
                                 <ToneBadge tone="neutral">Arquivada</ToneBadge>
                               )}

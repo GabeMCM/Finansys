@@ -496,14 +496,6 @@ export const CreateEntryRequestSchema = z
             "Lançamento extra não pode ser vinculado a percentual sobre receita.",
         });
       }
-      if (data.subcategoryId) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          path: ["subcategoryId"],
-          message:
-            "Lançamento extra não pode ser criado em uma subcategoria (limite de 1 lançamento por mês). Utilize pagamento complementar ou lance na categoria raiz Geral.",
-        });
-      }
       return;
     }
     if (data.matchPendingEntryId) {
@@ -888,9 +880,24 @@ export const ClassificationPrefillQuerySchema =
   EntryClassificationPrefillQuerySchema;
 export type ClassificationPrefillQuery = EntryClassificationPrefillQuery;
 
+export const PrefillMonthActivitySummaryDtoSchema = z.object({
+  count: z.number().int().nonnegative(),
+  settledCount: z.number().int().nonnegative(),
+  openCount: z.number().int().nonnegative(),
+  totalSettledMinor: NonNegativeAmountMinorSchema,
+  currencyCode: CurrencyCodeSchema,
+});
+export type PrefillMonthActivitySummaryDto = z.infer<
+  typeof PrefillMonthActivitySummaryDtoSchema
+>;
+
 export const EntryClassificationPrefillResponseSchema = z.object({
   state: ClassificationPrefillStateSchema,
   competenceMonth: YearMonthSchema,
+  allowMultipleMonthlyEntries: z.boolean().default(false),
+  monthActivitySummary: PrefillMonthActivitySummaryDtoSchema.nullable().default(
+    null,
+  ),
   openPendingEntry: PrefillEntrySnapshotDtoSchema.nullable(),
   openPendingCandidates: z.array(PrefillEntrySnapshotDtoSchema),
   existingActiveEntry: PrefillEntrySnapshotDtoSchema.nullable(),

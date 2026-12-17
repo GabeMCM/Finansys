@@ -107,7 +107,10 @@ import {
   resolveValidPaymentMethodForAccountInTx,
   seedDefaultPaymentMethodsForAccountInTx,
 } from "./payment-method-helper.ts";
-import { assertSubcategoryMonthlySlotAvailableInTx } from "./subcategory-uniqueness.ts";
+import {
+  assertSubcategoryMonthlySlotAvailableInTx,
+  loadSubcategoryMultipleAllowedInTx,
+} from "./subcategory-uniqueness.ts";
 import {
   bankReconciliations,
   entryAttachments,
@@ -984,7 +987,10 @@ export class LedgerService {
         const hasOverdue = statuses.includes("OVERDUE");
         const statusPredicates = statuses.map((s) => {
           if (s === "OVERDUE") {
-            return sql`${financialEntries.status} IN ('PENDING', 'PARTIALLY_SETTLED') AND ${financialEntries.dueDate} < ${today}`;
+            return sql`${financialEntries.status} IN ('PLANNED', 'PENDING', 'PARTIALLY_SETTLED') AND ${financialEntries.dueDate} < ${today}`;
+          }
+          if (s === "PLANNED") {
+            return sql`${financialEntries.status} = 'PLANNED' AND ${financialEntries.dueDate} >= ${today}`;
           }
           if (s === "PENDING" && hasOverdue) {
             return sql`${financialEntries.status} = 'PENDING' AND ${financialEntries.dueDate} >= ${today}`;
@@ -1142,12 +1148,6 @@ export class LedgerService {
           "VALIDATION_ERROR",
         );
       }
-      if (input.subcategoryId) {
-        throw new DomainInvariantError(
-          "Lançamento extra não pode ser criado em uma subcategoria (limite de 1 lançamento por mês). Utilize pagamento complementar ou lance na categoria raiz Geral.",
-          "SUBCATEGORY_MONTHLY_ENTRY_EXISTS",
-        );
-      }
     } else if (amountMode === "FIXED") {
       if (input.plannedAmountMinor === undefined) {
         throw new DomainInvariantError(
@@ -1173,6 +1173,18 @@ export class LedgerService {
       input.categoryId,
       input.subcategoryId ?? null,
     );
+    if (isUnplannedExtra && input.subcategoryId) {
+      const allowMultiple = await loadSubcategoryMultipleAllowedInTx(
+        tx,
+        input.subcategoryId,
+      );
+      if (!allowMultiple) {
+        throw new DomainInvariantError(
+          "Lançamento extra não pode ser criado em uma subcategoria (limite de 1 lançamento por mês). Utilize pagamento complementar ou lance na categoria raiz Geral.",
+          "SUBCATEGORY_MONTHLY_ENTRY_EXISTS",
+        );
+      }
+    }
     await assertSubcategoryMonthlySlotAvailableInTx(tx, {
       contextId,
       entryKind: input.entryKind,

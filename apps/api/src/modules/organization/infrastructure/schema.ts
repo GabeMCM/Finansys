@@ -44,6 +44,9 @@ export const categories = pgTable("categories", {
   iconName: text("icon_name"),
   sortOrder: integer("sort_order").notNull().default(0),
   systemCode: text("system_code"),
+  allowMultipleMonthlyEntries: boolean("allow_multiple_monthly_entries")
+    .notNull()
+    .default(false),
   isActive: boolean("is_active").notNull().default(true),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
     .notNull()
