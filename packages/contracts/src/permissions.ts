@@ -24,6 +24,7 @@ export const PERMISSION_CODES = [
   "entry:settle",
   "entry:reverse",
   "entry:cancel",
+  "entry:ignore",
   "transfer:create",
   "transfer:reverse",
   // Currencies
@@ -91,6 +92,7 @@ export const ROLE_PERMISSION_TEMPLATES: Record<
     "entry:settle",
     "entry:reverse",
     "entry:cancel",
+    "entry:ignore",
     "transfer:create",
     "transfer:reverse",
     "currency:manage_rates",
@@ -117,6 +119,7 @@ export const ROLE_PERMISSION_TEMPLATES: Record<
     "entry:create",
     "entry:update",
     "entry:settle",
+    "entry:ignore",
     "transfer:create",
     "recurrence:read",
     "cycle:read",

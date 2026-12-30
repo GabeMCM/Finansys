@@ -1,3 +1,4 @@
+import { useRestoreEntry } from "@/features/ledger/useRestoreEntry.tsx";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -6,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   CreditCard,
+  EyeOff,
   Info,
   Landmark,
   Lock,
@@ -71,7 +73,14 @@ import {
 import { PaymentMethodSelector } from "@/shared/ui/PaymentMethodSelector.tsx";
 import { SafeDeleteConfirmModal } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
 import { EditEntryModal } from "@/features/ledger/EditEntryModal.tsx";
-import { ReasonActionModal, SettleEntryModal } from "@/features/ledger/EntryActionModals.tsx";
+import {
+  emitReversalFeedbackToasts,
+  IgnoreEntryModal,
+  isEntryIgnorable,
+  ReasonActionModal,
+  ReverseEntryModal,
+  SettleEntryModal,
+} from "@/features/ledger/EntryActionModals.tsx";
 import { EntryDetailDrawer } from "@/features/ledger/EntryDetailDrawer.tsx";
 import { IndexedExpenseConfigFields } from "@/features/planning/IndexedExpenseConfigFields.tsx";
 
@@ -155,6 +164,7 @@ export function QuickEntryDrawer() {
     notifyDataChanged,
   } = useFinanceWorkspace();
   const { pushToast } = useToast();
+  const { restoreEntry, restoreDialog } = useRestoreEntry();
   const { navigate } = useRouter();
 
   const [tab, setTab] = useState<DrawerTab>("EXPENSE");
@@ -217,6 +227,8 @@ export function QuickEntryDrawer() {
     useState<SettlementMode>("PARTIAL");
   const [unplannedExtraWithoutMatch, setUnplannedExtraWithoutMatch] =
     useState(false);
+  const [unplannedExtraClearedHint, setUnplannedExtraClearedHint] =
+    useState(false);
   const manualMatchPickRef = useRef(false);
   const [classificationPrefill, setClassificationPrefill] =
     useState<ClassificationPrefillResponse | null>(null);
@@ -244,6 +256,8 @@ export function QuickEntryDrawer() {
   const [inlineReverseEntry, setInlineReverseEntry] =
     useState<FinancialEntryViewDto | null>(null);
   const [inlineCancelEntry, setInlineCancelEntry] =
+    useState<FinancialEntryViewDto | null>(null);
+  const [inlineIgnoreEntry, setInlineIgnoreEntry] =
     useState<FinancialEntryViewDto | null>(null);
   const [inlineDeleteEntry, setInlineDeleteEntry] =
     useState<FinancialEntryViewDto | null>(null);
@@ -308,6 +322,7 @@ export function QuickEntryDrawer() {
       setInlineSettleEntry(null);
       setInlineReverseEntry(null);
       setInlineCancelEntry(null);
+      setInlineIgnoreEntry(null);
       setInlineDeleteEntry(null);
       return;
     }
@@ -361,6 +376,7 @@ export function QuickEntryDrawer() {
     setInlineSettleEntry(null);
     setInlineReverseEntry(null);
     setInlineCancelEntry(null);
+    setInlineIgnoreEntry(null);
     setInlineDeleteEntry(null);
 
     const prefillAccount = quickEntryPrefill?.accountId
@@ -422,6 +438,7 @@ export function QuickEntryDrawer() {
     setSelectedMatchId("");
     setPartialSettlementChoice("PARTIAL");
     setUnplannedExtraWithoutMatch(false);
+    setUnplannedExtraClearedHint(false);
     manualMatchPickRef.current = false;
 
     setAmountMode("FIXED");
@@ -534,6 +551,9 @@ export function QuickEntryDrawer() {
     : false;
   const canCancelEntry = targetContextId
     ? hasPermission(targetContextId, "entry:cancel")
+    : false;
+  const canIgnoreEntry = targetContextId
+    ? hasPermission(targetContextId, "entry:ignore")
     : false;
 
   useEffect(() => {
@@ -813,6 +833,7 @@ export function QuickEntryDrawer() {
     setMatchAction("MATCH");
     setPartialSettlementChoice("PARTIAL");
     setUnplannedExtraWithoutMatch(false);
+    setUnplannedExtraClearedHint(false);
     setLoadingPrefill(true);
 
     async function loadPrefill(): Promise<ClassificationPrefillResponse> {
@@ -1202,8 +1223,10 @@ export function QuickEntryDrawer() {
       if (
         entry.status === "SETTLED" ||
         entry.status === "CANCELLED" ||
+        entry.status === "IGNORED" ||
         entry.effectiveStatus === "SETTLED" ||
-        entry.effectiveStatus === "CANCELLED"
+        entry.effectiveStatus === "CANCELLED" ||
+        entry.effectiveStatus === "IGNORED"
       ) {
         return false;
       }
@@ -1399,6 +1422,7 @@ export function QuickEntryDrawer() {
     }
 
     setUnplannedExtraWithoutMatch(false);
+    setUnplannedExtraClearedHint(false);
     setLastReferenceAmountMinor(null);
     if (selectedMatch) {
       const rem = getEntryRemainingMinor(selectedMatch);
@@ -1803,6 +1827,7 @@ export function QuickEntryDrawer() {
       inlineSettleEntry ||
       inlineReverseEntry ||
       inlineCancelEntry ||
+      inlineIgnoreEntry ||
       inlineDeleteEntry,
   );
 
@@ -2005,6 +2030,9 @@ export function QuickEntryDrawer() {
                   setTab(key);
                   setFormError(null);
                   setFieldErrors({});
+                  setUnplannedExtraWithoutMatch(false);
+                  setUnplannedExtraClearedHint(false);
+                  if (matchAction === "EXTRA") setMatchAction("MATCH");
                   pinnedOpenPrefillRef.current = {
                     accountId: false,
                     paymentMethodId: false,
@@ -2256,6 +2284,19 @@ export function QuickEntryDrawer() {
                   >
                     Editar lançamento existente
                   </Button>
+                  {isSubcategoryOpenDuplicateUnpaid &&
+                    canIgnoreEntry &&
+                    isEntryIgnorable(occupiedBlockingEntry) && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        iconLeft={<EyeOff className="w-3.5 h-3.5" aria-hidden="true" />}
+                        onClick={() => setInlineIgnoreEntry(occupiedBlockingEntry)}
+                      >
+                        Ignorar esta previsão
+                      </Button>
+                    )}
                   <Button
                     type="button"
                     variant="ghost"
@@ -2432,6 +2473,17 @@ export function QuickEntryDrawer() {
                                     selectedMatch.currencyCode,
                                   )}`}
                             </span>
+                            {canIgnoreEntry && isEntryIgnorable(selectedMatch) && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                iconLeft={<EyeOff className="w-3.5 h-3.5" aria-hidden="true" />}
+                                onClick={() => setInlineIgnoreEntry(selectedMatch)}
+                              >
+                                Ignorar esta previsão
+                              </Button>
+                            )}
                           </div>
                         ) : (
                           <div
@@ -2589,27 +2641,6 @@ export function QuickEntryDrawer() {
                           </span>
                         </span>
                       </label>
-
-                      {matchAction === "COMPLEMENT" && (
-                        <div className="mt-2 pl-6 pt-2 border-t border-[var(--border-hairline)] flex items-start gap-1.5">
-                          <label className="flex items-start gap-2 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer flex-1">
-                            <input
-                              type="checkbox"
-                              checked={unplannedExtraWithoutMatch}
-                              onChange={(e) =>
-                                setUnplannedExtraWithoutMatch(e.target.checked)}
-                              className="mt-0.5 accent-[var(--accent-primary)]"
-                            />
-                            <span>
-                              Lançamento extra não previsto (não aumentar o Previsto do mês)
-                              <span className="block text-[11px] font-normal text-[var(--text-muted)]">
-                                Por padrão, soma em Previsto e Realizado. Marque para entrar apenas em Pago / Realizado.
-                              </span>
-                            </span>
-                          </label>
-                          <HelpTip topicId="entry.matchPendingOrExtra" />
-                        </div>
-                      )}
                     </div>
                   )}
 
@@ -2634,7 +2665,7 @@ export function QuickEntryDrawer() {
                           É um lançamento extra (não dar baixa na previsão)
                         </span>
                         <span className="block text-[11px] text-[var(--text-muted)]">
-                          Registra este valor apenas em Pago / Realizado, sem aumentar o Previsto e mantendo a previsão em aberto.
+                          Soma apenas no Realizado, sem aumentar o Previsto do mês, mantendo a previsão em aberto.
                         </span>
                       </span>
                     </label>
@@ -2709,6 +2740,7 @@ export function QuickEntryDrawer() {
                     type="button"
                     onClick={() => {
                       setSettledNow(true);
+                      setUnplannedExtraClearedHint(false);
                       if (
                         !manualActionDateRef.current &&
                         lastAppliedActionDateDueRef.current &&
@@ -2765,6 +2797,14 @@ export function QuickEntryDrawer() {
                     type="button"
                     onClick={() => {
                       setSettledNow(false);
+                      if (
+                        unplannedExtraWithoutMatch ||
+                        matchAction === "EXTRA"
+                      ) {
+                        setUnplannedExtraWithoutMatch(false);
+                        if (matchAction === "EXTRA") setMatchAction("MATCH");
+                        setUnplannedExtraClearedHint(true);
+                      }
                       const isMultipleOpenForecast =
                         Boolean(subcategoryId) &&
                         isMultipleAllowedForSelection &&
@@ -3022,6 +3062,108 @@ export function QuickEntryDrawer() {
                   </div>
                 </div>
               )}
+
+              {/* Frente 2 (TASK-018, PD-06 = A / PD-07 = A): "Lançamento extra não previsto" em 1º nível */}
+              {settledNow &&
+                !(
+                  sortedPendingMatches.length > 0 &&
+                  !subcategoryId &&
+                  !isIndexedExpense
+                ) && (() => {
+                  const isExtraDisabled =
+                    isIndexedExpense || isSingleMonthlySubcategory;
+                  const isExtraChecked =
+                    !isExtraDisabled && unplannedExtraWithoutMatch;
+                  const hintText = isIndexedExpense
+                    ? "Indisponível para despesa calculada por % da receita."
+                    : isSingleMonthlySubcategory
+                    ? "Subcategorias únicas aceitam 1 lançamento por mês. Para lançar como extra sem aumentar o Previsto, use a categoria geral (sem subcategoria) ou ative 'Permitir vários lançamentos no mesmo mês' em Categorias."
+                    : "Soma apenas no Realizado, sem aumentar o Previsto do mês.";
+
+                  return (
+                    <div
+                      data-testid="unplanned-extra-first-level"
+                      className={`p-2.5 rounded-[var(--radius-sm)] border transition-colors ${
+                        isExtraDisabled
+                          ? "border-[var(--border-hairline)] bg-[var(--bg-surface)]/70"
+                          : isExtraChecked
+                          ? "border-[var(--accent-primary)] bg-[var(--accent-primary-subtle)]/55"
+                          : "border-[var(--border-hairline)] bg-[var(--bg-surface)]"
+                      }`}
+                    >
+                      <div className="flex items-start gap-2">
+                        <input
+                          id="qe-unplanned-extra"
+                          type="checkbox"
+                          checked={isExtraChecked}
+                          disabled={isExtraDisabled}
+                          aria-describedby="qe-unplanned-extra-hint"
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setUnplannedExtraClearedHint(false);
+                            if (
+                              checked &&
+                              sortedPendingMatches.length > 0 &&
+                              Boolean(subcategoryId) &&
+                              isMultipleAllowedForSelection &&
+                              matchAction === "MATCH"
+                            ) {
+                              handleSelectMatchAction("COMPLEMENT");
+                            }
+                            setUnplannedExtraWithoutMatch(checked);
+                          }}
+                          className="mt-0.5 accent-[var(--accent-primary)] disabled:cursor-not-allowed cursor-pointer"
+                        />
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <label
+                            htmlFor="qe-unplanned-extra"
+                            className={`block text-[12px] font-semibold leading-snug ${
+                              isExtraDisabled
+                                ? "text-[var(--text-secondary)] cursor-not-allowed"
+                                : "text-[var(--text-primary)] cursor-pointer"
+                            }`}
+                          >
+                            Lançamento extra não previsto
+                          </label>
+                          <p
+                            id="qe-unplanned-extra-hint"
+                            className="text-[11px] text-[var(--text-secondary)] leading-snug"
+                          >
+                            {hintText}
+                          </p>
+                          {isExtraChecked && (
+                            <p
+                              data-testid="unplanned-extra-zero-planned-badge"
+                              className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-xs)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] text-[11px] font-medium text-[var(--accent-link)]"
+                            >
+                              Previsto ficará {formatMinor(0, currencyCode)} ·
+                              entra apenas no Realizado e no saldo da conta.
+                            </p>
+                          )}
+                        </div>
+                        <HelpTip topicId="entry.matchPendingOrExtra" />
+                      </div>
+                    </div>
+                  );
+                })()}
+
+              {!settledNow &&
+                unplannedExtraClearedHint && (
+                  <p
+                    data-testid="unplanned-extra-cleared-hint"
+                    role="status"
+                    className="flex items-start gap-1.5 text-[11px] text-[var(--text-secondary)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-xs)] px-2.5 py-1.5"
+                  >
+                    <Info
+                      className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[var(--text-muted)]"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Lançamento extra não previsto vale apenas para pagamentos
+                      ou recebimentos já realizados.
+                    </span>
+                  </p>
+                )}
             </div>
 
             {/* Seletor 1-clique Valor fixo vs % sobre receita (somente Despesa) */}
@@ -3037,6 +3179,11 @@ export function QuickEntryDrawer() {
                   setAmountMode(nextMode);
                   setManualIndexedPayOverride(false);
                   autoFilledModeRef.current = false;
+                  if (nextMode === "PERCENTAGE_OF_REVENUE") {
+                    setUnplannedExtraWithoutMatch(false);
+                    setUnplannedExtraClearedHint(false);
+                    if (matchAction === "EXTRA") setMatchAction("MATCH");
+                  }
                   setFieldErrors({});
                 }}
                 percentageText={percentageText}
@@ -3220,7 +3367,12 @@ export function QuickEntryDrawer() {
                       aria-hidden="true"
                     />
                   )}
-                Mais opções (mês de referência, valor previsto, observações e anexo)
+                {settledNow &&
+                !isIndexedExpense &&
+                sortedPendingMatches.length === 0 &&
+                !effectiveIsUnplannedExtra
+                  ? "Mais opções (mês de referência, centro de custo, valor previsto, observações e anexo)"
+                  : "Mais opções (mês de referência, centro de custo, observações e anexo)"}
               </button>
 
               {showMoreOptions && (
@@ -3272,28 +3424,18 @@ export function QuickEntryDrawer() {
 
                   {settledNow && !isIndexedExpense && sortedPendingMatches.length === 0 && (
                     <div className="space-y-2.5">
-                      {isMultipleAllowedForSelection && (
-                        <div className="flex items-start gap-1.5">
-                          <label className="flex items-start gap-2 text-[12px] font-medium text-[var(--text-primary)] cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={unplannedExtraWithoutMatch}
-                              onChange={(e) =>
-                                setUnplannedExtraWithoutMatch(e.target.checked)}
-                              className="mt-0.5 accent-[var(--accent-primary)]"
-                            />
-                            <span>
-                              Lançamento extra não previsto (não aumentar o Previsto do mês)
-                              <span className="block text-[11px] font-normal text-[var(--text-muted)]">
-                                Soma apenas em Pago / Realizado com Previsto igual a zero.
-                              </span>
-                            </span>
-                          </label>
-                          <HelpTip topicId="entry.matchPendingOrExtra" />
-                        </div>
-                      )}
-
-                      {(!unplannedExtraWithoutMatch || !isMultipleAllowedForSelection) && (
+                      {effectiveIsUnplannedExtra ? (
+                        <p
+                          data-testid="more-options-extra-planned-note"
+                          className="text-[12px] text-[var(--text-secondary)] p-2.5 rounded-[var(--radius-xs)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)]"
+                        >
+                          Como este lançamento está marcado como extra não previsto, o Previsto ficará{" "}
+                          <strong className="tabular-nums text-[var(--text-primary)]">
+                            {formatMinor(0, currencyCode)}
+                          </strong>
+                          .
+                        </p>
+                      ) : (
                         <CurrencyInput
                           id="qe-planned-distinct"
                           label="Valor previsto original (opcional se diferente do pago)"
@@ -3740,6 +3882,7 @@ export function QuickEntryDrawer() {
       canSettle={canSettleEntry}
       canReverse={canReverseEntry}
       canCancel={canCancelEntry}
+      canIgnore={canIgnoreEntry}
       canAttach={canUpdateEntry}
       canCreateEntry={Boolean(targetContextId)}
       canUpdateEntry={canUpdateEntry}
@@ -3767,6 +3910,31 @@ export function QuickEntryDrawer() {
       onRequestCancel={(entry) => {
         setInlineDetailEntry(null);
         setInlineCancelEntry(entry as FinancialEntryViewDto);
+      }}
+      onRequestIgnore={(entry) => {
+        setInlineDetailEntry(null);
+        setInlineIgnoreEntry(entry as FinancialEntryViewDto);
+      }}
+      onRequestRestore={(entry) => {
+        void restoreEntry(entry.id)
+          .then((restored) => {
+            if (!restored) return;
+            setInlineDetailEntry(null);
+            pushToast({
+              tone: "success",
+              message: "Previsão restaurada com sucesso.",
+            });
+            appliedPrefillClassKeyRef.current = null;
+            setPrefillRefreshNonce((n) => n + 1);
+            void refreshWorkspace();
+            notifyDataChanged();
+          })
+          .catch((err) => {
+            pushToast({
+              tone: "error",
+              message: humanizeUnknownError(err).message,
+            });
+          });
       }}
       onRequestDelete={canCancelEntry
         ? (entry) => {
@@ -3824,7 +3992,10 @@ export function QuickEntryDrawer() {
               ...(inlineDeleteEntry.settledAmountMinor > 0 && canReverseEntry
                 ? [
                     {
-                      label: "Desfazer pagamento (Estorno)",
+                      label:
+                        inlineDeleteEntry.entryKind === "INCOME"
+                          ? "Desfazer recebimento"
+                          : "Desfazer pagamento",
                       icon: (
                         <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
                       ),
@@ -3859,32 +4030,24 @@ export function QuickEntryDrawer() {
       }}
     />
 
-    <ReasonActionModal
-      open={Boolean(inlineReverseEntry)}
-      title="Desfazer pagamento (Estorno)"
-      subtitle={
+    <ReverseEntryModal
+      entry={inlineReverseEntry}
+      accounts={
         inlineReverseEntry
-          ? `Esta ação cria um movimento inverso auditável para "${
-              formatEntryDisplayHeader(
-                inlineReverseEntry,
-                mergedTargetCategories,
-              ).title
-            }", preservando todo o histórico.`
-          : ""
+          ? (accountsByContext[inlineReverseEntry.contextId] ?? contextAccounts)
+          : contextAccounts
       }
-      confirmLabel="Confirmar estorno"
-      placeholder="Ex.: Lançamento pago na conta incorreta"
+      canCancel={canCancelEntry}
       onClose={() => setInlineReverseEntry(null)}
-      onConfirm={async (reason, override) => {
-        if (!inlineReverseEntry) return;
-        await ledgerApi.reverseEntry(inlineReverseEntry.id, {
-          reason,
-          closedCycleOverrideReason: override,
-        });
-        pushToast({
-          tone: "success",
-          message: "Estorno registrado com histórico preservado.",
-        });
+      onSuccess={async (result) => {
+        if (inlineReverseEntry) {
+          emitReversalFeedbackToasts(
+            pushToast,
+            inlineReverseEntry,
+            result,
+            accountsByContext[inlineReverseEntry.contextId] ?? contextAccounts,
+          );
+        }
         appliedPrefillClassKeyRef.current = null;
         setPrefillRefreshNonce((n) => n + 1);
         await refreshWorkspace();
@@ -3916,6 +4079,49 @@ export function QuickEntryDrawer() {
         notifyDataChanged();
       }}
     />
+
+    <IgnoreEntryModal
+      entry={inlineIgnoreEntry}
+      onClose={() => setInlineIgnoreEntry(null)}
+      onSuccess={async (updated) => {
+        setSelectedMatchId("");
+        setMatchAction("MATCH");
+        manualMatchPickRef.current = false;
+        appliedPrefillClassKeyRef.current = null;
+        setPrefillRefreshNonce((n) => n + 1);
+        await refreshWorkspace();
+        notifyDataChanged();
+        pushToast({
+          tone: "info",
+          message: "Previsão ignorada (não ocorreu).",
+          durationMs: 7000,
+          action: {
+            label: "Desfazer",
+            onClick: () => {
+              void restoreEntry(updated.id)
+                .then((restored) => {
+                  if (!restored) return;
+                  pushToast({
+                    tone: "success",
+                    message: "Previsão restaurada com sucesso.",
+                  });
+                  appliedPrefillClassKeyRef.current = null;
+                  setPrefillRefreshNonce((n) => n + 1);
+                  void refreshWorkspace();
+                  notifyDataChanged();
+                })
+                .catch((err) => {
+                  pushToast({
+                    tone: "error",
+                    message: humanizeUnknownError(err).message,
+                  });
+                });
+            },
+          },
+        });
+      }}
+    />
+      {restoreDialog}
     </>
   );
 }

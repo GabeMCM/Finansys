@@ -1,6 +1,8 @@
+import { useRestoreEntry } from "@/features/ledger/useRestoreEntry.tsx";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Download,
+  EyeOff,
   FileSpreadsheet,
   Percent,
   Plus,
@@ -14,6 +16,7 @@ import type {
   EffectiveEntryStatus,
   EntryKind,
   FinancialEntryDto,
+  IgnoredEntriesSummaryDto,
   MovementType,
   StatementMovementLineDto,
 } from "@finance/contracts";
@@ -48,7 +51,11 @@ import { EmptyState } from "@/shared/ui/EmptyState.tsx";
 import { formatEntryDisplayHeader } from "@/shared/ui/entryDisplayLabel.ts";
 import { SafeDeleteConfirmModal } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
 import {
+  emitReversalFeedbackToasts,
+  IgnoreEntryModal,
+  isEntryIgnorable,
   ReasonActionModal,
+  ReverseEntryModal,
   SettleEntryModal,
 } from "@/features/ledger/EntryActionModals.tsx";
 import { EditEntryModal } from "@/features/ledger/EditEntryModal.tsx";
@@ -77,6 +84,8 @@ function entryStatusLabelPt(status: EffectiveEntryStatus): string {
       return "Atrasado";
     case "CANCELLED":
       return "Cancelado";
+    case "IGNORED":
+      return "Ignorada (não ocorreu)";
   }
 }
 
@@ -95,6 +104,7 @@ export function LedgerPage() {
     openQuickEntry,
   } = useFinanceWorkspace();
   const { pushToast } = useToast();
+  const { restoreEntry, restoreDialog } = useRestoreEntry();
   const { search, navigate } = useRouter();
 
   const initialQuery = useMemo(() => new URLSearchParams(search), [search]);
@@ -109,13 +119,41 @@ export function LedgerPage() {
   }, [activeContext?.timezone]);
 
   // Filtros Compartilhados / Obrigações
-  const [fromDate, setFromDate] = useState(initialMonth.from);
-  const [toDate, setToDate] = useState(initialMonth.to);
+  const [fromDate, setFromDate] = useState(
+    () => initialQuery.get("from") || initialMonth.from,
+  );
+  const [toDate, setToDate] = useState(
+    () => initialQuery.get("to") || initialMonth.to,
+  );
   const [dateField, setDateField] = useState<"competence" | "due" | "settlement">(
-    "due",
+    () => {
+      const df = initialQuery.get("dateField");
+      if (df === "competence" || df === "settlement" || df === "due") return df;
+      return "due";
+    },
   );
   const [statusFilter, setStatusFilter] = useState<EffectiveEntryStatus | "">(
-    "",
+    () => {
+      const st = initialQuery.get("status");
+      if (
+        st === "PLANNED" ||
+        st === "PENDING" ||
+        st === "PARTIALLY_SETTLED" ||
+        st === "SETTLED" ||
+        st === "OVERDUE" ||
+        st === "CANCELLED" ||
+        st === "IGNORED"
+      ) {
+        return st;
+      }
+      return "";
+    },
+  );
+  const [showIgnored, setShowIgnored] = useState(
+    () => initialQuery.get("status") === "IGNORED",
+  );
+  const [ignoredSummary, setIgnoredSummary] = useState<IgnoredEntriesSummaryDto>(
+    { totalCount: 0, byCurrency: [] },
   );
   const [kindFilter, setKindFilter] = useState<EntryKind | "">("");
   const [categoryFilter, setCategoryFilter] = useState("");
@@ -167,6 +205,9 @@ export function LedgerPage() {
   const [cancelTarget, setCancelTarget] = useState<FinancialEntryDto | null>(
     null,
   );
+  const [ignoreTarget, setIgnoreTarget] = useState<FinancialEntryDto | null>(
+    null,
+  );
   const [deleteTarget, setDeleteTarget] = useState<FinancialEntryDto | null>(
     null,
   );
@@ -204,21 +245,43 @@ export function LedgerPage() {
     if (!activeContext) return;
     setLoadingEntries(true);
     try {
-      const res = await ledgerApi.listEntries(activeContext.id, {
-        from: fromDate || undefined,
-        to: toDate || undefined,
-        dateField,
-        status: statusFilter || undefined,
-        entryKind: kindFilter || undefined,
-        categoryId: categoryFilter || undefined,
-        accountId: entryAccountFilter || undefined,
-        paymentMethodId: paymentMethodFilter || undefined,
-        search: debouncedSearch.trim() || undefined,
-        page: entriesPage,
-        pageSize: 25,
-      });
+      const [res, summaryRes] = await Promise.all([
+        ledgerApi.listEntries(activeContext.id, {
+          from: fromDate || undefined,
+          to: toDate || undefined,
+          dateField,
+          status: statusFilter || undefined,
+          entryKind: kindFilter || undefined,
+          categoryId: categoryFilter || undefined,
+          accountId: entryAccountFilter || undefined,
+          paymentMethodId: paymentMethodFilter || undefined,
+          search: debouncedSearch.trim() || undefined,
+          includeIgnored: showIgnored,
+          page: entriesPage,
+          pageSize: 25,
+        }),
+        ledgerApi
+          .getIgnoredSummary(activeContext.id, {
+            from: fromDate || undefined,
+            to: toDate || undefined,
+            dateField: dateField === "competence" ? "competence" : "due",
+            entryKind: kindFilter || undefined,
+            categoryId: categoryFilter || undefined,
+            accountId: entryAccountFilter || undefined,
+            paymentMethodId: paymentMethodFilter || undefined,
+            search: debouncedSearch.trim() || undefined,
+          })
+          .catch(() => ({
+            data: { totalCount: 0, byCurrency: [] } as IgnoredEntriesSummaryDto,
+          })),
+      ]);
       setEntries(res.data);
       setEntriesTotalPages(Math.max(1, res.pagination.totalPages));
+      setIgnoredSummary(
+        summaryRes?.data && typeof summaryRes.data.totalCount === "number"
+          ? summaryRes.data
+          : { totalCount: 0, byCurrency: [] },
+      );
     } catch (err) {
       pushToast({
         tone: "error",
@@ -238,6 +301,7 @@ export function LedgerPage() {
     entryAccountFilter,
     paymentMethodFilter,
     debouncedSearch,
+    showIgnored,
     entriesPage,
     pushToast,
   ]);
@@ -315,6 +379,9 @@ export function LedgerPage() {
   const canCancel = activeContext
     ? hasPermission(activeContext.id, "entry:cancel")
     : false;
+  const canIgnore = activeContext
+    ? hasPermission(activeContext.id, "entry:ignore")
+    : false;
   const canUpdate = activeContext
     ? hasPermission(activeContext.id, "entry:update")
     : false;
@@ -331,10 +398,32 @@ export function LedgerPage() {
     ? hasPermission(activeContext.id, "reserve:manage")
     : false;
 
+  async function handleRestoreEntry(
+    entry: FinancialEntryDto,
+  ): Promise<boolean> {
+    try {
+      if (!await restoreEntry(entry.id)) return false;
+      pushToast({
+        tone: "success",
+        message: "Previsão restaurada com sucesso.",
+      });
+      await refreshWorkspace();
+      notifyDataChanged();
+      return true;
+    } catch (err) {
+      pushToast({
+        tone: "error",
+        message: humanizeUnknownError(err).message,
+      });
+      return false;
+    }
+  }
+
   function clearFilters() {
     setFromDate(initialMonth.from);
     setToDate(initialMonth.to);
     setStatusFilter("");
+    setShowIgnored(false);
     setKindFilter("");
     setCategoryFilter("");
     setEntryAccountFilter("");
@@ -398,7 +487,13 @@ export function LedgerPage() {
     let planned = 0;
     let settled = 0;
     for (const e of entries) {
-      if (e.currencyCode !== currency || e.status === "CANCELLED") continue;
+      if (
+        e.currencyCode !== currency ||
+        e.status === "CANCELLED" ||
+        e.status === "IGNORED"
+      ) {
+        continue;
+      }
       const sign = e.entryKind === "INCOME" ? 1 : -1;
       planned += sign * e.plannedAmountMinor;
       settled += sign * e.settledAmountMinor;
@@ -600,11 +695,35 @@ export function LedgerPage() {
         const settleable = row.status === "PLANNED" ||
           row.status === "PENDING" ||
           row.status === "PARTIALLY_SETTLED";
+        const ignorable = canIgnore && isEntryIgnorable(row);
+        const isIgnored = row.status === "IGNORED";
         return (
           <div
             className="inline-flex items-center gap-1"
             onClick={(e) => e.stopPropagation()}
           >
+            {isIgnored && canIgnore && (
+              <Button
+                variant="subtle"
+                size="sm"
+                iconLeft={<RotateCcw className="w-3 h-3" aria-hidden="true" />}
+                onClick={() => void handleRestoreEntry(row)}
+              >
+                Restaurar
+              </Button>
+            )}
+            {ignorable && (
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-label={`Ignorar previsão ${row.description}`}
+                title="Marcar como não ocorreu neste mês"
+                iconLeft={<EyeOff className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={() => setIgnoreTarget(row)}
+              >
+                Ignorar
+              </Button>
+            )}
             {settleable && canSettle && (
               <Button
                 variant="subtle"
@@ -618,8 +737,16 @@ export function LedgerPage() {
               <button
                 type="button"
                 onClick={() => setReverseTarget(row)}
-                aria-label={`Desfazer pagamento de ${row.description}`}
-                title="Desfazer pagamento (Estorno)"
+                aria-label={
+                  row.entryKind === "INCOME"
+                    ? `Desfazer recebimento de ${row.description}`
+                    : `Desfazer pagamento de ${row.description}`
+                }
+                title={
+                  row.entryKind === "INCOME"
+                    ? "Desfazer recebimento"
+                    : "Desfazer pagamento"
+                }
                 className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:text-[var(--semantic-warning)] hover:bg-[var(--semantic-warning-bg)] cursor-pointer"
               >
                 <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
@@ -627,13 +754,14 @@ export function LedgerPage() {
             )}
             {canCancel &&
               row.settledAmountMinor === 0 &&
-              row.status !== "CANCELLED" && (
+              row.status !== "CANCELLED" &&
+              !isIgnored && (
               <button
                 type="button"
                 onClick={() => setDeleteTarget(row)}
                 aria-label={`Excluir ${row.description}`}
                 title="Excluir definitivamente"
-                className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-secondary)] hover:text-[var(--semantic-expense)] hover:bg-[var(--semantic-expense-bg)] cursor-pointer"
+                className="p-1.5 rounded-[var(--radius-xs)] text-[var(--text-muted)] hover:text-[var(--semantic-expense)] hover:bg-[var(--semantic-expense-bg)] cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
@@ -920,12 +1048,13 @@ export function LedgerPage() {
                 }}
                 className="ledger-input h-8 text-[12px]"
               >
-                <option value="">Todas</option>
+                <option value="">{showIgnored ? "Todas" : "Todas (exceto ignoradas)"}</option>
                 <option value="OVERDUE">Atrasado</option>
                 <option value="PENDING">Pendente</option>
                 <option value="PARTIALLY_SETTLED">Parcialmente realizado</option>
                 <option value="PLANNED">Previsto</option>
                 <option value="SETTLED">Realizado</option>
+                <option value="IGNORED">Ignorada (não ocorreu)</option>
                 <option value="CANCELLED">Cancelado</option>
               </select>
             </div>
@@ -1058,6 +1187,26 @@ export function LedgerPage() {
           </div>
         </div>
 
+        {activeTab === "entries" && statusFilter !== "IGNORED" && (
+          <label className="inline-flex items-center gap-1.5 h-8 px-2 text-[12px] text-[var(--text-secondary)] cursor-pointer select-none shrink-0">
+            <input
+              type="checkbox"
+              checked={showIgnored}
+              onChange={(e) => {
+                setShowIgnored(e.target.checked);
+                setEntriesPage(1);
+              }}
+              className="accent-[var(--accent-primary)]"
+            />
+            <span>
+              Mostrar ignoradas
+              {ignoredSummary.totalCount > 0
+                ? ` (${ignoredSummary.totalCount})`
+                : ""}
+            </span>
+          </label>
+        )}
+
         <Button variant="ghost" size="sm" onClick={clearFilters}>
           Limpar
         </Button>
@@ -1140,21 +1289,47 @@ export function LedgerPage() {
                       <span>{displayAccount.combinedLabel}</span>
                       <EntryStatusBadge status={row.effectiveStatus} />
                     </div>
-                    {(row.status === "PENDING" ||
-                      row.status === "PLANNED" ||
-                      row.status === "PARTIALLY_SETTLED") &&
-                      canSettle && (
+                    <div className="flex items-center gap-2">
+                      {row.status === "IGNORED" && canIgnore && (
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setSettleTarget(row);
+                            void handleRestoreEntry(row);
                           }}
-                          className="text-[12px] font-semibold text-[var(--accent-link)]"
+                          className="text-[12px] font-medium text-[var(--accent-link)] cursor-pointer"
                         >
-                          {row.entryKind === "INCOME" ? "Receber" : "Pagar"}
+                          Restaurar
                         </button>
                       )}
+                      {canIgnore && isEntryIgnorable(row) && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setIgnoreTarget(row);
+                          }}
+                          className="text-[12px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                        >
+                          Ignorar
+                        </button>
+                      )}
+                      {(row.status === "PENDING" ||
+                        row.status === "PLANNED" ||
+                        row.status === "PARTIALLY_SETTLED") &&
+                        canSettle && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSettleTarget(row);
+                            }}
+                            className="text-[12px] font-semibold text-[var(--accent-link)]"
+                          >
+                            {row.entryKind === "INCOME" ? "Receber" : "Pagar"}
+                          </button>
+                        )}
+                    </div>
                   </div>
                 </div>
               );
@@ -1341,6 +1516,7 @@ export function LedgerPage() {
         canSettle={canSettle}
         canReverse={canReverse}
         canCancel={canCancel}
+        canIgnore={canIgnore}
         canAttach={canUpdate}
         canCreateEntry={canCreate}
         canUpdateEntry={canUpdate}
@@ -1368,6 +1544,15 @@ export function LedgerPage() {
         onRequestCancel={(e) => {
           setSelectedEntry(null);
           setCancelTarget(e);
+        }}
+        onRequestIgnore={(e) => {
+          setSelectedEntry(null);
+          setIgnoreTarget(e);
+        }}
+        onRequestRestore={(e) => {
+          void handleRestoreEntry(e).then((restored) => {
+            if (restored) setSelectedEntry(null);
+          });
         }}
         onRequestDelete={canCancel
           ? (e) => {
@@ -1471,13 +1656,36 @@ export function LedgerPage() {
             ? `Este lançamento já possui pagamento/recebimento ativo no valor de ${formatMinor(deleteTarget.settledAmountMinor, deleteTarget.currencyCode)}.`
             : null
         }
+        cascadeNotice={
+          deleteTarget &&
+          deleteTarget.recurrenceRuleId &&
+          isEntryIgnorable(deleteTarget)
+            ? "Atenção: excluir uma ocorrência recorrente permite que a sincronização automática a recrie como pendente depois. Para marcar que este mês não ocorreu sem afetar os próximos meses, prefira Ignorar em vez de excluir."
+            : null
+        }
+        warningAction={
+          deleteTarget &&
+          deleteTarget.recurrenceRuleId &&
+          canIgnore &&
+          isEntryIgnorable(deleteTarget)
+            ? {
+                label: "Ignorar em vez de excluir",
+                variant: "subtle",
+                icon: <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />,
+                onClick: () => setIgnoreTarget(deleteTarget),
+              }
+            : null
+        }
         alternatives={
           deleteTarget
             ? [
                 ...(deleteTarget.settledAmountMinor > 0 && canReverse
                   ? [
                       {
-                        label: "Desfazer pagamento (Estorno)",
+                        label:
+                          deleteTarget.entryKind === "INCOME"
+                            ? "Desfazer recebimento"
+                            : "Desfazer pagamento",
                         icon: <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />,
                         onClick: () => setReverseTarget(deleteTarget),
                       },
@@ -1508,27 +1716,20 @@ export function LedgerPage() {
         }}
       />
 
-      <ReasonActionModal
-        open={Boolean(reverseTarget)}
-        title="Desfazer pagamento (Estorno)"
-        subtitle={
-          reverseTarget
-            ? `Esta ação cria um movimento inverso auditável para "${reverseTarget.description}", preservando todo o histórico.`
-            : ""
-        }
-        confirmLabel="Confirmar estorno"
-        placeholder="Ex.: Lançamento pago na conta incorreta"
+      <ReverseEntryModal
+        entry={reverseTarget}
+        accounts={allCtxAccounts}
+        canCancel={canCancel}
         onClose={() => setReverseTarget(null)}
-        onConfirm={async (reason, closedCycleOverrideReason) => {
-          if (!reverseTarget) return;
-          await ledgerApi.reverseEntry(reverseTarget.id, {
-            reason,
-            closedCycleOverrideReason,
-          });
-          pushToast({
-            tone: "info",
-            message: "Pagamento desfeito (Estorno) preservando o histórico completo.",
-          });
+        onSuccess={async (result) => {
+          if (reverseTarget) {
+            emitReversalFeedbackToasts(
+              pushToast,
+              reverseTarget,
+              result,
+              allCtxAccounts,
+            );
+          }
           await refreshWorkspace();
           notifyDataChanged();
         }}
@@ -1560,6 +1761,27 @@ export function LedgerPage() {
           notifyDataChanged();
         }}
       />
+
+      <IgnoreEntryModal
+        entry={ignoreTarget}
+        onClose={() => setIgnoreTarget(null)}
+        onSuccess={async (updated) => {
+          await refreshWorkspace();
+          notifyDataChanged();
+          pushToast({
+            tone: "info",
+            message: "Previsão ignorada (não ocorreu).",
+            durationMs: 7000,
+            action: {
+              label: "Desfazer",
+              onClick: () => {
+                void handleRestoreEntry(updated);
+              },
+            },
+          });
+        }}
+      />
+      {restoreDialog}
     </div>
   );
 }

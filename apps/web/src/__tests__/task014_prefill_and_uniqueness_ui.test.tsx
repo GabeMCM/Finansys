@@ -560,13 +560,21 @@ describe("TASK-014 — Auto-preenchimento por Classificação e Unicidade Mensal
       expect(pmSelect.value).toBe(PM_ITAU_BOLETO_ID);
     });
 
-    // Expansão Mais opções: verifica observações e ausência da checkbox extra
+    // Expansão Mais opções: verifica observações e estado desabilitado transparente em 1º nível (PD-07 = A)
     fireEvent.click(screen.getByRole("button", { name: /Mais opções/i }));
     const notesEl = document.getElementById("qe-notes") as HTMLTextAreaElement;
     const ccEl = document.getElementById("qe-cost-center") as HTMLSelectElement;
     expect(notesEl.value).toBe("Conta mensal Copel");
     expect(ccEl.value).toBe(CC_CASA_ID);
-    expect(screen.queryByText(/Lançamento extra não previsto/i)).toBeNull();
+    const disabledExtras = screen.getAllByLabelText(
+      /Lançamento extra não previsto/i,
+    ) as HTMLInputElement[];
+    expect(disabledExtras).toHaveLength(1);
+    expect(disabledExtras[0].disabled).toBe(true);
+    expect(disabledExtras[0].checked).toBe(false);
+    expect(
+      screen.getByText(/Subcategorias únicas aceitam 1 lançamento por mês/i),
+    ).toBeInTheDocument();
 
     // PD-04: "Sim, já paguei" preserva Hoje e mostra "Vencimento previsto" + botão "Usar vencimento"
     const actionDateInput = document.getElementById("qe-action-date") as HTMLInputElement;

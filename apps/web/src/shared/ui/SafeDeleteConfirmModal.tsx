@@ -19,6 +19,7 @@ export interface SafeDeleteConfirmModalProps {
   itemSummary?: string;
   blockedReason?: string | null;
   cascadeNotice?: string | null;
+  warningAction?: SafeDeleteAlternative | null;
   alternatives?: SafeDeleteAlternative[];
   onClose: () => void;
   onConfirmDelete: () => Promise<void>;
@@ -31,6 +32,7 @@ export function SafeDeleteConfirmModal({
   itemSummary,
   blockedReason,
   cascadeNotice,
+  warningAction,
   alternatives = [],
   onClose,
   onConfirmDelete,
@@ -122,6 +124,18 @@ export function SafeDeleteConfirmModal({
             <Button variant="secondary" onClick={onClose}>
               Cancelar
             </Button>
+            {warningAction && (
+              <Button
+                variant={warningAction.variant ?? "subtle"}
+                iconLeft={warningAction.icon}
+                onClick={() => {
+                  onClose();
+                  void warningAction.onClick();
+                }}
+              >
+                {warningAction.label}
+              </Button>
+            )}
             <Button
               variant="danger"
               loading={submitting}

@@ -21,7 +21,17 @@ import {
   generateRecurrenceSlots,
   InstallmentSplitter,
 } from "@finance/money";
-import { and, asc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gte,
+  inArray,
+  lte,
+  ne,
+  notInArray,
+  sql,
+} from "drizzle-orm";
 import type { AuthorizationService } from "../../../shared/application/authorization.ts";
 import type {
   TenantTransaction,
@@ -36,9 +46,13 @@ import {
 } from "../../../shared/domain/errors.ts";
 import type { AuditService } from "../../audit/application/audit-service.ts";
 import { organizations } from "../../identity/infrastructure/schema.ts";
-import { computeEffectiveEntryStatus } from "../../ledger/domain/balance-calculator.ts";
+import {
+  computeEffectiveEntryStatus,
+  mapIgnoredFieldsFromRow,
+} from "../../ledger/domain/balance-calculator.ts";
 import { assertSubcategoryMonthlySlotsAvailableBatchInTx } from "../../ledger/application/subcategory-uniqueness.ts";
 import {
+  applySettledAccountsToEntryDtosInTx,
   type EntrySettledAccountsInfo,
   loadSettledAccountsByEntryIdsInTx,
 } from "../../ledger/infrastructure/entry-settlement-queries.ts";
@@ -133,8 +147,18 @@ function toEntryDto(
     subcategoryId: row.subcategoryId,
     costCenterId: row.costCenterId ?? null,
     expectedAccountId: row.expectedAccountId,
+    expectedPaymentMethodId: row.expectedPaymentMethodId ?? null,
     lastSettledAccountId: settledInfo?.lastSettledAccountId ?? null,
     settledAccountIds: settledInfo?.settledAccountIds ?? [],
+    lastSettledPaymentMethodId: settledInfo?.lastSettledPaymentMethodId ?? null,
+    activeSettlementCount: settledInfo?.activeSettlementCount ?? 0,
+    latestSettlementMovementId: settledInfo?.latestSettlementMovementId ?? null,
+    latestSettlementAmountMinor: settledInfo?.latestSettlementAmountMinor ??
+      null,
+    latestSettlementCurrencyCode: settledInfo?.latestSettlementCurrencyCode ??
+      null,
+    latestSettlementEntryCurrencyMinor:
+      settledInfo?.latestSettlementEntryCurrencyMinor ?? null,
     competenceDate: row.competenceDate,
     dueDate: row.dueDate,
     lastSettlementDate: row.lastSettlementDate,
@@ -153,6 +177,7 @@ function toEntryDto(
     createdByUserId: row.createdByUserId,
     cancelledAt: row.cancelledAt ? row.cancelledAt.toISOString() : null,
     cancellationReason: row.cancellationReason,
+    ...mapIgnoredFieldsFromRow(row),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -194,7 +219,7 @@ export class AnnualCycleService {
           and(
             eq(financialEntries.organizationId, tx.organizationId),
             eq(financialEntries.contextId, contextId),
-            ne(financialEntries.status, "CANCELLED"),
+            notInArray(financialEntries.status, ["CANCELLED", "IGNORED"]),
           ),
         );
 
@@ -1475,7 +1500,7 @@ export class AnnualCycleService {
           eq(financialEntries.contextId, cycle.contextId),
           gte(financialEntries.competenceDate, cycle.startDate),
           lte(financialEntries.competenceDate, cycle.endDate),
-          ne(financialEntries.status, "CANCELLED"),
+          notInArray(financialEntries.status, ["CANCELLED", "IGNORED"]),
         ),
       );
 
@@ -1585,8 +1610,13 @@ export class AnnualCycleService {
           tx,
           openObligations,
         );
-        return openObligations.map((o) =>
+        const baseDtos = openObligations.map((o) =>
           toEntryDto(o, today, settledMap.get(o.id))
+        );
+        return await applySettledAccountsToEntryDtosInTx(
+          tx,
+          baseDtos,
+          settledMap,
         );
       })();
 

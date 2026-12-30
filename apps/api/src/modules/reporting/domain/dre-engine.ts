@@ -78,7 +78,13 @@ export function computeEffectiveEntryDreAmount(
   >,
   mode: DreMode,
 ): { originalMinor: bigint; convertedMinor: bigint } | null {
-  if (!entry.dreEligible || entry.status === "CANCELLED") return null;
+  if (
+    !entry.dreEligible ||
+    entry.status === "CANCELLED" ||
+    entry.status === "IGNORED"
+  ) {
+    return null;
+  }
 
   if (mode === "SETTLED_ONLY") {
     if (

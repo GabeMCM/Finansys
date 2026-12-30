@@ -37,6 +37,10 @@ import { useAuth } from "@/app/providers/AuthProvider.tsx";
 import { useFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
 import { useTheme } from "@/app/providers/ThemeProvider.tsx";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
+import {
+  UI_SCALE_OPTIONS,
+  useOptionalUiScale,
+} from "@/app/providers/UiScaleProvider.tsx";
 import { AppLink, useRouter } from "@/app/router.tsx";
 import {
   humanizeUnknownError,
@@ -49,7 +53,7 @@ import {
   getContextColorVar,
 } from "@/shared/ui/Badge.tsx";
 import { UncoveredReserveBanner } from "@/shared/ui/UncoveredReserveBanner.tsx";
-import { closeAllHelpTips } from "@/shared/ui/HelpTip.tsx";
+import { closeAllHelpTips, HelpTip } from "@/shared/ui/HelpTip.tsx";
 import { UserGuideDrawer } from "@/shared/ui/UserGuideDrawer.tsx";
 import { QuickEntryDrawer } from "@/features/ledger/QuickEntryDrawer.tsx";
 import { FXConverterDrawer } from "@/features/fx/FXConverterWidget.tsx";
@@ -76,7 +80,23 @@ interface NavItem {
   visible?: boolean;
 }
 
-export function AppShell({ children }: { children: ReactNode }) {
+export type AppShellContentWidth = "reading" | "standard" | "wide";
+
+export interface AppShellProps {
+  children: ReactNode;
+  contentWidth?: AppShellContentWidth;
+}
+
+const CONTENT_WIDTH_CLASS: Record<AppShellContentWidth, string> = {
+  reading: "max-w-[var(--content-max-reading)]",
+  standard: "max-w-[var(--content-max-standard)]",
+  wide: "max-w-[var(--content-max-wide)]",
+};
+
+export function AppShell({
+  children,
+  contentWidth = "standard",
+}: AppShellProps) {
   const {
     user,
     activeOrganization,
@@ -99,6 +119,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     openFxConverter,
   } = useFinanceWorkspace();
   const { theme, toggleTheme } = useTheme();
+  const { preset: uiScalePreset, setPreset: setUiScalePreset } =
+    useOptionalUiScale();
   const { pushToast } = useToast();
   const { pathname, navigate } = useRouter();
 
@@ -312,11 +334,14 @@ export function AppShell({ children }: { children: ReactNode }) {
   ).length;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]">
+    <div
+      data-app-shell="true"
+      className="min-h-full lg:h-full lg:overflow-hidden flex flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]"
+    >
       {/* Topbar Contextual Fixa (56px no desktop, adaptável sem sobreposição no mobile) */}
       <header
         data-no-print="true"
-        className="sticky top-0 z-30 min-h-[var(--topbar-height)] sm:h-14 py-1.5 sm:py-0 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] flex flex-wrap sm:flex-nowrap items-center justify-between px-2.5 sm:px-3 lg:px-5 gap-x-2 sm:gap-x-3 gap-y-1.5"
+        className="sticky top-0 z-30 shrink-0 min-h-[var(--topbar-height)] sm:h-14 py-1.5 sm:py-0 bg-[var(--bg-surface)] border-b border-[var(--border-hairline)] flex flex-wrap sm:flex-nowrap items-center justify-between px-2.5 sm:px-3 lg:px-5 gap-x-2 sm:gap-x-3 gap-y-1.5"
         style={{
           boxShadow: `inset 0 -2px 0 0 ${contextHairlineColor}`,
         }}
@@ -370,7 +395,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <div
                 role="menu"
                 aria-label="Organizações disponíveis"
-                className="fixed inset-x-3 top-13 sm:inset-x-auto sm:top-auto sm:absolute sm:left-0 mt-1 sm:w-64 max-w-[calc(100vw-1.5rem)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] py-1.5 z-40"
+                className="fixed inset-x-3 top-13 sm:inset-x-auto sm:top-auto sm:absolute sm:left-0 mt-1 sm:w-64 max-w-[calc(100vw-1.5rem)] max-h-[var(--popover-max-h)] overflow-y-auto overscroll-contain bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] py-1.5 z-40"
               >
                 <div className="px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
                   Suas organizações
@@ -452,7 +477,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <div
                 role="menu"
                 aria-label="Perfis financeiros da organização"
-                className="absolute left-0 mt-1.5 w-full sm:w-76 max-w-[calc(100vw-1.5rem)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] py-1.5 z-40"
+                className="absolute left-0 mt-1.5 w-full sm:w-76 max-w-[calc(100vw-1.5rem)] max-h-[var(--popover-max-h)] overflow-y-auto overscroll-contain bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] py-1.5 z-40"
               >
                 <div className="px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
                   Perfis individuais
@@ -542,14 +567,14 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               <AlertTriangle className="w-4 h-4" aria-hidden="true" />
               {warnings.length > 0 && (
-                <span className="absolute top-0.5 right-0.5 min-w-[15px] h-[15px] px-1 rounded-[var(--radius-xs)] bg-[var(--semantic-warning-accent)] text-white text-[9px] font-semibold tabular-nums flex items-center justify-center pointer-events-none">
+                <span className="absolute top-0.5 right-0.5 min-w-[16px] h-[16px] px-1 rounded-[var(--radius-xs)] bg-[var(--semantic-warning-accent)] text-white text-[10px] leading-none font-semibold tabular-nums flex items-center justify-center pointer-events-none">
                   {warnings.length}
                 </span>
               )}
             </button>
 
             {alertsPopoverOpen && (
-              <div className="fixed inset-x-3 top-13 sm:inset-x-auto sm:top-auto sm:absolute sm:right-0 mt-1 sm:w-80 max-w-[calc(100vw-1.5rem)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] p-3 z-40">
+              <div className="fixed inset-x-3 top-13 sm:inset-x-auto sm:top-auto sm:absolute sm:right-0 mt-1 sm:w-80 max-w-[calc(100vw-1.5rem)] max-h-[var(--popover-max-h)] overflow-y-auto overscroll-contain bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] p-3 z-40">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-[12px] font-semibold text-[var(--text-primary)]">
                     Alertas Financeiros
@@ -659,7 +684,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             {userMenuOpen && (
               <div
                 role="menu"
-                className="absolute right-0 mt-1.5 w-56 max-w-[calc(100vw-1.5rem)] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] py-1.5 z-40"
+                className="absolute right-0 mt-1.5 w-56 lg:w-[276px] max-w-[calc(100vw-1.5rem)] max-h-[var(--popover-max-h)] overflow-y-auto overscroll-contain bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] py-1.5 z-40"
               >
                 <div className="px-3 py-1.5 border-b border-[var(--border-hairline)]">
                   <div className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
@@ -668,6 +693,54 @@ export function AppShell({ children }: { children: ReactNode }) {
                   <div className="text-[11px] text-[var(--text-secondary)] truncate">
                     {user?.email}
                   </div>
+                </div>
+                <div className="hidden lg:block border-b border-[var(--border-hairline)] px-3 py-2 my-1">
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <span className="text-[12px] font-medium text-[var(--text-primary)]">
+                      Tamanho da tela
+                    </span>
+                    <HelpTip topicId="profile.displayScale" />
+                  </div>
+                  <div
+                    role="radiogroup"
+                    aria-label="Tamanho da tela"
+                    className="grid grid-cols-[1fr_1.18fr_0.92fr] p-0.5 gap-0.5 rounded-[var(--radius-sm)] border border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)]"
+                  >
+                    {UI_SCALE_OPTIONS.map((option) => {
+                      const selected = uiScalePreset === option.value;
+                      return (
+                        <button
+                          key={option.value}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          title={option.description}
+                          onClick={() => setUiScalePreset(option.value)}
+                          className={`px-1 py-1 rounded-[4px] border flex flex-col items-center justify-center transition-colors cursor-pointer ${
+                            selected
+                              ? "bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold border-[var(--border-strong)] shadow-[0_1px_2px_rgba(20,23,26,0.06)]"
+                              : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-active)]/50"
+                          }`}
+                        >
+                          <span className="text-[11px] leading-4 font-medium whitespace-nowrap">
+                            {option.shortLabel}
+                          </span>
+                          <span
+                            className={`text-[10px] leading-3 tabular-nums ${
+                              selected
+                                ? "text-[var(--accent-link)] font-semibold"
+                                : "text-[var(--text-muted)]"
+                            }`}
+                          >
+                            {option.percentLabel}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="mt-1.5 text-[11px] leading-[15px] text-[var(--text-muted)]">
+                    Vale neste navegador em telas de computador.
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -717,11 +790,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         <aside
           data-no-print="true"
           aria-label="Navegação lateral"
-          className={`hidden lg:flex flex-col shrink-0 bg-[var(--bg-surface)] border-r border-[var(--border-hairline)] transition-[width] duration-150 ${
+          className={`hidden lg:flex flex-col shrink-0 min-h-0 bg-[var(--bg-surface)] border-r border-[var(--border-hairline)] transition-[width] duration-150 ${
             sidebarCollapsed ? "w-16" : "w-60"
           }`}
         >
-          <div className="flex-1 py-3 px-2.5 space-y-5 overflow-y-auto">
+          <div className="flex-1 min-h-0 py-3 px-2.5 space-y-5 overflow-y-auto overscroll-contain">
             <div>
               {!sidebarCollapsed && (
                 <div className="px-2.5 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
@@ -869,7 +942,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </div>
           </div>
 
-          <div className="p-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between">
+          <div className="p-2.5 border-t border-[var(--border-hairline)] flex items-center justify-between shrink-0">
             {!sidebarCollapsed && (
               <span className="text-[11px] text-[var(--text-muted)] pl-1">
                 Atalho: N (Lançar)
@@ -906,20 +979,20 @@ export function AppShell({ children }: { children: ReactNode }) {
               aria-label="Menu principal"
               className="relative z-10 w-72 max-w-[85vw] bg-[var(--bg-surface)] h-full border-r border-[var(--border-hairline)] flex flex-col"
             >
-              <div className="px-4 py-3.5 border-b border-[var(--border-hairline)] flex items-center justify-between">
-                <span className="font-semibold text-[14px]">
+              <div className="px-4 py-3.5 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0">
+                <span className="font-semibold text-[14px] min-w-0 truncate">
                   {activeOrganization?.name}
                 </span>
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(false)}
                   aria-label="Fechar menu"
-                  className="p-1.5 rounded text-[var(--text-secondary)] cursor-pointer"
+                  className="p-1.5 rounded text-[var(--text-secondary)] cursor-pointer shrink-0"
                 >
                   <X className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
-              <div className="flex-1 overflow-y-auto p-3 space-y-5">
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 space-y-5">
                 <div>
                   <div className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-[0.04em] text-[var(--text-muted)]">
                     Operacional
@@ -1041,8 +1114,13 @@ export function AppShell({ children }: { children: ReactNode }) {
         )}
 
         {/* Conteúdo Principal */}
-        <main className="flex-1 min-w-0 pb-20 lg:pb-8">
-          <div className="max-w-[1360px] mx-auto px-3.5 sm:px-6 py-4 sm:py-5 space-y-4">
+        <main
+          data-app-main="true"
+          className="flex-1 min-w-0 min-h-0 lg:overflow-y-auto pb-20 lg:pb-8"
+        >
+          <div
+            className={`${CONTENT_WIDTH_CLASS[contentWidth]} mx-auto px-3.5 sm:px-6 py-4 sm:py-5 space-y-4`}
+          >
             <UncoveredReserveBanner
               warnings={warnings}
               contexts={contexts}

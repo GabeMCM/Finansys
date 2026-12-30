@@ -105,6 +105,9 @@ import type {
   ExportPdfSnapshotRequest,
   FirstAccessChallengeResponse,
   FirstAccessCompleteResponse,
+  IgnoredEntriesSummaryDto,
+  IgnoredEntriesSummaryQuery,
+  IgnoreEntryRequest,
   ImmediateSettlementInput,
   IndexedExpenseDivergenceDto,
   IssueMemberResetLinkResponse,
@@ -117,6 +120,7 @@ import type {
   ProjectedCashFlowQuery,
   RealizedCashFlowDto,
   RealizedCashFlowQuery,
+  RestoreEntryRequest,
   ExchangeRateQuery,
   FinancialAccountDto,
   FinancialCommitmentDto,
@@ -589,6 +593,7 @@ export type ListEntriesExtendedQuery = Omit<
   status?: string;
   subcategoryId?: string;
   paymentMethodId?: string;
+  includeIgnored?: boolean;
 };
 
 export type ClassificationPrefillState =
@@ -1093,7 +1098,11 @@ export const ledgerApi = {
       },
     ),
 
-  reverseEntry: (entryId: string, payload: ReverseEntryRequest) =>
+  reverseEntry: (
+    entryId: string,
+    payload: ReverseEntryRequest,
+    idempotencyKey?: string,
+  ) =>
     apiRequest<{
       entry: FinancialEntryDto;
       reversalMovement: LedgerMovementDto;
@@ -1102,6 +1111,7 @@ export const ledgerApi = {
       {
         method: "POST",
         body: payload,
+        idempotencyKey: idempotencyKey ?? generateIdempotencyKey(),
       },
     ),
 
@@ -1112,6 +1122,43 @@ export const ledgerApi = {
         method: "POST",
         body: payload,
       },
+    ),
+
+  ignoreEntry: (
+    entryId: string,
+    payload: IgnoreEntryRequest = {},
+    idempotencyKey?: string,
+  ) =>
+    apiRequest<FinancialEntryViewDto>(
+      `/entries/${encodeURIComponent(entryId)}/ignore`,
+      {
+        method: "POST",
+        body: payload,
+        idempotencyKey: idempotencyKey ?? generateIdempotencyKey(),
+      },
+    ),
+
+  restoreEntry: (
+    entryId: string,
+    payload: RestoreEntryRequest = {},
+    idempotencyKey?: string,
+  ) =>
+    apiRequest<FinancialEntryViewDto>(
+      `/entries/${encodeURIComponent(entryId)}/restore`,
+      {
+        method: "POST",
+        body: payload,
+        idempotencyKey: idempotencyKey ?? generateIdempotencyKey(),
+      },
+    ),
+
+  getIgnoredSummary: (
+    contextId: string,
+    query?: Partial<IgnoredEntriesSummaryQuery>,
+  ) =>
+    apiRequest<IgnoredEntriesSummaryDto>(
+      `/contexts/${encodeURIComponent(contextId)}/entries/ignored-summary`,
+      { query },
     ),
 
   listAttachments: (entryId: string) =>

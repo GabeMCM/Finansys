@@ -1151,7 +1151,7 @@ export function CommitmentsPage() {
                   <div
                     key={inst.id}
                     className={`px-3.5 py-2.5 flex items-center justify-between gap-2 text-[12px] ${
-                      inst.status === "CANCELLED"
+                      inst.status === "CANCELLED" || inst.status === "IGNORED"
                         ? "bg-[var(--bg-surface-subtle)]/40 opacity-65"
                         : "bg-[var(--bg-surface)]"
                     }`}

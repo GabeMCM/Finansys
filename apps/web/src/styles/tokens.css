@@ -81,7 +81,25 @@
   --shadow-popover: 0 2px 6px rgba(20, 23, 26, 0.06), 0 0 0 1px var(--border-hairline);
   --shadow-drawer: -8px 0 24px rgba(20, 23, 26, 0.10);
   --shadow-modal: 0 12px 32px rgba(20, 23, 26, 0.14);
+  --shadow-sticky-bar: 0 -4px 12px rgba(20, 23, 26, 0.06);
   --overlay-backdrop: rgba(20, 23, 26, 0.28);
+
+  /* Layout Dimensions & Scale Defaults (TASK-016) */
+  --topbar-height: 56px;
+  --ui-scale: 1;
+  --popover-max-h: calc(100dvh - 5rem);
+  --content-max-reading: 820px;
+  --content-max-standard: 1440px;
+  --content-max-wide: 1840px;
+
+  /* Z-Index Layer Scale (TASK-016) */
+  --z-sticky-bar: 20;
+  --z-nav: 30;
+  --z-popover: 40;
+  --z-overlay: 50;
+  --z-inline-overlay: 60;
+  --z-helptip: 70;
+  --z-toast: 80;
 
   /* Radii */
   --radius-xs: 3px;
@@ -173,5 +191,6 @@
   --shadow-popover: 0 4px 14px rgba(0, 0, 0, 0.36), 0 0 0 1px var(--border-hairline);
   --shadow-drawer: -8px 0 28px rgba(0, 0, 0, 0.45);
   --shadow-modal: 0 16px 40px rgba(0, 0, 0, 0.55);
+  --shadow-sticky-bar: 0 -4px 16px rgba(0, 0, 0, 0.34);
   --overlay-backdrop: rgba(0, 0, 0, 0.52);
 }

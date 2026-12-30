@@ -41,3 +41,72 @@ export function planOccurrencesForRange(params: {
     initialStatus: slot.dueDate.isOnOrBefore(windowEnd) ? "PENDING" : "PLANNED",
   }));
 }
+
+export function isSubMonthlyRecurrenceFrequency(
+  frequency: string,
+  customIntervalUnit?: string | null,
+  customIntervalValue?: number | null,
+): boolean {
+  if (
+    frequency === "DAILY" ||
+    frequency === "WEEKLY" ||
+    frequency === "BIWEEKLY_14D" ||
+    frequency === "SEMI_MONTHLY"
+  ) {
+    return true;
+  }
+  if (frequency === "CUSTOM") {
+    const unit = customIntervalUnit ?? "MONTH";
+    const val = customIntervalValue ?? 1;
+    if (unit === "DAY" && val < 28) return true;
+    if (unit === "WEEK" && val < 4) return true;
+  }
+  return false;
+}
+
+export interface IgnoredOccurrenceRef {
+  readonly occurrenceKey: string | null;
+  readonly competenceDate: string; // YYYY-MM-DD
+  readonly dueDate: string; // YYYY-MM-DD
+}
+
+/**
+ * Prevents recreating an IGNORED recurrence occurrence after calendar/day edits (RF-004, ADR-048).
+ */
+export function shouldSkipSlotDueToIgnoredOccurrence(params: {
+  frequency: string;
+  customIntervalUnit?: string | null;
+  customIntervalValue?: number | null;
+  slot: { occurrenceKey: string; competenceDate: string; dueDate: string };
+  ignoredOccurrences: readonly IgnoredOccurrenceRef[];
+}): boolean {
+  if (params.ignoredOccurrences.length === 0) return false;
+
+  const slotYm = params.slot.competenceDate.slice(0, 7);
+  const isSubMonthly = isSubMonthlyRecurrenceFrequency(
+    params.frequency,
+    params.customIntervalUnit,
+    params.customIntervalValue,
+  );
+  const slotFirstHalf = Number(params.slot.dueDate.slice(8, 10)) <= 15;
+
+  for (const occ of params.ignoredOccurrences) {
+    if (occ.occurrenceKey && occ.occurrenceKey === params.slot.occurrenceKey) {
+      return true;
+    }
+
+    const occYm = occ.competenceDate.slice(0, 7);
+    if (!isSubMonthly && occYm === slotYm) {
+      return true;
+    }
+
+    if (params.frequency === "SEMI_MONTHLY" && occYm === slotYm) {
+      const occFirstHalf = Number(occ.dueDate.slice(8, 10)) <= 15;
+      if (occFirstHalf === slotFirstHalf) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}

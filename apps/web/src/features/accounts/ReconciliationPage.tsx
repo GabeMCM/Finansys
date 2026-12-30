@@ -247,8 +247,9 @@ export function ReconciliationPage({ accountId }: { accountId: string }) {
         </div>
       </div>
 
-      {/* Layout Split-Check */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+      {/* Layout Split-Check + Barra de Confirmação Aderente */}
+      <div className="space-y-4">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
         {/* Coluna 1: Realidade Calculada pelo Sistema */}
         <section className="bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] p-5 space-y-4">
           <div className="flex items-center justify-between gap-2">
@@ -353,7 +354,11 @@ export function ReconciliationPage({ accountId }: { accountId: string }) {
               </span>
             </div>
           ) : (
-            <form onSubmit={(e) => void handleConfirm(e)} className="space-y-4">
+            <form
+              id="reconciliation-form"
+              onSubmit={(e) => void handleConfirm(e)}
+              className="space-y-4"
+            >
               <CurrencyInput
                 id="rec-reported"
                 label="Saldo real constatado no extrato bancário"
@@ -528,22 +533,56 @@ export function ReconciliationPage({ accountId }: { accountId: string }) {
                   {errorMsg}
                 </div>
               )}
-
-              <Button
-                type="submit"
-                variant="primary"
-                size="lg"
-                loading={confirming}
-                disabled={reportedBalanceMinor === null}
-                className="w-full"
-              >
-                {hasDivergence
-                  ? "Confirmar conferência e gerar ajuste"
-                  : "Registrar conferência de saldo"}
-              </Button>
             </form>
           )}
         </section>
+      </div>
+
+        {canReconcile && (
+          <div
+            data-sticky-action-bar="true"
+            data-no-print="true"
+            className="sticky bottom-14 lg:bottom-0 z-[20] bg-[var(--bg-surface)] border border-[var(--border-hairline)] border-t border-t-[var(--border-strong)] rounded-[var(--radius-md)] shadow-[var(--shadow-sticky-bar)] px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3"
+          >
+            {reportedBalanceMinor === null ? (
+              <span className="text-[12px] text-[var(--text-muted)]">
+                Informe o saldo do extrato bancário para liberar a confirmação
+              </span>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-secondary)]">
+                <span>Prévia:</span>
+                <strong className="tabular-nums text-[var(--text-primary)]">
+                  {formatMinor(calculatedMinor, account.currencyCode)} →{" "}
+                  {formatMinor(reportedBalanceMinor, account.currencyCode)}
+                </strong>
+                {hasDivergence ? (
+                  <ToneBadge tone="warning">
+                    Ajuste{" "}
+                    {formatMinor(divergenceMinor, account.currencyCode, {
+                      signed: true,
+                    })}
+                  </ToneBadge>
+                ) : (
+                  <ToneBadge tone="income">Sem divergência</ToneBadge>
+                )}
+              </div>
+            )}
+
+            <Button
+              type="submit"
+              form="reconciliation-form"
+              variant="primary"
+              size="md"
+              loading={confirming}
+              disabled={reportedBalanceMinor === null}
+              className="ml-auto max-sm:whitespace-normal max-sm:text-center max-sm:h-auto max-sm:min-h-9 max-sm:py-1.5 max-w-full"
+            >
+              {hasDivergence
+                ? "Confirmar conferência e gerar ajuste"
+                : "Registrar conferência de saldo"}
+            </Button>
+          </div>
+        )}
       </div>
 
       {/* Histórico de Conferências */}

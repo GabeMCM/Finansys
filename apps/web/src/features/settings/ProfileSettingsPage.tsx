@@ -7,6 +7,10 @@ import type {
 import { useAuth } from "@/app/providers/AuthProvider.tsx";
 import { useTheme } from "@/app/providers/ThemeProvider.tsx";
 import { useToast } from "@/app/providers/ToastProvider.tsx";
+import {
+  UI_SCALE_OPTIONS,
+  useOptionalUiScale,
+} from "@/app/providers/UiScaleProvider.tsx";
 import { authApi, orgApi } from "@/shared/api/services.ts";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import { formatDateTimeBR } from "@/shared/money/moneyFormatters.ts";
@@ -24,6 +28,8 @@ export function ProfileSettingsPage() {
     refreshProfile,
   } = useAuth();
   const { theme, setTheme } = useTheme();
+  const { preset: uiScalePreset, setPreset: setUiScalePreset } =
+    useOptionalUiScale();
   const { pushToast } = useToast();
 
   const [orgName, setOrgName] = useState(activeOrganization?.name ?? "");
@@ -200,6 +206,62 @@ export function ProfileSettingsPage() {
             >
               Escuro
             </button>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-start justify-between gap-3 pt-2 border-t border-[var(--border-hairline)]">
+          <div className="min-w-0 flex-1 space-y-0.5">
+            <div className="flex items-center gap-1.5">
+              <span className="text-[13px] font-medium text-[var(--text-primary)]">
+                Tamanho da tela no computador
+              </span>
+              <HelpTip topicId="profile.displayScale" />
+            </div>
+            <p className="text-[12px] text-[var(--text-secondary)]">
+              Ajusta a proporção geral dos elementos apenas em telas de computador para mostrar mais informações de uma vez. Em celulares e na impressão, o tamanho original é sempre mantido.
+            </p>
+            <p className="hidden lg:block text-[11px] text-[var(--text-muted)] pt-0.5">
+              {UI_SCALE_OPTIONS.find((opt) => opt.value === uiScalePreset)
+                ?.description}
+            </p>
+            <p className="lg:hidden text-[11px] text-[var(--text-muted)] pt-0.5">
+              Disponível em computadores. Em celulares e tablets, a tela permanece no tamanho padrão para facilitar a leitura e o toque.
+            </p>
+          </div>
+          <div
+            role="radiogroup"
+            aria-label="Tamanho da tela no computador"
+            className="hidden lg:inline-grid grid-cols-[auto_auto_auto] rounded-[var(--radius-sm)] border border-[var(--border-hairline)] p-0.5 gap-0.5 bg-[var(--bg-surface-subtle)] shrink-0"
+          >
+            {UI_SCALE_OPTIONS.map((option) => {
+              const selected = uiScalePreset === option.value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  title={option.description}
+                  onClick={() => setUiScalePreset(option.value)}
+                  className={`px-3 py-1.5 text-[12px] font-medium rounded-[4px] border flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
+                    selected
+                      ? "bg-[var(--bg-surface)] text-[var(--text-primary)] font-semibold border-[var(--border-strong)] shadow-[0_1px_2px_rgba(20,23,26,0.06)]"
+                      : "border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-active)]/50"
+                  }`}
+                >
+                  <span>{option.shortLabel}</span>
+                  <span
+                    className={`text-[11px] tabular-nums ${
+                      selected
+                        ? "text-[var(--accent-link)] font-semibold"
+                        : "text-[var(--text-muted)]"
+                    }`}
+                  >
+                    {option.percentLabel}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
 

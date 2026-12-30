@@ -82,10 +82,11 @@ export type HelpTopicId =
   | "entry.transferCustomRate"
   | "entry.attachment"
   | "entry.closedCycleOverrideReason"
-  // A2 - EntryActionModals (4)
+  // A2 - EntryActionModals (5)
   | "entryAction.settlementMode"
   | "entryAction.account"
   | "entryAction.settlementDate"
+  | "entryAction.reverseDestination"
   | "entryAction.auditReason"
   // A3 - Contas & Conferência de Saldo (6)
   | "account.type"
@@ -154,11 +155,12 @@ export type HelpTopicId =
   | "team.loginEmail"
   | "team.roleAndContextPermissions"
   | "team.singleUseLink"
-  // B6 - Perfil e Segurança (4)
+  // B6 - Perfil e Segurança (5)
   | "profile.timezone"
   | "profile.committedHorizon"
   | "profile.singleKeyShortcuts"
   | "profile.recoveryCodes"
+  | "profile.displayScale"
   // B7 - Moedas e Cotações (2)
   | "currency.pairAndDate"
   | "currency.customRate"
@@ -175,7 +177,9 @@ export type HelpTopicId =
   | "entry.matchPendingOrExtra"
   // B10 - Auto-preenchimento Guiado & Unicidade Mensal por Subcategoria (TASK-014 - 2)
   | "entry.subcategoryMonthlyUniqueness"
-  | "entry.autofillAndDateRule";
+  | "entry.autofillAndDateRule"
+  // B11 - Ignorar e Restaurar Previsões que Não Ocorreram (TASK-017 - 1)
+  | "entry.ignoreForecast";
 
 export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
   // =========================================================================
@@ -414,15 +418,25 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     impact:
       "Determina o dia exato no extrato da conta e nas Entradas e Saídas Bancárias.",
   },
+  "entryAction.reverseDestination": {
+    id: "entryAction.reverseDestination",
+    section: "entries",
+    screen: "Desfazer pagamento ou recebimento",
+    title: "O que fazer com o lançamento ao desfazer",
+    whatIs:
+      "Escolha entre estornar e cancelar (quando o lançamento foi desfeito em definitivo e não deve continuar no Previsto do mês) ou estornar e manter em aberto (quando você vai pagar ou receber de novo depois, por exemplo na conta certa).",
+    impact:
+      "Em ambos os casos o dinheiro é devolvido ou retirado da conta bancária mantendo todo o histórico no extrato. Ao cancelar, o lançamento sai do Previsto e das pendências do mês e libera a subcategoria; quando ainda restam outros pagamentos ativos, apenas manter em aberto fica disponível.",
+  },
   "entryAction.auditReason": {
     id: "entryAction.auditReason",
     section: "entries",
-    screen: "Desfazer pagamento (Estorno) e Cancelamento",
-    title: "Justificativa auditável",
+    screen: "Desfazer pagamento ou recebimento e Cancelamento",
+    title: "Motivo para desfazer ou cancelar",
     whatIs:
-      "Explicação obrigatória do motivo de desfazer o pagamento (estorno) ou cancelar o lançamento.",
+      "Explicação curta e obrigatória do porquê você está desfazendo o pagamento/recebimento ou cancelando o lançamento.",
     impact:
-      "Como registros bancários reais nunca são apagados silenciosamente, cria um estorno inverso rastreável no extrato e na auditoria.",
+      "Como registros bancários reais nunca são apagados silenciosamente, o motivo fica salvo junto ao estorno no extrato e no histórico para conferência futura.",
   },
 
   // =========================================================================
@@ -1076,6 +1090,16 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     impact:
       "Cada código só pode ser usado uma vez; ao gerar um novo lote, códigos antigos não utilizados são invalidados imediatamente.",
   },
+  "profile.displayScale": {
+    id: "profile.displayScale",
+    section: "governance",
+    screen: "Menu do usuário / Preferências",
+    title: "Tamanho da tela",
+    whatIs:
+      "Ajusta a proporção geral dos textos, campos e tabelas no computador para mostrar mais informações de uma vez ou priorizar letras maiores.",
+    impact:
+      "Vale apenas neste navegador e somente em telas de computador. Em celulares e tablets, a tela permanece no tamanho padrão para facilitar a leitura e o toque. Relatórios impressos ou em PDF sempre saem em tamanho real.",
+  },
 
   // =========================================================================
   // B7. Moedas e Cotações (CurrenciesPage)
@@ -1190,9 +1214,9 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
     screen: "Lançamento Rápido",
     title: "Dar baixa em previsão vs. Lançamento extra não previsto",
     whatIs:
-      "Quando já existe uma conta ou recorrência prevista em aberto no mês, dar baixa quita ou abate essa previsão. Já em categorias Gerais ou em subcategorias que permitem vários lançamentos no mês, você pode criar um novo lançamento complementar ou marcar 'Lançamento extra não previsto'.",
+      "Disponível diretamente em Sim, já paguei / Sim, já recebi (sem precisar abrir Mais opções). Quando já existe uma previsão em aberto no mês, você pode dar baixa nela ou registrar um lançamento à parte. Em subcategorias que aceitam apenas 1 lançamento por mês, a opção extra fica desabilitada para evitar duplicidade.",
     impact:
-      "Dar baixa mantém o Previsto original intacto. Um lançamento complementar normal soma tanto em Previsto quanto em Pago/Realizado; já ao marcar 'Lançamento extra não previsto', o gasto ou ganho entra com Previsto zerado e soma apenas em Pago / Realizado.",
+      "Dar baixa mantém o Previsto original intacto. Um lançamento complementar comum soma tanto em Previsto quanto em Realizado; já ao marcar Lançamento extra não previsto (ex.: lanche fora do orçamento ou reembolso inesperado), o Previsto fica R$ 0,00 e o valor soma apenas no Realizado e no saldo da conta.",
   },
   "entry.subcategoryMonthlyUniqueness": {
     id: "entry.subcategoryMonthlyUniqueness",
@@ -1213,6 +1237,16 @@ export const HELP_CATALOG: Record<HelpTopicId, HelpEntry> = {
       "Ao escolher uma categoria ou subcategoria com previsão aberta, recorrência ativa ou histórico anterior, conta bancária, forma de pagamento e centro de custo são sugeridos na hora (e também o valor em contas únicas ou baixas). Em 'Sim, já paguei', a data fica em Hoje com botão rápido para usar o vencimento.",
     impact:
       "Em subcategorias com vários lançamentos no mês, quando você cria um novo lançamento complementar sem dar baixa em uma previsão, o campo Valor fica limpo para evitar repetir o valor da compra anterior. Qualquer ajuste manual feito no valor é preservado.",
+  },
+  "entry.ignoreForecast": {
+    id: "entry.ignoreForecast",
+    section: "entries",
+    screen: "Painel do Perfil, Lançamentos & Recorrências",
+    title: "Ignorar previsão que não ocorreu",
+    whatIs:
+      "Marca uma previsão de despesa ou receita sem pagamento/recebimento como não ocorrida neste mês, sem apagá-la do histórico e sem exigir justificativa obrigatória.",
+    impact:
+      "A previsão sai das pendências, do Saldo Comprometido, dos alertas e do Previsto do mês (liberando também a subcategoria no mês). Em recorrências, ignora apenas aquele mês sem cancelar os próximos. Você pode restaurar quando quiser.",
   },
 };
 

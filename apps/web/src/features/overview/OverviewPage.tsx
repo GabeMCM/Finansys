@@ -1,9 +1,11 @@
+import { useRestoreEntry } from "@/features/ledger/useRestoreEntry.tsx";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeftRight,
   ChevronLeft,
   ChevronRight,
   CreditCard,
+  EyeOff,
   Landmark,
   Percent,
   Plus,
@@ -16,6 +18,7 @@ import type {
   FinancialAccountDto,
   FinancialEntryDto,
   FinancialWarning,
+  IgnoredEntriesSummaryDto,
   IndexedExpenseDivergenceDto,
   PlannedVsActualRowDto,
 } from "@finance/contracts";
@@ -50,7 +53,11 @@ import {
 import { Button } from "@/shared/ui/Button.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
 import { FourBalanceStrip } from "@/shared/ui/FourBalanceStrip.tsx";
-import { SettleEntryModal } from "@/features/ledger/EntryActionModals.tsx";
+import {
+  IgnoreEntryModal,
+  isEntryIgnorable,
+  SettleEntryModal,
+} from "@/features/ledger/EntryActionModals.tsx";
 import { IndexedDivergenceBanner } from "@/features/planning/IndexedDivergenceBanner.tsx";
 import {
   formatInvoiceMonthLabel,
@@ -73,6 +80,7 @@ export function OverviewPage() {
     syncReserveWarnings,
   } = useFinanceWorkspace();
   const { pushToast } = useToast();
+  const { restoreEntry, restoreDialog } = useRestoreEntry();
   const { navigate } = useRouter();
 
   const nowParts = useMemo(() => {
@@ -108,6 +116,12 @@ export function OverviewPage() {
     null,
   );
   const [settleUseReserve, setSettleUseReserve] = useState(false);
+  const [ignoreTarget, setIgnoreTarget] = useState<FinancialEntryDto | null>(
+    null,
+  );
+  const [ignoredSummary, setIgnoredSummary] = useState<IgnoredEntriesSummaryDto>(
+    { totalCount: 0, byCurrency: [] },
+  );
   const [showAllPending, setShowAllPending] = useState(false);
 
   useEffect(() => {
@@ -126,6 +140,7 @@ export function OverviewPage() {
         balancesRes,
         cardsRes,
         divergencesRes,
+        ignoredSummaryRes,
       ] = await Promise.all([
         fetchAllEntriesPages(activeContext.id, {
           dateField: "due",
@@ -155,6 +170,16 @@ export function OverviewPage() {
         indexedExpensesApi
           .listDivergences(activeContext.id, { status: "OPEN" })
           .catch(() => ({ data: [] as IndexedExpenseDivergenceDto[] })),
+        ledgerApi
+          .getIgnoredSummary(activeContext.id, {
+            from: bounds.from,
+            to: bounds.to,
+            dateField: "competence",
+            dreEligibleOnly: true,
+          })
+          .catch(() => ({
+            data: { totalCount: 0, byCurrency: [] } as IgnoredEntriesSummaryDto,
+          })),
       ]);
 
       const mergedById = new Map<string, FinancialEntryDto>();
@@ -180,6 +205,12 @@ export function OverviewPage() {
       });
       setPendingEntries(openEntries);
       setPlannedVsActual(pvaRes.data);
+      setIgnoredSummary(
+        ignoredSummaryRes?.data &&
+          typeof ignoredSummaryRes.data.totalCount === "number"
+          ? ignoredSummaryRes.data
+          : { totalCount: 0, byCurrency: [] },
+      );
       setCards(Array.isArray(cardsRes.data) ? cardsRes.data : []);
       setOpenDivergences(
         Array.isArray(divergencesRes.data)
@@ -332,6 +363,9 @@ export function OverviewPage() {
     : false;
   const canSettle = activeContext
     ? hasPermission(activeContext.id, "entry:settle")
+    : false;
+  const canIgnore = activeContext
+    ? hasPermission(activeContext.id, "entry:ignore")
     : false;
   const canTransfer = activeContext
     ? hasPermission(activeContext.id, "transfer:create")
@@ -688,9 +722,24 @@ export function OverviewPage() {
                             )}
                           </div>
 
-                          {canSettle && (
-                            <div className="flex items-center gap-1.5">
-                              {canManageReserves &&
+                          {(canIgnore && isEntryIgnorable(entry)) || canSettle ? (
+                            <div className="flex flex-wrap items-center justify-end gap-1.5">
+                              {canIgnore && isEntryIgnorable(entry) && (
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-label={`Ignorar previsão ${displayHeader.title}`}
+                                  title="Marcar como não ocorreu neste mês"
+                                  iconLeft={
+                                    <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
+                                  }
+                                  onClick={() => setIgnoreTarget(entry)}
+                                >
+                                  Ignorar
+                                </Button>
+                              )}
+                              {canSettle &&
+                                canManageReserves &&
                                 entry.entryKind === "EXPENSE" &&
                                 (balancesSummary?.reservedBalanceMinor ?? 0) >
                                   0 && (
@@ -705,18 +754,20 @@ export function OverviewPage() {
                                   Pagar com reserva
                                 </Button>
                               )}
-                              <Button
-                                variant="subtle"
-                                size="sm"
-                                onClick={() => {
-                                  setSettleUseReserve(false);
-                                  setSettleTarget(entry);
-                                }}
-                              >
-                                {entry.entryKind === "INCOME" ? "Receber" : "Pagar"}
-                              </Button>
+                              {canSettle && (
+                                <Button
+                                  variant="subtle"
+                                  size="sm"
+                                  onClick={() => {
+                                    setSettleUseReserve(false);
+                                    setSettleTarget(entry);
+                                  }}
+                                >
+                                  {entry.entryKind === "INCOME" ? "Receber" : "Pagar"}
+                                </Button>
+                              )}
                             </div>
-                          )}
+                          ) : null}
                         </div>
                       </div>
                     );
@@ -927,6 +978,48 @@ export function OverviewPage() {
                     })}
                   </tbody>
                 </table>
+              </div>
+            )}
+            {ignoredSummary.totalCount > 0 && (
+              <div className="px-4 py-2.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)]/50 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--text-secondary)]">
+                <span className="inline-flex items-center gap-1.5 flex-wrap">
+                  <EyeOff
+                    className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {ignoredSummary.totalCount === 1
+                      ? "1 previsão ignorada neste mês"
+                      : `${ignoredSummary.totalCount} previsões ignoradas neste mês`}
+                    {ignoredSummary.byCurrency.length > 0 && (
+                      <>
+                        {" "}
+                        (total{" "}
+                        <span className="tabular-nums font-medium text-[var(--text-primary)]">
+                          {ignoredSummary.byCurrency
+                            .map((item) =>
+                              formatMinor(
+                                item.totalPlannedMinor,
+                                item.currencyCode,
+                              )
+                            )
+                            .join(" · ")}
+                        </span>
+                        )
+                      </>
+                    )}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate(
+                      `/ledger?status=IGNORED&from=${encodeURIComponent(bounds.from)}&to=${encodeURIComponent(bounds.to)}&dateField=competence`,
+                    )}
+                  className="text-[12px] font-medium text-[var(--accent-link)] hover:underline cursor-pointer"
+                >
+                  Ver ignoradas
+                </button>
               </div>
             )}
           </section>
@@ -1144,6 +1237,41 @@ export function OverviewPage() {
         }}
       />
 
+      <IgnoreEntryModal
+        entry={ignoreTarget}
+        onClose={() => setIgnoreTarget(null)}
+        onSuccess={(updated) => {
+          void refreshWorkspace();
+          notifyDataChanged();
+          pushToast({
+            tone: "info",
+            message: "Previsão ignorada (não ocorreu).",
+            durationMs: 7000,
+            action: {
+              label: "Desfazer",
+              onClick: () => {
+                void restoreEntry(updated.id)
+                  .then((restored) => {
+                    if (!restored) return;
+                    pushToast({
+                      tone: "success",
+                      message: "Previsão restaurada com sucesso.",
+                    });
+                    void refreshWorkspace();
+                    notifyDataChanged();
+                  })
+                  .catch((err) => {
+                    pushToast({
+                      tone: "error",
+                      message: humanizeUnknownError(err).message,
+                    });
+                  });
+              },
+            },
+          });
+        }}
+      />
+
       <PayInvoiceDrawer
         open={Boolean(payInvoiceTarget)}
         onClose={() => setPayInvoiceTarget(null)}
@@ -1156,6 +1284,7 @@ export function OverviewPage() {
           notifyDataChanged();
         }}
       />
+      {restoreDialog}
     </div>
   );
 }

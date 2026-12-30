@@ -1,8 +1,21 @@
 import { CivilDate, CurrencyRegistry, daysInMonth } from "@finance/money";
-import { and, asc, eq, gte, inArray, lte, ne, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gte,
+  inArray,
+  lte,
+  ne,
+  notInArray,
+  sql,
+} from "drizzle-orm";
 import type { TenantTransaction } from "../../../shared/application/unit-of-work.ts";
 import { DomainInvariantError } from "../../../shared/domain/errors.ts";
 import { categories } from "../../organization/infrastructure/schema.ts";
+import {
+  isSubMonthlyRecurrenceFrequency,
+} from "../../planning/domain/recurrence-calculator.ts";
 import { financialEntries } from "../infrastructure/schema.ts";
 
 export interface SubcategoryMonthlySlotParams {
@@ -63,27 +76,7 @@ function humanStatusLabel(
   }
 }
 
-export function isSubMonthlyRecurrenceFrequency(
-  frequency: string,
-  customIntervalUnit?: string | null,
-  customIntervalValue?: number | null,
-): boolean {
-  if (
-    frequency === "DAILY" ||
-    frequency === "WEEKLY" ||
-    frequency === "BIWEEKLY_14D" ||
-    frequency === "SEMI_MONTHLY"
-  ) {
-    return true;
-  }
-  if (frequency === "CUSTOM") {
-    const unit = customIntervalUnit ?? "MONTH";
-    const val = customIntervalValue ?? 1;
-    if (unit === "DAY" && val < 28) return true;
-    if (unit === "WEEK" && val < 4) return true;
-  }
-  return false;
-}
+export { isSubMonthlyRecurrenceFrequency };
 
 export async function acquireSubcategoryMonthLockInTx(
   tx: TenantTransaction,
@@ -196,7 +189,7 @@ export async function findSubcategoryMonthConflictInTx(
     eq(financialEntries.subcategoryId, params.subcategoryId),
     gte(financialEntries.competenceDate, monthStart),
     lte(financialEntries.competenceDate, monthEnd),
-    ne(financialEntries.status, "CANCELLED"),
+    notInArray(financialEntries.status, ["CANCELLED", "IGNORED"]),
   ];
   if (params.excludeEntryId) {
     conditions.push(ne(financialEntries.id, params.excludeEntryId));

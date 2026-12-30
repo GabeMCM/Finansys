@@ -852,11 +852,21 @@ export function CycleClosurePage({ year }: { year: number }) {
             </div>
           )}
 
-          <div className="flex justify-end">
+          <div
+            data-sticky-action-bar="true"
+            data-no-print="true"
+            className="sticky bottom-14 lg:bottom-0 z-[20] bg-[var(--bg-surface)] border border-[var(--border-hairline)] border-t border-t-[var(--border-strong)] rounded-[var(--radius-md)] shadow-[var(--shadow-sticky-bar)] px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3"
+          >
+            <span className="text-[12px] text-[var(--text-secondary)] tabular-nums">
+              {review.openObligations.length === 0
+                ? "Nenhuma pendência em aberto"
+                : `${review.openObligations.length} pendência(s) em aberto`}
+            </span>
             <Button
               variant="primary"
-              iconRight={<ArrowRight className="w-4 h-4" aria-hidden="true" />}
+              iconRight={<ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />}
               onClick={() => setStep(2)}
+              className="ml-auto max-sm:whitespace-normal max-sm:text-center max-sm:h-auto max-sm:min-h-9 max-sm:py-1.5 max-w-full"
             >
               Avançar para Planejamento de {nextYear}
             </Button>
@@ -955,17 +965,40 @@ export function CycleClosurePage({ year }: { year: number }) {
             ))}
           </div>
 
-          <div className="flex items-center justify-between pt-2">
-            <Button variant="secondary" onClick={() => setStep(1)}>
-              Voltar às pendências
-            </Button>
-            <Button
-              variant="primary"
-              iconRight={<ArrowRight className="w-4 h-4" aria-hidden="true" />}
-              onClick={() => setStep(3)}
-            >
-              Revisar e confirmar fechamento
-            </Button>
+          <div
+            data-sticky-action-bar="true"
+            data-no-print="true"
+            className="sticky bottom-14 lg:bottom-0 z-[20] bg-[var(--bg-surface)] border border-[var(--border-hairline)] border-t border-t-[var(--border-strong)] rounded-[var(--radius-md)] shadow-[var(--shadow-sticky-bar)] px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3"
+          >
+            <div className="hidden sm:flex items-center gap-2 text-[12px] text-[var(--text-secondary)]">
+              <span>Resultado projetado:</span>
+              <strong
+                className={`tabular-nums ${
+                  review.summary.projectedAnnualResultMinor >= 0
+                    ? "text-[var(--semantic-income)]"
+                    : "text-[var(--semantic-expense)]"
+                }`}
+              >
+                {formatMinor(
+                  review.summary.projectedAnnualResultMinor,
+                  currency,
+                  { signed: true },
+                )}
+              </strong>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
+              <Button variant="secondary" onClick={() => setStep(1)}>
+                Voltar às pendências
+              </Button>
+              <Button
+                variant="primary"
+                iconRight={<ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                onClick={() => setStep(3)}
+                className="max-sm:whitespace-normal max-sm:text-center max-sm:h-auto max-sm:min-h-9 max-sm:py-1.5 max-w-full"
+              >
+                Revisar e confirmar fechamento
+              </Button>
+            </div>
           </div>
         </div>
       ) : (
@@ -1063,17 +1096,27 @@ export function CycleClosurePage({ year }: { year: number }) {
             imediatamente com geração das contas previstas.
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <Button variant="secondary" onClick={() => setStep(2)}>
-              Voltar para revisão
-            </Button>
-            <Button
-              variant="primary"
-              loading={confirmingClose}
-              onClick={() => void handleConfirmClose()}
-            >
-              Confirmar fechamento de {year} e ativar {nextYear}
-            </Button>
+          <div
+            data-sticky-action-bar="true"
+            data-no-print="true"
+            className="sticky bottom-14 lg:bottom-0 z-[20] bg-[var(--bg-surface)] border border-[var(--border-hairline)] border-t-2 border-t-[var(--semantic-warning-accent)] rounded-[var(--radius-md)] shadow-[var(--shadow-sticky-bar)] px-4 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3"
+          >
+            <span className="text-[12px] font-medium text-[var(--semantic-warning)]">
+              Encerra {year} e ativa {nextYear}
+            </span>
+            <div className="flex flex-wrap items-center justify-end gap-2 ml-auto">
+              <Button variant="secondary" onClick={() => setStep(2)}>
+                Voltar para revisão
+              </Button>
+              <Button
+                variant="primary"
+                loading={confirmingClose}
+                onClick={() => void handleConfirmClose()}
+                className="max-sm:whitespace-normal max-sm:text-center max-sm:h-auto max-sm:min-h-9 max-sm:py-1.5 max-w-full"
+              >
+                Confirmar fechamento de {year} e ativar {nextYear}
+              </Button>
+            </div>
           </div>
         </div>
       )}

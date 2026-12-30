@@ -157,7 +157,8 @@ export function OccurrenceScopeEditModal({
   const isImmutableStatus =
     entry.status === "SETTLED" ||
     entry.status === "PARTIALLY_SETTLED" ||
-    entry.status === "CANCELLED";
+    entry.status === "CANCELLED" ||
+    entry.status === "IGNORED";
 
   const isIndexedExpense =
     entry.entryKind === "EXPENSE" && amountMode === "PERCENTAGE_OF_REVENUE";
@@ -338,14 +339,20 @@ export function OccurrenceScopeEditModal({
             <div>
               <strong>Histórico protegido contra alteração em série.</strong>
               <p className="mt-1 text-[12px] text-[var(--text-secondary)]">
-                Esta ocorrência já está{" "}
-                {entry.status === "CANCELLED"
-                  ? "cancelada"
-                  : "paga ou recebida no extrato"}{" "}
-                ({formatMinor(entry.settledAmountMinor, entry.currencyCode)}).
-                Para corrigir valores já pagos, utilize{" "}
-                <strong>Desfazer pagamento (Estorno)</strong> nos lançamentos; para ajustar meses
-                seguintes, selecione uma ocorrência futura em aberto.
+                {entry.status === "IGNORED" ? (
+                  "Esta previsão está ignorada. Restaure-a antes de editar na série."
+                ) : (
+                  <>
+                    Esta ocorrência já está{" "}
+                    {entry.status === "CANCELLED"
+                      ? "cancelada"
+                      : "paga ou recebida no extrato"}{" "}
+                    ({formatMinor(entry.settledAmountMinor, entry.currencyCode)}).
+                    Para corrigir valores já pagos, utilize{" "}
+                    <strong>Desfazer pagamento (Estorno)</strong> nos lançamentos; para ajustar meses
+                    seguintes, selecione uma ocorrência futura em aberto.
+                  </>
+                )}
               </p>
             </div>
           </div>

@@ -334,7 +334,13 @@ export function EditEntryModal({
         {hasPartialOrFullSettlement && (
           <ProtectedFieldNotice
             message="Este lançamento já possui pagamento/recebimento ativo no extrato; tipo, moeda e valor ficam protegidos."
-            actionLabel={onRequestReverse ? "Desfazer pagamento (Estorno)" : undefined}
+            actionLabel={
+              onRequestReverse
+                ? isIncome
+                  ? "Desfazer recebimento"
+                  : "Desfazer pagamento"
+                : undefined
+            }
             onAction={
               onRequestReverse
                 ? () => {

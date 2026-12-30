@@ -10,6 +10,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { HelpCircle, X } from "lucide-react";
+import { UI_SCALE_CHANGE_EVENT } from "@/app/providers/UiScaleProvider.tsx";
 import { getHelpEntry, type HelpTopicId } from "@/shared/help/helpCatalog.ts";
 
 // Store leve para garantir exclusividade absoluta: no máximo 1 balão "?" aberto por vez
@@ -28,10 +29,38 @@ export function closeAllHelpTips() {
 }
 
 interface FloatingPosition {
-  top: number;
+  top: number | null;
+  bottom: number | null;
   left: number;
   width: number;
+  maxHeight: number;
   placeAbove: boolean;
+  ratio: number;
+  expectedTop: number | null;
+  expectedBottom: number | null;
+  expectedLeft: number;
+  hasRealTriggerRect: boolean;
+}
+
+export function getEffectiveCssZoom(el: HTMLElement | null): number {
+  if (typeof window === "undefined" || !el) return 1;
+  // Propriedade padronizada CSSOM View (Chrome 128+, Firefox 126+, Safari 17.4+/18+)
+  const maybeZoom = (el as HTMLElement & { currentCSSZoom?: number })
+    .currentCSSZoom;
+  if (
+    typeof maybeZoom === "number" &&
+    Number.isFinite(maybeZoom) &&
+    maybeZoom > 0
+  ) {
+    return maybeZoom;
+  }
+  const computed = Number.parseFloat(
+    window.getComputedStyle(document.documentElement).zoom || "",
+  );
+  if (Number.isFinite(computed) && computed > 0) {
+    return computed;
+  }
+  return 1;
 }
 
 function computePopoverPosition(
@@ -39,31 +68,90 @@ function computePopoverPosition(
 ): FloatingPosition {
   const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
   const vh = typeof window !== "undefined" ? window.innerHeight : 768;
-  const margin = 12;
-  const width = Math.min(320, Math.max(220, vw - margin * 2));
+  const ratio = getEffectiveCssZoom(triggerEl);
+  const marginViewport = 12;
+  const marginLocal = marginViewport / ratio;
+  const localWidth = Math.min(320, Math.max(220, vw / ratio - marginLocal * 2));
+  const visualWidth = localWidth * ratio;
 
   if (!triggerEl) {
-    return { top: 64, left: margin, width, placeAbove: false };
+    return {
+      top: 64,
+      bottom: null,
+      left: marginLocal,
+      width: localWidth,
+      maxHeight: Math.max(120, (vh - 88) / ratio),
+      placeAbove: false,
+      ratio,
+      expectedTop: null,
+      expectedBottom: null,
+      expectedLeft: marginViewport,
+      hasRealTriggerRect: false,
+    };
   }
 
   const rect = triggerEl.getBoundingClientRect();
   // Fallback limpo em ambientes headless/jsdom onde getBoundingClientRect retorna zeros
-  if (rect.width === 0 && rect.height === 0 && rect.top === 0 && rect.left === 0) {
-    return { top: 64, left: margin, width, placeAbove: false };
+  if (
+    rect.width === 0 &&
+    rect.height === 0 &&
+    rect.top === 0 &&
+    rect.left === 0
+  ) {
+    return {
+      top: 64,
+      bottom: null,
+      left: marginLocal,
+      width: localWidth,
+      maxHeight: 320,
+      placeAbove: false,
+      ratio,
+      expectedTop: null,
+      expectedBottom: null,
+      expectedLeft: marginViewport,
+      hasRealTriggerRect: false,
+    };
   }
 
-  const estimatedHeight = 200;
-  const spaceBelow = vh - rect.bottom;
-  const placeAbove = spaceBelow < estimatedHeight && rect.top > estimatedHeight;
-  const top = placeAbove
-    ? Math.max(margin, rect.top - 8)
-    : Math.min(vh - margin - 120, rect.bottom + 8);
+  const spaceBelow = vh - rect.bottom - marginViewport;
+  const spaceAbove = rect.top - marginViewport;
+  const estimatedVisualHeight = 200 * ratio;
+  const placeAbove = spaceBelow < estimatedVisualHeight && spaceAbove > spaceBelow;
+  const availableVisualHeight = Math.max(
+    120,
+    (placeAbove ? spaceAbove : spaceBelow) - 8,
+  );
+  const maxHeight = availableVisualHeight / ratio;
 
-  const preferredLeft = rect.left - 12;
-  const maxLeft = Math.max(margin, vw - width - margin);
-  const left = Math.min(Math.max(margin, preferredLeft), maxLeft);
+  const expectedTop = placeAbove ? null : Math.max(marginViewport, rect.bottom + 8);
+  const expectedBottom = placeAbove ? Math.min(vh - marginViewport, rect.top - 8) : null;
+  const top = expectedTop !== null ? expectedTop / ratio : null;
+  const bottom = placeAbove ? (vh - rect.top + 8) / ratio : null;
 
-  return { top, left, width, placeAbove };
+  const preferredVisualLeft = rect.left - 12 * ratio;
+  const maxVisualLeft = Math.max(
+    marginViewport,
+    vw - visualWidth - marginViewport,
+  );
+  const expectedLeft = Math.min(
+    Math.max(marginViewport, preferredVisualLeft),
+    maxVisualLeft,
+  );
+  const left = expectedLeft / ratio;
+
+  return {
+    top,
+    bottom,
+    left,
+    width: localWidth,
+    maxHeight,
+    placeAbove,
+    ratio,
+    expectedTop,
+    expectedBottom,
+    expectedLeft,
+    hasRealTriggerRect: true,
+  };
 }
 
 export interface HelpTipProps {
@@ -89,9 +177,16 @@ export function HelpTip({
   );
   const [pos, setPos] = useState<FloatingPosition>(() => ({
     top: 64,
+    bottom: null,
     left: 12,
     width: 320,
+    maxHeight: 320,
     placeAbove: false,
+    ratio: 1,
+    expectedTop: null,
+    expectedBottom: null,
+    expectedLeft: 12,
+    hasRealTriggerRect: false,
   }));
 
   useEffect(() => {
@@ -115,6 +210,52 @@ export function HelpTip({
     if (!isOpen) return;
     updatePosition();
   }, [isOpen, updatePosition]);
+
+  // Verificação em malha fechada para browsers com divergência de `zoom` em position: fixed
+  useLayoutEffect(() => {
+    if (!isOpen || !pos.hasRealTriggerRect) return;
+    const popoverEl = popoverRef.current;
+    if (!popoverEl) return;
+    const pRect = popoverEl.getBoundingClientRect();
+    if (
+      pRect.width === 0 &&
+      pRect.height === 0 &&
+      pRect.top === 0 &&
+      pRect.left === 0
+    ) {
+      return;
+    }
+
+    const ratio = pos.ratio || 1;
+    const vw = window.innerWidth;
+    const marginViewport = 12;
+
+    if (pos.expectedLeft !== null) {
+      const clampedExpectedLeft = Math.min(
+        pos.expectedLeft,
+        Math.max(marginViewport, vw - pRect.width - marginViewport),
+      );
+      const deltaLeft = clampedExpectedLeft - pRect.left;
+      if (Math.abs(deltaLeft) > 1) {
+        const currentLeft = Number.parseFloat(popoverEl.style.left || "0");
+        popoverEl.style.left = `${currentLeft + deltaLeft / ratio}px`;
+      }
+    }
+
+    if (pos.placeAbove && pos.expectedBottom !== null && pos.bottom !== null) {
+      const deltaBottom = pRect.bottom - pos.expectedBottom;
+      if (Math.abs(deltaBottom) > 1) {
+        const currentBottom = Number.parseFloat(popoverEl.style.bottom || "0");
+        popoverEl.style.bottom = `${Math.max(marginViewport / ratio, currentBottom + deltaBottom / ratio)}px`;
+      }
+    } else if (!pos.placeAbove && pos.expectedTop !== null && pos.top !== null) {
+      const deltaTop = pos.expectedTop - pRect.top;
+      if (Math.abs(deltaTop) > 1) {
+        const currentTop = Number.parseFloat(popoverEl.style.top || "0");
+        popoverEl.style.top = `${Math.max(marginViewport / ratio, currentTop + deltaTop / ratio)}px`;
+      }
+    }
+  }, [isOpen, pos]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -147,12 +288,14 @@ export function HelpTip({
     document.addEventListener("mousedown", handleOutsidePointerDown);
     window.addEventListener("resize", handleViewportChange);
     window.addEventListener("scroll", handleViewportChange, true);
+    window.addEventListener(UI_SCALE_CHANGE_EVENT, handleViewportChange);
 
     return () => {
       window.removeEventListener("keydown", handleKeyDownCapture, true);
       document.removeEventListener("mousedown", handleOutsidePointerDown);
       window.removeEventListener("resize", handleViewportChange);
       window.removeEventListener("scroll", handleViewportChange, true);
+      window.removeEventListener(UI_SCALE_CHANGE_EVENT, handleViewportChange);
     };
   }, [isOpen, updatePosition]);
 
@@ -199,12 +342,13 @@ export function HelpTip({
             onClick={(e) => e.stopPropagation()}
             style={{
               position: "fixed",
-              top: `${pos.top}px`,
+              top: pos.placeAbove ? undefined : `${pos.top ?? 64}px`,
+              bottom: pos.placeAbove ? `${pos.bottom ?? 12}px` : undefined,
               left: `${pos.left}px`,
               width: `${pos.width}px`,
-              transform: pos.placeAbove ? "translateY(-100%)" : undefined,
+              maxHeight: `${pos.maxHeight}px`,
             }}
-            className="z-[70] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-modal)] p-3 text-left space-y-2 animate-sheet-up"
+            className="z-[70] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-modal)] p-3 text-left space-y-2 overflow-y-auto overscroll-contain animate-fade-in"
           >
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">

@@ -1,7 +1,17 @@
 import type { ContextType, DreClassification } from "@finance/contracts";
 import type { RecurrenceCalendarSpec } from "@finance/money";
-import { and, asc, eq, gte, inArray, isNotNull, lte, ne } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  lte,
+  notInArray,
+} from "drizzle-orm";
 import type { TenantTransaction } from "../../../shared/application/unit-of-work.ts";
+import type { IgnoredOccurrenceRef } from "../../planning/domain/recurrence-calculator.ts";
 import {
   creditCardInvoiceItems,
   creditCardInvoices,
@@ -145,7 +155,7 @@ export class ReportingRepository implements ReportingRepositoryPort {
         and(
           eq(financialEntries.organizationId, tx.organizationId),
           inArray(financialEntries.contextId, [...contextIds]),
-          ne(financialEntries.status, "CANCELLED"),
+          notInArray(financialEntries.status, ["CANCELLED", "IGNORED"]),
           gte(financialEntries.competenceDate, fromDate),
           lte(financialEntries.competenceDate, toDate),
         ),
@@ -411,9 +421,14 @@ export class ReportingRepository implements ReportingRepositoryPort {
   ): Promise<{
     rules: ReportingRawRecurrenceRow[];
     existingKeys: Set<string>;
+    ignoredSlotsByRuleId: Map<string, IgnoredOccurrenceRef[]>;
   }> {
     if (contextIds.length === 0) {
-      return { rules: [], existingKeys: new Set() };
+      return {
+        rules: [],
+        existingKeys: new Set(),
+        ignoredSlotsByRuleId: new Map(),
+      };
     }
 
     const ruleRows = await tx.db
@@ -429,25 +444,38 @@ export class ReportingRepository implements ReportingRepositoryPort {
       );
 
     const existingKeys = new Set<string>();
+    const ignoredSlotsByRuleId = new Map<string, IgnoredOccurrenceRef[]>();
     if (ruleRows.length > 0) {
       const ruleIds = ruleRows.map((r) => r.id);
       const entryKeys = await tx.db
         .select({
           ruleId: financialEntries.recurrenceRuleId,
           occKey: financialEntries.recurrenceOccurrenceKey,
+          status: financialEntries.status,
+          competenceDate: financialEntries.competenceDate,
+          dueDate: financialEntries.dueDate,
         })
         .from(financialEntries)
         .where(
           and(
             eq(financialEntries.organizationId, tx.organizationId),
             inArray(financialEntries.recurrenceRuleId, ruleIds),
-            isNotNull(financialEntries.recurrenceOccurrenceKey),
           ),
         );
 
       for (const ek of entryKeys) {
-        if (ek.ruleId && ek.occKey) {
+        if (!ek.ruleId) continue;
+        if (ek.occKey) {
           existingKeys.add(`${ek.ruleId}::${ek.occKey}`);
+        }
+        if (ek.status === "IGNORED") {
+          const list = ignoredSlotsByRuleId.get(ek.ruleId) ?? [];
+          list.push({
+            occurrenceKey: ek.occKey ?? null,
+            competenceDate: ek.competenceDate,
+            dueDate: ek.dueDate,
+          });
+          ignoredSlotsByRuleId.set(ek.ruleId, list);
         }
       }
     }
@@ -491,6 +519,7 @@ export class ReportingRepository implements ReportingRepositoryPort {
         endDate: r.endDate ?? null,
       })),
       existingKeys,
+      ignoredSlotsByRuleId,
     };
   }
 

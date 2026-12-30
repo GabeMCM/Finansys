@@ -2,7 +2,10 @@ import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CreditCard, X } from "lucide-react";
 import { useOptionalFinanceWorkspace } from "@/app/providers/FinanceWorkspaceProvider.tsx";
-import { useToast } from "@/app/providers/ToastProvider.tsx";
+import {
+  useOptionalToastOverlay,
+  useToast,
+} from "@/app/providers/ToastProvider.tsx";
 import {
   type AccountPaymentMethodDto,
   paymentMethodsApi,
@@ -13,6 +16,7 @@ import {
   type PaymentMethodKind,
 } from "@/shared/paymentMethods/paymentMethodPresets.ts";
 import { Button } from "@/shared/ui/Button.tsx";
+import { isTopDialogLayer } from "@/shared/ui/dialogLayer.ts";
 
 export interface InlinePaymentMethodModalProps {
   open: boolean;
@@ -36,8 +40,11 @@ export function InlinePaymentMethodModal({
   const nameId = useId();
   const kindId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  useOptionalToastOverlay(open);
 
   const [name, setName] = useState("");
   const [kind, setKind] = useState<PaymentMethodKind>("OTHER");
@@ -64,21 +71,24 @@ export function InlinePaymentMethodModal({
 
   useEffect(() => {
     if (!open) return;
-    function handleKeyDownCapture(e: globalThis.KeyboardEvent) {
-      if (e.key === "Escape") {
+    function handleKeyDown(e: globalThis.KeyboardEvent) {
+      if (
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        isTopDialogLayer(dialogRef.current)
+      ) {
         e.preventDefault();
         e.stopPropagation();
-        e.stopImmediatePropagation();
         onCloseRef.current();
       }
     }
-    window.addEventListener("keydown", handleKeyDownCapture, true);
+    window.addEventListener("keydown", handleKeyDown);
     return () => {
-      window.removeEventListener("keydown", handleKeyDownCapture, true);
+      window.removeEventListener("keydown", handleKeyDown);
     };
   }, [open]);
 
-  if (!open) return null;
+  if (!open || typeof document === "undefined") return null;
 
   async function handleSubmit() {
     setErrorMsg(null);
@@ -122,7 +132,9 @@ export function InlinePaymentMethodModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+      ref={dialogRef}
+      data-dialog-layer="true"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
@@ -138,17 +150,17 @@ export function InlinePaymentMethodModal({
       />
 
       <div
-        className="relative z-10 w-full max-w-md bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] flex flex-col max-h-[90vh]"
+        className="relative z-10 w-full max-w-md max-h-full overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] flex flex-col"
         style={{ boxShadow: "var(--shadow-modal)" }}
         onClick={(e) => e.stopPropagation()}
       >
-        <header className="px-5 py-3.5 border-b border-[var(--border-hairline)] flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2 min-w-0">
+        <header className="px-5 py-3.5 border-b border-[var(--border-hairline)] flex items-start justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             <CreditCard
               className="w-4 h-4 text-[var(--accent-primary)] shrink-0"
               aria-hidden="true"
             />
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <h3
                 id={titleId}
                 className="text-[15px] font-semibold text-[var(--text-primary)] truncate"
@@ -168,13 +180,13 @@ export function InlinePaymentMethodModal({
             data-dialog-close="true"
             onClick={onClose}
             aria-label="Fechar cadastro de forma de pagamento"
-            className="p-1 rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+            className="p-1 rounded-[var(--radius-sm)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </header>
 
-        <div className="px-5 py-4 space-y-3.5 overflow-y-auto">
+        <div className="px-5 py-4 space-y-3.5 min-h-0 flex-1 overflow-y-auto overscroll-contain">
           <div>
             <label
               htmlFor={nameId}
@@ -235,7 +247,7 @@ export function InlinePaymentMethodModal({
           )}
         </div>
 
-        <footer className="px-5 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] flex items-center justify-end gap-2">
+        <footer className="px-5 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] flex flex-wrap items-center justify-end gap-2 rounded-b-[var(--radius-md)] shrink-0">
           <Button type="button" variant="secondary" size="sm" onClick={onClose}>
             Cancelar
           </Button>

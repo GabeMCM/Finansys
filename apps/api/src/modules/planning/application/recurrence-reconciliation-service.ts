@@ -1,6 +1,6 @@
 import type { ReconcileRecurrencesResponse } from "@finance/contracts";
 import { CivilDate } from "@finance/money";
-import { and, asc, eq, isNotNull, ne } from "drizzle-orm";
+import { and, asc, eq, ne } from "drizzle-orm";
 import type { AuthorizationService } from "../../../shared/application/authorization.ts";
 import type {
   TenantTransaction,
@@ -21,7 +21,11 @@ import {
 } from "../../ledger/application/subcategory-uniqueness.ts";
 import { financialEntries } from "../../ledger/infrastructure/schema.ts";
 import { financialContexts } from "../../organization/infrastructure/schema.ts";
-import { planOccurrencesForRange } from "../domain/recurrence-calculator.ts";
+import {
+  type IgnoredOccurrenceRef,
+  planOccurrencesForRange,
+  shouldSkipSlotDueToIgnoredOccurrence,
+} from "../domain/recurrence-calculator.ts";
 import { annualCycles, recurrenceRules } from "../infrastructure/schema.ts";
 import {
   type RecurrenceService,
@@ -307,18 +311,29 @@ export class RecurrenceReconciliationService {
         }];
 
       const existingRows = await tx.db
-        .select({ key: financialEntries.recurrenceOccurrenceKey })
+        .select({
+          key: financialEntries.recurrenceOccurrenceKey,
+          status: financialEntries.status,
+          competenceDate: financialEntries.competenceDate,
+          dueDate: financialEntries.dueDate,
+        })
         .from(financialEntries)
         .where(
           and(
             eq(financialEntries.organizationId, tx.organizationId),
             eq(financialEntries.recurrenceRuleId, rule.id),
-            isNotNull(financialEntries.recurrenceOccurrenceKey),
           ),
         );
       const existingKeys = new Set(
         existingRows.map((r) => r.key).filter((k): k is string => Boolean(k)),
       );
+      const ignoredOccurrences: IgnoredOccurrenceRef[] = existingRows
+        .filter((r) => r.status === "IGNORED")
+        .map((r) => ({
+          occurrenceKey: r.key ?? null,
+          competenceDate: r.competenceDate,
+          dueDate: r.dueDate,
+        }));
 
       const allowMultiple = rule.subcategoryId
         ? await loadSubcategoryMultipleAllowedInTx(tx, rule.subcategoryId)
@@ -361,6 +376,18 @@ export class RecurrenceReconciliationService {
         }
 
         for (const slot of writableSlots) {
+          if (
+            shouldSkipSlotDueToIgnoredOccurrence({
+              frequency: rule.frequency,
+              customIntervalUnit: rule.customIntervalUnit,
+              customIntervalValue: rule.customIntervalValue,
+              slot,
+              ignoredOccurrences,
+            })
+          ) {
+            skippedExistingCount += 1;
+            continue;
+          }
           const ym = slot.competenceDate.slice(0, 7);
           if (
             rule.subcategoryId &&

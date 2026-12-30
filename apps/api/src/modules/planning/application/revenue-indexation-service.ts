@@ -21,7 +21,7 @@ import {
   ExchangeRate,
   Money,
 } from "@finance/money";
-import { and, desc, eq, gte, inArray, lte, ne, or } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, notInArray, or } from "drizzle-orm";
 import type { AuthorizationService } from "../../../shared/application/authorization.ts";
 import type {
   TenantTransaction,
@@ -36,7 +36,10 @@ import {
 import type { AuditService } from "../../audit/application/audit-service.ts";
 import type { CurrencyService } from "../../currency/application/currency-service.ts";
 import { findSubcategoryMonthConflictInTx } from "../../ledger/application/subcategory-uniqueness.ts";
-import { computeEffectiveEntryStatus } from "../../ledger/domain/balance-calculator.ts";
+import {
+  computeEffectiveEntryStatus,
+  mapIgnoredFieldsFromRow,
+} from "../../ledger/domain/balance-calculator.ts";
 import {
   applySettledAccountsToEntryDtosInTx,
   loadSettledAccountsByEntryIdsInTx,
@@ -454,7 +457,7 @@ export class RevenueIndexationService implements RevenueIndexationCascadePort {
             eq(financialEntries.organizationId, tx.organizationId),
             eq(financialEntries.contextId, params.contextId),
             eq(financialEntries.entryKind, "INCOME"),
-            ne(financialEntries.status, "CANCELLED"),
+            notInArray(financialEntries.status, ["CANCELLED", "IGNORED"]),
             eq(financialEntries.recurrenceRuleId, idx.baseRecurrenceRuleId),
             gte(financialEntries.competenceDate, from),
             lte(financialEntries.competenceDate, to),
@@ -473,7 +476,7 @@ export class RevenueIndexationService implements RevenueIndexationCascadePort {
             eq(financialEntries.organizationId, tx.organizationId),
             eq(financialEntries.contextId, params.contextId),
             eq(financialEntries.entryKind, "INCOME"),
-            ne(financialEntries.status, "CANCELLED"),
+            notInArray(financialEntries.status, ["CANCELLED", "IGNORED"]),
             catFilter,
             gte(financialEntries.competenceDate, from),
             lte(financialEntries.competenceDate, to),
@@ -936,7 +939,7 @@ export class RevenueIndexationService implements RevenueIndexationCascadePort {
             eq(financialEntries.organizationId, tx.organizationId),
             eq(financialEntries.contextId, contextId),
             eq(financialEntries.amountMode, "PERCENTAGE_OF_REVENUE"),
-            ne(financialEntries.status, "CANCELLED"),
+            notInArray(financialEntries.status, ["CANCELLED", "IGNORED"]),
             or(...targetMatchers),
           ),
         )
@@ -1215,6 +1218,26 @@ export class RevenueIndexationService implements RevenueIndexationCascadePort {
         );
 
       return calc.warnings;
+    } else if (exp.status === "CANCELLED") {
+      await tx.db
+        .update(indexedExpenseDivergences)
+        .set({
+          status: "AUTO_RESOLVED",
+          differenceMinor: 0n,
+          resolutionNotes:
+            "Estorno com cancelamento encerrou a despesa; divergência resolvida automaticamente.",
+          resolvedByUserId: tx.userId,
+          resolvedAt: now,
+          updatedAt: now,
+        })
+        .where(
+          and(
+            eq(indexedExpenseDivergences.organizationId, tx.organizationId),
+            eq(indexedExpenseDivergences.expenseEntryId, exp.id),
+            eq(indexedExpenseDivergences.status, "OPEN"),
+          ),
+        );
+      return [];
     }
 
     return [];
@@ -1786,6 +1809,15 @@ export class RevenueIndexationService implements RevenueIndexationCascadePort {
         settledAccountIds: settledInfo?.settledAccountIds ?? [],
         lastSettledPaymentMethodId: settledInfo?.lastSettledPaymentMethodId ??
           null,
+        activeSettlementCount: settledInfo?.activeSettlementCount ?? 0,
+        latestSettlementMovementId: settledInfo?.latestSettlementMovementId ??
+          null,
+        latestSettlementAmountMinor: settledInfo?.latestSettlementAmountMinor ??
+          null,
+        latestSettlementCurrencyCode:
+          settledInfo?.latestSettlementCurrencyCode ?? null,
+        latestSettlementEntryCurrencyMinor:
+          settledInfo?.latestSettlementEntryCurrencyMinor ?? null,
         competenceDate: row.competenceDate,
         dueDate: row.dueDate,
         lastSettlementDate: row.lastSettlementDate,
@@ -1808,6 +1840,7 @@ export class RevenueIndexationService implements RevenueIndexationCascadePort {
         createdByUserId: row.createdByUserId,
         cancelledAt: row.cancelledAt ? row.cancelledAt.toISOString() : null,
         cancellationReason: row.cancellationReason,
+        ...mapIgnoredFieldsFromRow(row),
         createdAt: row.createdAt.toISOString(),
         updatedAt: row.updatedAt.toISOString(),
       };

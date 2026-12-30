@@ -21,7 +21,7 @@ import {
   inArray,
   isNull,
   lte,
-  ne,
+  notInArray,
   or,
 } from "drizzle-orm";
 import type { TenantTransaction } from "../../../shared/application/unit-of-work.ts";
@@ -220,7 +220,7 @@ export async function loadClassificationPrefillInTx(
     eq(financialEntries.organizationId, tx.organizationId),
     eq(financialEntries.contextId, contextId),
     eq(financialEntries.entryKind, query.entryKind),
-    ne(financialEntries.status, "CANCELLED"),
+    notInArray(financialEntries.status, ["CANCELLED", "IGNORED"]),
     gte(financialEntries.competenceDate, monthStart),
     lte(financialEntries.competenceDate, monthEnd),
     subId ? eq(financialEntries.subcategoryId, subId) : and(
@@ -248,7 +248,10 @@ export async function loadClassificationPrefillInTx(
 
     const settledEntries = snapshots.filter((s) => s.status === "SETTLED");
     const openCandidates = snapshots.filter(
-      (s) => s.status !== "SETTLED" && s.status !== "CANCELLED",
+      (s) =>
+        s.status !== "SETTLED" &&
+        s.status !== "CANCELLED" &&
+        s.status !== "IGNORED",
     );
     let totalSettledMinor = 0n;
     for (const s of snapshots) {
@@ -380,7 +383,7 @@ export async function loadClassificationPrefillInTx(
           subId
             ? eq(financialEntries.subcategoryId, subId)
             : isNull(financialEntries.subcategoryId),
-          ne(financialEntries.status, "CANCELLED"),
+          notInArray(financialEntries.status, ["CANCELLED", "IGNORED"]),
         ),
       )
       .orderBy(

@@ -1,6 +1,7 @@
 import type { ContextType, DreClassification } from "@finance/contracts";
 import type { RecurrenceCalendarSpec } from "@finance/money";
 import type { TenantTransaction } from "../../../shared/application/unit-of-work.ts";
+import type { IgnoredOccurrenceRef } from "../../planning/domain/recurrence-calculator.ts";
 
 export interface ReportingContextRef {
   readonly id: string;
@@ -235,6 +236,7 @@ export interface ReportingRepositoryPort {
   ): Promise<{
     rules: ReportingRawRecurrenceRow[];
     existingKeys: Set<string>;
+    ignoredSlotsByRuleId: Map<string, IgnoredOccurrenceRef[]>;
   }>;
   listOpenCardInvoicesInTx(
     tx: TenantTransaction,

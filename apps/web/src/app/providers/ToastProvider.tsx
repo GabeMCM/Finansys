@@ -4,6 +4,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -22,6 +23,7 @@ export interface ToastItem {
   title?: string;
   message: string;
   action?: ToastAction;
+  durationMs?: number;
 }
 
 interface ToastContextValue {
@@ -29,11 +31,35 @@ interface ToastContextValue {
   dismissToast: (id: string) => void;
 }
 
+interface ToastOverlayContextValue {
+  registerOverlay: () => () => void;
+}
+
+const DEFAULT_TOAST_DURATION_MS = 4200;
+
 const ToastContext = createContext<ToastContextValue | null>(null);
+const ToastOverlayContext = createContext<ToastOverlayContextValue | null>(null);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const [overlayCount, setOverlayCount] = useState(0);
   const timersRef = useRef<Map<string, number>>(new Map());
+  const durationsRef = useRef<Map<string, number>>(new Map());
+
+  const registerOverlay = useCallback(() => {
+    setOverlayCount((prev) => prev + 1);
+    let cleaned = false;
+    return () => {
+      if (cleaned) return;
+      cleaned = true;
+      setOverlayCount((prev) => Math.max(0, prev - 1));
+    };
+  }, []);
+
+  const overlayContextValue = useMemo(
+    () => ({ registerOverlay }),
+    [registerOverlay],
+  );
 
   const dismissToast = useCallback((id: string) => {
     const timer = timersRef.current.get(id);
@@ -41,16 +67,20 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       window.clearTimeout(timer);
       timersRef.current.delete(id);
     }
+    durationsRef.current.delete(id);
     setToasts((prev) => prev.filter((t) => t.id !== id));
   }, []);
 
   const scheduleDismiss = useCallback(
-    (id: string) => {
+    (id: string, durationMs?: number) => {
       const existing = timersRef.current.get(id);
       if (existing) window.clearTimeout(existing);
+      const effectiveDuration =
+        durationMs ?? durationsRef.current.get(id) ?? DEFAULT_TOAST_DURATION_MS;
+      durationsRef.current.set(id, effectiveDuration);
       const timer = window.setTimeout(() => {
         dismissToast(id);
-      }, 4200);
+      }, effectiveDuration);
       timersRef.current.set(id, timer);
     },
     [dismissToast],
@@ -68,9 +98,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     (toast: Omit<ToastItem, "id">) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       setToasts((prev) => [...prev.slice(-3), { ...toast, id }]);
-      scheduleDismiss(id);
+      scheduleDismiss(id, toast.durationMs);
     },
     [scheduleDismiss],
+  );
+
+  const toastContextValue = useMemo(
+    () => ({ pushToast, dismissToast }),
+    [pushToast, dismissToast],
   );
 
   useEffect(() => {
@@ -79,16 +114,29 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         window.clearTimeout(timer);
       }
       timersRef.current.clear();
+      durationsRef.current.clear();
     };
   }, []);
 
+  const hasOverlay = overlayCount > 0;
+  const positionClass = hasOverlay
+    ? "top-4 sm:top-[calc(var(--topbar-height)+0.75rem)]"
+    : "bottom-[4.5rem] lg:bottom-4";
+  const enterAnimClass = hasOverlay
+    ? "animate-toast-in-top"
+    : "animate-sheet-up";
+
   return (
-    <ToastContext.Provider value={{ pushToast, dismissToast }}>
-      {children}
+    <ToastContext.Provider value={toastContextValue}>
+      <ToastOverlayContext.Provider value={overlayContextValue}>
+        {children}
+      </ToastOverlayContext.Provider>
       <div
         aria-live="polite"
         aria-relevant="additions"
-        className="fixed bottom-4 right-4 z-[60] flex flex-col gap-2 w-[calc(100vw-2rem)] max-w-[380px] pointer-events-none"
+        data-no-print="true"
+        data-toast-position={hasOverlay ? "top" : "bottom"}
+        className={`fixed right-3 sm:right-4 ${positionClass} z-[80] flex flex-col gap-2 w-[min(360px,calc(100%-1.5rem))] sm:w-[min(360px,calc(100%-2rem))] pointer-events-none`}
       >
         {toasts.map((item) => {
           const borderAccent = item.tone === "success"
@@ -134,7 +182,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               onMouseLeave={() => scheduleDismiss(item.id)}
               onFocus={() => pauseDismiss(item.id)}
               onBlur={() => scheduleDismiss(item.id)}
-              className={`pointer-events-auto bg-[var(--bg-surface)] border border-[var(--border-hairline)] border-l-[3px] ${borderAccent} rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] px-3.5 py-3 flex items-start gap-2.5 animate-sheet-up`}
+              className={`pointer-events-auto bg-[var(--bg-surface)] border border-[var(--border-hairline)] border-l-[3px] ${borderAccent} rounded-[var(--radius-md)] shadow-[var(--shadow-popover)] px-3.5 py-3 flex items-start gap-2.5 ${enterAnimClass}`}
             >
               {icon}
               <div className="flex-1 min-w-0">
@@ -181,4 +229,14 @@ export function useToast(): ToastContextValue {
     throw new Error("useToast deve ser utilizado dentro de ToastProvider");
   }
   return ctx;
+}
+
+export function useOptionalToastOverlay(active: boolean): void {
+  const overlayCtx = useContext(ToastOverlayContext);
+  const registerOverlay = overlayCtx?.registerOverlay;
+
+  useEffect(() => {
+    if (!active || !registerOverlay) return;
+    return registerOverlay();
+  }, [active, registerOverlay]);
 }

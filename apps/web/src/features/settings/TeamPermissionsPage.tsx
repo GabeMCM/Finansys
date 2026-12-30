@@ -43,6 +43,7 @@ const ASSIGNABLE_MARCO1_PERMS: { code: PermissionCode; label: string }[] = [
   { code: "entry:settle", label: "Pagar / receber lançamentos" },
   { code: "entry:reverse", label: "Desfazer pagamentos (Estorno)" },
   { code: "entry:cancel", label: "Cancelar contas em aberto" },
+  { code: "entry:ignore", label: "Ignorar e restaurar previsões em aberto" },
   { code: "transfer:create", label: "Realizar transferências" },
   { code: "transfer:reverse", label: "Desfazer transferências (Estorno)" },
   { code: "category:manage", label: "Gerenciar categorias" },

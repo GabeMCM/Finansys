@@ -27,6 +27,7 @@ import {
   isNull,
   lte,
   ne,
+  notInArray,
   or,
   sql,
 } from "drizzle-orm";
@@ -1086,7 +1087,7 @@ export class SimulationService {
           eq(financialEntries.contextId, contextId),
           gte(financialEntries.competenceDate, fromStartDate),
           lte(financialEntries.competenceDate, toEndDate),
-          ne(financialEntries.status, "CANCELLED"),
+          notInArray(financialEntries.status, ["CANCELLED", "IGNORED"]),
         ),
       );
 

@@ -137,7 +137,9 @@ export function buildMonthlyProjections(params: {
   }
 
   for (const e of params.entries) {
-    if (e.status === "CANCELLED" || !e.dreEligible) continue;
+    if (e.status === "CANCELLED" || e.status === "IGNORED" || !e.dreEligible) {
+      continue;
+    }
     const ym = e.competenceDate.slice(0, 7);
     const b = buckets.get(ym);
     if (!b) continue;

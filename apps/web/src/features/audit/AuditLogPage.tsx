@@ -180,6 +180,10 @@ const STATE_KEY_LABELS: Record<string, string> = {
   direction: "Sentido do lançamento",
   cancelledOpenCount: "Ocorrências em aberto removidas",
   deletedInstallmentsCount: "Parcelas removidas",
+  ignoredAt: "Ignorada em",
+  ignoredByUserId: "Ignorada por",
+  ignoredReason: "Motivo ao ignorar",
+  statusBeforeIgnore: "Situação antes de ignorar",
 };
 
 const ENUM_VALUE_LABELS: Record<string, string> = {
@@ -190,6 +194,7 @@ const ENUM_VALUE_LABELS: Record<string, string> = {
   SETTLED: "Realizado / Quitado",
   OVERDUE: "Atrasado",
   CANCELLED: "Cancelado",
+  IGNORED: "Ignorada (não ocorreu)",
   ACTIVE: "Ativo",
   ARCHIVED: "Arquivado",
   SUSPENDED: "Suspenso",

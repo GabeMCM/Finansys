@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clock,
   ClockAlert,
+  EyeOff,
   GitCompare,
   Lock,
   PencilLine,
@@ -144,6 +145,16 @@ export function EntryStatusBadge({
         <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-[var(--radius-xs)] bg-[var(--bg-surface-subtle)] text-[var(--text-muted)]">
           <XCircle className="w-3 h-3" aria-hidden="true" />
           Cancelado
+        </span>
+      );
+    case "IGNORED":
+      return (
+        <span
+          title="Não ocorreu neste mês"
+          className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-[var(--radius-xs)] bg-[var(--bg-surface-subtle)] text-[var(--text-secondary)] border border-[var(--border-hairline)]"
+        >
+          <EyeOff className="w-3 h-3" aria-hidden="true" />
+          Ignorada
         </span>
       );
   }

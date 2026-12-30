@@ -713,11 +713,16 @@ describe("TASK-015 — BUG-01, BUG-02 e FEAT-01 (Subcategorias Não Únicas)", (
       /200,00/,
     );
 
-    // PD-02 = A: Opção "Lançamento extra não previsto" disponível junto à subcategoria múltipla
-    const extraCheckbox = screen.getByLabelText(
-      /Lançamento extra não previsto \(não aumentar o Previsto do mês\)/i,
-    ) as HTMLInputElement;
+    // PD-02 = A / TASK-018 PD-06 = A: Opção "Lançamento extra não previsto" em 1º nível
+    const extraCheckboxes = screen.getAllByLabelText(
+      /Lançamento extra não previsto/i,
+    ) as HTMLInputElement[];
+    expect(extraCheckboxes).toHaveLength(1);
+    const extraCheckbox = extraCheckboxes[0];
     expect(extraCheckbox.checked).toBe(false);
+    expect(
+      screen.getByText(/Soma apenas no Realizado, sem aumentar o Previsto do mês\./i),
+    ).toBeInTheDocument();
     fireEvent.click(extraCheckbox);
 
     // Usuário digita valor R$ 42,90 e salva

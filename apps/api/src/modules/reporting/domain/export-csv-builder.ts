@@ -379,6 +379,7 @@ const ENTRY_STATUS_LABELS: Record<
   SETTLED: "Realizado",
   OVERDUE: "Atrasado",
   CANCELLED: "Cancelado",
+  IGNORED: "Ignorada (não ocorreu)",
 };
 
 export function serializeEntriesToCsv(params: {

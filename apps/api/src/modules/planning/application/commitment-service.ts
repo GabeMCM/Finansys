@@ -32,7 +32,10 @@ import {
 import type { AuditService } from "../../audit/application/audit-service.ts";
 import type { CurrencyService } from "../../currency/application/currency-service.ts";
 import { organizations } from "../../identity/infrastructure/schema.ts";
-import { computeEffectiveEntryStatus } from "../../ledger/domain/balance-calculator.ts";
+import {
+  computeEffectiveEntryStatus,
+  mapIgnoredFieldsFromRow,
+} from "../../ledger/domain/balance-calculator.ts";
 import {
   applySettledAccountsToEntryDtosInTx,
   type EntrySettledAccountsInfo,
@@ -79,6 +82,8 @@ function entryStatusLabelPt(status: string): string {
       return "parcialmente quitada";
     case "CANCELLED":
       return "cancelada";
+    case "IGNORED":
+      return "ignorada";
     case "PENDING":
       return "pendente";
     case "PLANNED":
@@ -172,6 +177,15 @@ function toEntryDto(
     expectedPaymentMethodId: row.expectedPaymentMethodId ?? null,
     lastSettledAccountId: settledInfo?.lastSettledAccountId ?? null,
     settledAccountIds: settledInfo?.settledAccountIds ?? [],
+    lastSettledPaymentMethodId: settledInfo?.lastSettledPaymentMethodId ?? null,
+    activeSettlementCount: settledInfo?.activeSettlementCount ?? 0,
+    latestSettlementMovementId: settledInfo?.latestSettlementMovementId ?? null,
+    latestSettlementAmountMinor: settledInfo?.latestSettlementAmountMinor ??
+      null,
+    latestSettlementCurrencyCode: settledInfo?.latestSettlementCurrencyCode ??
+      null,
+    latestSettlementEntryCurrencyMinor:
+      settledInfo?.latestSettlementEntryCurrencyMinor ?? null,
     competenceDate: row.competenceDate,
     dueDate: row.dueDate,
     lastSettlementDate: row.lastSettlementDate,
@@ -190,6 +204,7 @@ function toEntryDto(
     createdByUserId: row.createdByUserId,
     cancelledAt: row.cancelledAt ? row.cancelledAt.toISOString() : null,
     cancellationReason: row.cancellationReason,
+    ...mapIgnoredFieldsFromRow(row),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -280,7 +295,9 @@ export class CommitmentService {
 
       return rows.map((row) => {
         const linked = entries.filter((e) =>
-          e.commitmentId === row.id && e.status !== "CANCELLED"
+          e.commitmentId === row.id &&
+          e.status !== "CANCELLED" &&
+          e.status !== "IGNORED"
         );
         let paid = 0;
         let open = 0;
@@ -1014,7 +1031,7 @@ export class CommitmentService {
       let open = 0;
       let remaining = 0n;
       for (const e of rows) {
-        if (e.status === "CANCELLED") continue;
+        if (e.status === "CANCELLED" || e.status === "IGNORED") continue;
         if (e.status === "SETTLED") {
           paid += 1;
         } else {
@@ -1952,7 +1969,7 @@ export class CommitmentService {
     let open = 0;
     let remaining = 0n;
     for (const e of rows) {
-      if (e.status === "CANCELLED") continue;
+      if (e.status === "CANCELLED" || e.status === "IGNORED") continue;
       if (e.status === "SETTLED") paid += 1;
       else {
         open += 1;

@@ -15,7 +15,7 @@ export function AuthShellLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="min-h-screen grid grid-cols-1 lg:grid-cols-[44%_56%] bg-[var(--bg-canvas)]">
+    <div className="min-h-full grid grid-cols-1 lg:grid-cols-[44%_56%] bg-[var(--bg-canvas)]">
       {/* Coluna Editorial Sólida (Sem gradientes decorativos) */}
       <aside className="hidden lg:flex flex-col justify-between bg-[#164E63] text-white p-10 xl:p-12">
         <div>

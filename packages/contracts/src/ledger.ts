@@ -47,6 +47,7 @@ export const EntryStatusSchema = z.enum([
   "PARTIALLY_SETTLED",
   "SETTLED",
   "CANCELLED",
+  "IGNORED",
 ]);
 export type EntryStatus = z.infer<typeof EntryStatusSchema>;
 
@@ -60,6 +61,7 @@ export const EffectiveEntryStatusSchema = z.enum([
   "SETTLED",
   "OVERDUE",
   "CANCELLED",
+  "IGNORED",
 ]);
 export type EffectiveEntryStatus = z.infer<typeof EffectiveEntryStatusSchema>;
 
@@ -409,6 +411,13 @@ export const FinancialEntryDtoSchema = z.object({
   settledAccountIds: z.array(UuidSchema).optional(),
   lastSettledPaymentMethodId: UuidSchema.nullable().optional(),
   lastSettledPaymentMethodName: z.string().nullable().optional(),
+  activeSettlementCount: z.number().int().nonnegative().optional(),
+  latestSettlementMovementId: UuidSchema.nullable().optional(),
+  latestSettlementAmountMinor: PositiveAmountMinorSchema.nullable().optional(),
+  latestSettlementCurrencyCode: CurrencyCodeSchema.nullable().optional(),
+  latestSettlementEntryCurrencyMinor: PositiveAmountMinorSchema.nullable()
+    .optional(),
+  hasLinkedReserveMovement: z.boolean().optional(),
   paymentMethodId: UuidSchema.nullable().optional(),
   paymentMethodName: z.string().nullable().optional(),
   competenceDate: CivilDateSchema,
@@ -429,6 +438,11 @@ export const FinancialEntryDtoSchema = z.object({
   createdByUserId: UuidSchema,
   cancelledAt: IsoTimestampSchema.nullable(),
   cancellationReason: z.string().nullable(),
+  ignoredAt: IsoTimestampSchema.nullable().optional(),
+  ignoredByUserId: UuidSchema.nullable().optional(),
+  ignoredByUserName: z.string().nullable().optional(),
+  ignoredReason: z.string().nullable().optional(),
+  statusBeforeIgnore: z.enum(["PLANNED", "PENDING"]).nullable().optional(),
   createdAt: IsoTimestampSchema,
   updatedAt: IsoTimestampSchema,
 });
@@ -639,6 +653,13 @@ export const ListEntriesQuerySchema = PaginationQuerySchema.extend({
   accountId: UuidSchema.optional(),
   paymentMethodId: UuidSchema.optional(),
   search: z.string().trim().max(120).optional(),
+  includeIgnored: z
+    .preprocess(
+      (v) => v === true || v === "true" || v === "1",
+      z.boolean(),
+    )
+    .optional()
+    .default(false),
 });
 export type ListEntriesQuery = z.infer<typeof ListEntriesQuerySchema>;
 
@@ -660,9 +681,13 @@ export const SettleEntryResponseSchema = z.object({
 });
 export type SettleEntryResponse = z.infer<typeof SettleEntryResponseSchema>;
 
+export const PostReversalActionSchema = z.enum(["KEEP_OPEN", "CANCEL"]);
+export type PostReversalAction = z.infer<typeof PostReversalActionSchema>;
+
 export const ReverseEntryRequestSchema = z.object({
   ledgerMovementId: UuidSchema.optional(),
   reason: z.string().trim().min(3).max(500),
+  postReversalAction: PostReversalActionSchema.optional(),
   closedCycleOverrideReason: z.string().trim().min(5).max(500).optional(),
 });
 export type ReverseEntryRequest = z.infer<typeof ReverseEntryRequestSchema>;
@@ -672,6 +697,62 @@ export const CancelEntryRequestSchema = z.object({
   closedCycleOverrideReason: z.string().trim().min(5).max(500).optional(),
 });
 export type CancelEntryRequest = z.infer<typeof CancelEntryRequestSchema>;
+
+const OptionalShortReasonSchema = z.preprocess(
+  (v) => (typeof v === "string" && v.trim() === "" ? undefined : v),
+  z.string().trim().max(500).optional(),
+);
+
+export const IgnoreEntryRequestSchema = z.object({
+  reason: OptionalShortReasonSchema,
+  closedCycleOverrideReason: z.string().trim().min(5).max(500).optional(),
+});
+export type IgnoreEntryRequest = z.infer<typeof IgnoreEntryRequestSchema>;
+
+export const RestoreEntryRequestSchema = z.object({
+  reason: OptionalShortReasonSchema,
+  closedCycleOverrideReason: z.string().trim().min(5).max(500).optional(),
+});
+export type RestoreEntryRequest = z.infer<typeof RestoreEntryRequestSchema>;
+
+export const IgnoredEntriesSummaryQuerySchema = z.object({
+  from: CivilDateSchema.optional(),
+  to: CivilDateSchema.optional(),
+  dateField: z.enum(["competence", "due"]).optional().default("competence"),
+  entryKind: EntryKindSchema.optional(),
+  categoryId: UuidSchema.optional(),
+  subcategoryId: UuidSchema.optional(),
+  accountId: UuidSchema.optional(),
+  paymentMethodId: UuidSchema.optional(),
+  search: z.string().trim().max(120).optional(),
+  dreEligibleOnly: z
+    .preprocess(
+      (v) => v === true || v === "true" || v === "1",
+      z.boolean(),
+    )
+    .optional()
+    .default(false),
+});
+export type IgnoredEntriesSummaryQuery = z.infer<
+  typeof IgnoredEntriesSummaryQuerySchema
+>;
+
+export const IgnoredEntriesCurrencySummarySchema = z.object({
+  currencyCode: CurrencyCodeSchema,
+  count: z.number().int().nonnegative(),
+  totalPlannedMinor: NonNegativeAmountMinorSchema,
+});
+export type IgnoredEntriesCurrencySummary = z.infer<
+  typeof IgnoredEntriesCurrencySummarySchema
+>;
+
+export const IgnoredEntriesSummaryDtoSchema = z.object({
+  totalCount: z.number().int().nonnegative(),
+  byCurrency: z.array(IgnoredEntriesCurrencySummarySchema),
+});
+export type IgnoredEntriesSummaryDto = z.infer<
+  typeof IgnoredEntriesSummaryDtoSchema
+>;
 
 export const EntryAttachmentDtoSchema = z.object({
   id: UuidSchema,

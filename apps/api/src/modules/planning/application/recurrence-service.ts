@@ -37,6 +37,7 @@ import {
   isNull,
   lte,
   ne,
+  notInArray,
   or,
   sql,
 } from "drizzle-orm";
@@ -53,7 +54,10 @@ import {
 } from "../../../shared/domain/errors.ts";
 import type { AuditService } from "../../audit/application/audit-service.ts";
 import { organizations } from "../../identity/infrastructure/schema.ts";
-import { computeEffectiveEntryStatus } from "../../ledger/domain/balance-calculator.ts";
+import {
+  computeEffectiveEntryStatus,
+  mapIgnoredFieldsFromRow,
+} from "../../ledger/domain/balance-calculator.ts";
 import {
   applySettledAccountsToEntryDtosInTx,
   type EntrySettledAccountsInfo,
@@ -86,6 +90,7 @@ import { evaluateRecurrenceDeviation } from "../domain/deviation-detector.ts";
 import {
   type MaterializedOccurrencePlan,
   planOccurrencesForRange,
+  shouldSkipSlotDueToIgnoredOccurrence,
 } from "../domain/recurrence-calculator.ts";
 import { annualCycles, recurrenceRules } from "../infrastructure/schema.ts";
 import type { ClosedCycleGuard } from "./closed-cycle-guard.ts";
@@ -173,6 +178,15 @@ function toEntryDto(
     expectedPaymentMethodId: row.expectedPaymentMethodId ?? null,
     lastSettledAccountId: settledInfo?.lastSettledAccountId ?? null,
     settledAccountIds: settledInfo?.settledAccountIds ?? [],
+    lastSettledPaymentMethodId: settledInfo?.lastSettledPaymentMethodId ?? null,
+    activeSettlementCount: settledInfo?.activeSettlementCount ?? 0,
+    latestSettlementMovementId: settledInfo?.latestSettlementMovementId ?? null,
+    latestSettlementAmountMinor: settledInfo?.latestSettlementAmountMinor ??
+      null,
+    latestSettlementCurrencyCode: settledInfo?.latestSettlementCurrencyCode ??
+      null,
+    latestSettlementEntryCurrencyMinor:
+      settledInfo?.latestSettlementEntryCurrencyMinor ?? null,
     competenceDate: row.competenceDate,
     dueDate: row.dueDate,
     lastSettlementDate: row.lastSettlementDate,
@@ -195,6 +209,7 @@ function toEntryDto(
     createdByUserId: row.createdByUserId,
     cancelledAt: row.cancelledAt ? row.cancelledAt.toISOString() : null,
     cancellationReason: row.cancellationReason,
+    ...mapIgnoredFieldsFromRow(row),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -808,7 +823,7 @@ export class RecurrenceService {
           and(
             eq(financialEntries.organizationId, tx.organizationId),
             eq(financialEntries.recurrenceRuleId, rule.id),
-            ne(financialEntries.status, "CANCELLED"),
+            notInArray(financialEntries.status, ["CANCELLED", "IGNORED"]),
             gte(financialEntries.competenceDate, checkRangeStart),
             lte(financialEntries.competenceDate, checkRangeEnd),
           ),
@@ -1491,6 +1506,13 @@ export class RecurrenceService {
         entry.recurrenceRuleId,
         true,
       );
+
+      if (entry.status === "IGNORED") {
+        throw new DomainInvariantError(
+          "Esta previsão está ignorada. Restaure-a antes de editar na série.",
+          "RECURRENCE_IMMUTABLE_HISTORY",
+        );
+      }
 
       if (
         (entry.status === "SETTLED" || entry.status === "CANCELLED") &&
@@ -2345,7 +2367,48 @@ export class RecurrenceService {
       };
     }
 
-    let slotsToInsert = writableSlots;
+    const ignoredRows = await tx.db
+      .select({
+        occurrenceKey: financialEntries.recurrenceOccurrenceKey,
+        competenceDate: financialEntries.competenceDate,
+        dueDate: financialEntries.dueDate,
+      })
+      .from(financialEntries)
+      .where(
+        and(
+          eq(financialEntries.organizationId, tx.organizationId),
+          eq(financialEntries.contextId, rule.contextId),
+          eq(financialEntries.recurrenceRuleId, rule.id),
+          eq(financialEntries.status, "IGNORED"),
+        ),
+      );
+
+    let slotsToInsert: MaterializedOccurrencePlan[] = [];
+    let skippedIgnoredCount = 0;
+    for (const slot of writableSlots) {
+      if (
+        shouldSkipSlotDueToIgnoredOccurrence({
+          frequency: rule.frequency,
+          customIntervalUnit: rule.customIntervalUnit,
+          customIntervalValue: rule.customIntervalValue,
+          slot,
+          ignoredOccurrences: ignoredRows,
+        })
+      ) {
+        skippedIgnoredCount += 1;
+      } else {
+        slotsToInsert.push(slot);
+      }
+    }
+
+    if (slotsToInsert.length === 0) {
+      return {
+        generatedCount: 0,
+        skippedExistingCount: skippedIgnoredCount,
+        skippedConflictCount: 0,
+      };
+    }
+
     let skippedOccupiedCount = 0;
     let skippedSelfExistingCount = 0;
     const allowMultiple = rule.subcategoryId
@@ -2358,7 +2421,7 @@ export class RecurrenceService {
     ) {
       const uniqueMonths = [
         ...new Set(
-          writableSlots.map((s) => s.competenceDate.slice(0, 7)),
+          slotsToInsert.map((s) => s.competenceDate.slice(0, 7)),
         ),
       ].sort();
       const conflictByMonth = new Map<
@@ -2378,8 +2441,8 @@ export class RecurrenceService {
         }
       }
       const seenMonthsInBatch = new Set<string>();
-      slotsToInsert = [];
-      for (const slot of writableSlots) {
+      const nonConflictingSlots: MaterializedOccurrencePlan[] = [];
+      for (const slot of slotsToInsert) {
         const ym = slot.competenceDate.slice(0, 7);
         const existingConflict = conflictByMonth.get(ym);
         if (existingConflict) {
@@ -2395,12 +2458,14 @@ export class RecurrenceService {
           continue;
         }
         seenMonthsInBatch.add(ym);
-        slotsToInsert.push(slot);
+        nonConflictingSlots.push(slot);
       }
+      slotsToInsert = nonConflictingSlots;
       if (slotsToInsert.length === 0) {
         return {
           generatedCount: 0,
-          skippedExistingCount: skippedSelfExistingCount + skippedOccupiedCount,
+          skippedExistingCount: skippedIgnoredCount +
+            skippedSelfExistingCount + skippedOccupiedCount,
           skippedConflictCount: skippedOccupiedCount,
         };
       }
@@ -2517,8 +2582,8 @@ export class RecurrenceService {
 
     return {
       generatedCount: inserted.length,
-      skippedExistingCount: skippedSelfExistingCount + skippedOccupiedCount +
-        (valuesToInsert.length - inserted.length),
+      skippedExistingCount: skippedIgnoredCount + skippedSelfExistingCount +
+        skippedOccupiedCount + (valuesToInsert.length - inserted.length),
       skippedConflictCount: skippedOccupiedCount,
     };
   }

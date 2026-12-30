@@ -9,12 +9,15 @@ import {
   CreatePaymentMethodRequestSchema,
   CreateTransferRequestSchema,
   EntryClassificationPrefillQuerySchema,
+  IgnoredEntriesSummaryQuerySchema,
+  IgnoreEntryRequestSchema,
   ListAccountsQuerySchema,
   ListEntriesQuerySchema,
   ListPaymentMethodsQuerySchema,
   PaginationQuerySchema,
   PlannedVsActualQuerySchema,
   ReconciliationPreviewRequestSchema,
+  RestoreEntryRequestSchema,
   ReverseEntryRequestSchema,
   ReverseTransferRequestSchema,
   SettleEntryRequestSchema,
@@ -235,6 +238,19 @@ export function createLedgerRoutes(
     },
   );
 
+  router.get("/contexts/:contextId/entries/ignored-summary", async (c) => {
+    const auth = requireAuth(c);
+    const contextId = parseUuidParam(c, "contextId");
+    const query = parseQuery(c, IgnoredEntriesSummaryQuerySchema);
+    const res = await ledgerService.getIgnoredSummary(
+      auth.organizationId,
+      auth.userId,
+      contextId,
+      query,
+    );
+    return jsonSuccess(c, res);
+  });
+
   router.get("/contexts/:contextId/entries", async (c) => {
     const auth = requireAuth(c);
     const contextId = parseUuidParam(c, "contextId");
@@ -298,16 +314,18 @@ export function createLedgerRoutes(
     const auth = requireAuth(c);
     const entryId = parseUuidParam(c, "entryId");
     const body = await parseJsonBody(c, ReverseEntryRequestSchema);
+    const idempotencyKey = c.req.header("idempotency-key")?.trim();
     const res = await ledgerService.reverseEntry(
       auth.organizationId,
       auth.userId,
       entryId,
       body,
+      idempotencyKey,
     );
     return jsonSuccess(
       c,
-      { entry: res.entry, reversalMovement: res.reversalMovement },
-      200,
+      res.body,
+      res.status as ContentfulStatusCode,
       res.warnings,
     );
   });
@@ -323,6 +341,88 @@ export function createLedgerRoutes(
       body,
     );
     return jsonSuccess(c, res.entry, 200, res.warnings);
+  });
+
+  router.post("/entries/:entryId/ignore", async (c) => {
+    const auth = requireAuth(c);
+    const entryId = parseUuidParam(c, "entryId");
+    const rawText = await c.req.text();
+    let parsedRaw: unknown = {};
+    if (rawText.trim().length > 0) {
+      try {
+        parsedRaw = JSON.parse(rawText);
+      } catch {
+        throw new ValidationError(
+          "Corpo da requisição JSON inválido ou malformado.",
+        );
+      }
+    }
+    const parsed = IgnoreEntryRequestSchema.safeParse(parsedRaw);
+    if (!parsed.success) {
+      throw new ValidationError(
+        "Os dados enviados não passaram na validação.",
+        parsed.error.issues.map((issue) => ({
+          field: issue.path.length > 0 ? issue.path.join(".") : undefined,
+          reason: issue.message,
+          code: issue.code,
+        })),
+      );
+    }
+    const idempotencyKey = c.req.header("idempotency-key")?.trim();
+    const res = await ledgerService.ignoreEntry(
+      auth.organizationId,
+      auth.userId,
+      entryId,
+      parsed.data,
+      idempotencyKey,
+    );
+    return jsonSuccess(
+      c,
+      res.body.entry,
+      res.status as ContentfulStatusCode,
+      res.body.warnings,
+    );
+  });
+
+  router.post("/entries/:entryId/restore", async (c) => {
+    const auth = requireAuth(c);
+    const entryId = parseUuidParam(c, "entryId");
+    const rawText = await c.req.text();
+    let parsedRaw: unknown = {};
+    if (rawText.trim().length > 0) {
+      try {
+        parsedRaw = JSON.parse(rawText);
+      } catch {
+        throw new ValidationError(
+          "Corpo da requisição JSON inválido ou malformado.",
+        );
+      }
+    }
+    const parsed = RestoreEntryRequestSchema.safeParse(parsedRaw);
+    if (!parsed.success) {
+      throw new ValidationError(
+        "Os dados enviados não passaram na validação.",
+        parsed.error.issues.map((issue) => ({
+          field: issue.path.length > 0 ? issue.path.join(".") : undefined,
+          reason: issue.message,
+          code: issue.code,
+        })),
+      );
+    }
+    const idempotencyKey = c.req.header("idempotency-key")?.trim();
+    const res = await ledgerService.restoreEntry(
+      auth.organizationId,
+      auth.userId,
+      entryId,
+      parsed.data,
+      idempotencyKey,
+    );
+    return jsonSuccess(
+      c,
+      res.body.entry,
+      res.status as ContentfulStatusCode,
+      res.body.warnings,
+    );
   });
 
   router.delete("/entries/:entryId", async (c) => {

@@ -19,14 +19,19 @@ import type {
   FinancialAccountDto,
   FinancialEntryDto,
   FinancialWarning,
+  IgnoredEntriesSummaryDto,
+  IgnoredEntriesSummaryQuery,
+  IgnoreEntryRequest,
   LedgerMovementDto,
   ListEntriesQuery,
   PaginationMeta,
   PendingDeviationDto,
   PlannedVsActualQuery,
   PlannedVsActualRowDto,
+  PostReversalAction,
   ReconciliationPreviewRequest,
   ReconciliationPreviewResponse,
+  RestoreEntryRequest,
   ReverseEntryRequest,
   ReverseTransferRequest,
   SettleEntryRequest,
@@ -38,6 +43,8 @@ import type {
 } from "@finance/contracts";
 import { parseEntryStatusFilter } from "@finance/contracts";
 import {
+  CivilDate,
+  computeOperationalWindowEnd,
   convertMoney,
   CurrencyRegistry,
   ExchangeRate,
@@ -51,8 +58,10 @@ import {
   gte,
   ilike,
   inArray,
+  isNull,
   lte,
   ne,
+  notInArray,
   or,
   sql,
 } from "drizzle-orm";
@@ -66,6 +75,7 @@ import { type ClockPort, SystemClock } from "../../../shared/domain/clock.ts";
 import { generateUuidV7 } from "../../../shared/domain/entity-id.ts";
 import {
   DomainInvariantError,
+  DuplicateResourceError,
   ResourceNotFoundError,
 } from "../../../shared/domain/errors.ts";
 import type { AuditService } from "../../audit/application/audit-service.ts";
@@ -86,10 +96,12 @@ import type {
   ActiveReserveCheckPort,
   UncoveredReserveEvaluatorPort,
 } from "../../reserves/application/reserve-ports.ts";
+import { reserveMovements } from "../../reserves/infrastructure/schema.ts";
 import {
   computeDerivedBalanceMinor,
   computeEffectiveEntryStatus,
   computeEntrySettlementTransition,
+  mapIgnoredFieldsFromRow,
 } from "../domain/balance-calculator.ts";
 import type { LocalAttachmentStorage } from "../infrastructure/attachment-storage.ts";
 import {
@@ -204,6 +216,14 @@ function toEntryDto(
     lastSettledAccountId: settledInfo?.lastSettledAccountId ?? null,
     settledAccountIds: settledInfo?.settledAccountIds ?? [],
     lastSettledPaymentMethodId: settledInfo?.lastSettledPaymentMethodId ?? null,
+    activeSettlementCount: settledInfo?.activeSettlementCount ?? 0,
+    latestSettlementMovementId: settledInfo?.latestSettlementMovementId ?? null,
+    latestSettlementAmountMinor: settledInfo?.latestSettlementAmountMinor ??
+      null,
+    latestSettlementCurrencyCode: settledInfo?.latestSettlementCurrencyCode ??
+      null,
+    latestSettlementEntryCurrencyMinor:
+      settledInfo?.latestSettlementEntryCurrencyMinor ?? null,
     competenceDate: row.competenceDate,
     dueDate: row.dueDate,
     lastSettlementDate: row.lastSettlementDate,
@@ -226,6 +246,7 @@ function toEntryDto(
     createdByUserId: row.createdByUserId,
     cancelledAt: row.cancelledAt ? row.cancelledAt.toISOString() : null,
     cancellationReason: row.cancellationReason,
+    ...mapIgnoredFieldsFromRow(row),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -294,6 +315,10 @@ export interface DeviationEvaluatorPort {
     tx: TenantTransaction,
     ruleId: string,
   ): Promise<PendingDeviationDto | null>;
+}
+
+export interface ReverseEntryInTxOptions {
+  readonly suppressLinkedReserveWarning?: boolean;
 }
 
 export class LedgerService {
@@ -982,8 +1007,8 @@ export class LedgerService {
         );
       }
 
-      if (query.status) {
-        const statuses = parseEntryStatusFilter(query.status);
+      const statuses = query.status ? parseEntryStatusFilter(query.status) : [];
+      if (statuses.length > 0) {
         const hasOverdue = statuses.includes("OVERDUE");
         const statusPredicates = statuses.map((s) => {
           if (s === "OVERDUE") {
@@ -1002,6 +1027,8 @@ export class LedgerService {
         } else if (statusPredicates.length > 1) {
           conditions.push(or(...statusPredicates)!);
         }
+      } else if (!query.includeIgnored) {
+        conditions.push(ne(financialEntries.status, "IGNORED"));
       }
 
       const whereClause = and(...conditions);
@@ -1037,6 +1064,108 @@ export class LedgerService {
             : Math.ceil(totalItems / query.pageSize),
         },
       };
+    });
+  }
+
+  async getIgnoredSummary(
+    organizationId: string,
+    userId: string,
+    contextId: string,
+    query: IgnoredEntriesSummaryQuery,
+  ): Promise<IgnoredEntriesSummaryDto> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      await this.authz.requireContextPermission(tx, contextId, "entry:read");
+
+      const conditions = [
+        eq(financialEntries.organizationId, tx.organizationId),
+        eq(financialEntries.contextId, contextId),
+        eq(financialEntries.status, "IGNORED"),
+      ];
+
+      const dateCol = query.dateField === "due"
+        ? financialEntries.dueDate
+        : financialEntries.competenceDate;
+
+      if (query.from) conditions.push(gte(dateCol, query.from));
+      if (query.to) conditions.push(lte(dateCol, query.to));
+      if (query.entryKind) {
+        conditions.push(eq(financialEntries.entryKind, query.entryKind));
+      }
+      if (query.categoryId) {
+        conditions.push(eq(financialEntries.categoryId, query.categoryId));
+      }
+      if (query.subcategoryId) {
+        conditions.push(
+          eq(financialEntries.subcategoryId, query.subcategoryId),
+        );
+      }
+      if (query.accountId) {
+        conditions.push(
+          eq(financialEntries.expectedAccountId, query.accountId),
+        );
+      }
+      if (query.paymentMethodId) {
+        conditions.push(
+          eq(financialEntries.expectedPaymentMethodId, query.paymentMethodId),
+        );
+      }
+      if (query.dreEligibleOnly) {
+        conditions.push(eq(financialEntries.dreEligible, true));
+      }
+      if (query.search) {
+        const pattern = `%${query.search}%`;
+        conditions.push(
+          or(
+            ilike(financialEntries.description, pattern),
+            ilike(financialEntries.notes, pattern),
+            sql`EXISTS (
+              SELECT 1 FROM categories c
+              WHERE c.organization_id = ${tx.organizationId}
+                AND (c.id = ${financialEntries.categoryId} OR c.id = ${financialEntries.subcategoryId})
+                AND c.name ILIKE ${pattern}
+            )`,
+            sql`EXISTS (
+              SELECT 1 FROM account_payment_methods apm
+              WHERE apm.organization_id = ${tx.organizationId}
+                AND apm.id = ${financialEntries.expectedPaymentMethodId}
+                AND apm.name ILIKE ${pattern}
+            )`,
+          )!,
+        );
+      }
+
+      const rows = await tx.db
+        .select({
+          currencyCode: financialEntries.currencyCode,
+          plannedAmountMinor: financialEntries.plannedAmountMinor,
+        })
+        .from(financialEntries)
+        .where(and(...conditions));
+
+      const grouped = new Map<
+        string,
+        { count: number; totalPlannedMinor: bigint }
+      >();
+      let totalCount = 0;
+
+      for (const row of rows) {
+        const code = row.currencyCode.trim();
+        const curr = grouped.get(code) ?? { count: 0, totalPlannedMinor: 0n };
+        curr.count += 1;
+        curr.totalPlannedMinor += row.plannedAmountMinor;
+        grouped.set(code, curr);
+        totalCount += 1;
+      }
+
+      const byCurrency = Array.from(grouped.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([currencyCode, stats]) => ({
+          currencyCode,
+          count: stats.count,
+          totalPlannedMinor: Number(stats.totalPlannedMinor),
+        }));
+
+      return { totalCount, byCurrency };
     });
   }
 
@@ -1110,7 +1239,7 @@ export class LedgerService {
         matched.status !== "PARTIALLY_SETTLED"
       ) {
         throw new DomainInvariantError(
-          "Esta previsão já foi liquidada ou cancelada por outra operação.",
+          "Esta previsão já foi liquidada, cancelada ou ignorada por outra operação.",
           "IMMUTABLE_SETTLED_ENTRY",
         );
       }
@@ -1422,6 +1551,11 @@ export class LedgerService {
       if (existing.status === "CANCELLED") {
         throw new DomainInvariantError(
           "Não é possível editar um lançamento cancelado.",
+        );
+      }
+      if (existing.status === "IGNORED") {
+        throw new DomainInvariantError(
+          "Não é possível editar uma previsão ignorada. Restaure-a antes de editar.",
         );
       }
 
@@ -1972,6 +2106,7 @@ export class LedgerService {
     entryId: string,
     input: ReverseEntryRequest,
     warningsOut?: FinancialWarning[],
+    options?: ReverseEntryInTxOptions,
   ): Promise<
     { entry: FinancialEntryDto; reversalMovement: LedgerMovementDto }
   > {
@@ -2006,6 +2141,95 @@ export class LedgerService {
       "entry:reverse",
     );
 
+    const postReversalAction: PostReversalAction = input.postReversalAction ??
+      "KEEP_OPEN";
+
+    if (postReversalAction === "CANCEL") {
+      await this.authz.requireContextPermission(
+        tx,
+        entry.contextId,
+        "entry:cancel",
+      );
+    }
+
+    const activeSettlements = await tx.db
+      .select()
+      .from(ledgerMovements)
+      .where(
+        and(
+          eq(ledgerMovements.organizationId, tx.organizationId),
+          eq(ledgerMovements.financialEntryId, entryId),
+          eq(ledgerMovements.movementType, "ENTRY_SETTLEMENT"),
+          isNull(ledgerMovements.reversedByMovementId),
+        ),
+      )
+      .orderBy(
+        desc(ledgerMovements.movementDate),
+        desc(ledgerMovements.createdAt),
+        desc(ledgerMovements.id),
+      );
+
+    const original = input.ledgerMovementId
+      ? activeSettlements.find((m) => m.id === input.ledgerMovementId)
+      : activeSettlements[0];
+
+    if (!original) {
+      throw new DomainInvariantError(
+        "Nenhuma liquidação ativa encontrada para estorno.",
+      );
+    }
+
+    // Recalculate active settled amount strictly in entry's currency before any write
+    // so partial reversals with postReversalAction === "CANCEL" fail fast.
+    const entryCurrency = entry.currencyCode.trim();
+    const remainingSettlements = activeSettlements.filter(
+      (m) => m.id !== original.id,
+    );
+
+    let nextSettled = 0n;
+    for (const rem of remainingSettlements) {
+      const remCurrency = rem.currencyCode.trim();
+      if (remCurrency === entryCurrency) {
+        nextSettled += rem.amountMinor;
+      } else {
+        const converted = convertMoney(
+          Money.fromMinor(rem.amountMinor, remCurrency),
+          entryCurrency,
+          ExchangeRate.of(
+            entryCurrency,
+            remCurrency,
+            rem.appliedExchangeRate,
+          ),
+        );
+        nextSettled += converted.amountMinor;
+      }
+    }
+
+    if (
+      postReversalAction === "CANCEL" &&
+      (remainingSettlements.length > 0 || nextSettled > 0n)
+    ) {
+      const reasonMsg = nextSettled > 0n
+        ? `Este lançamento ainda terá ${
+          Money.fromMinor(nextSettled, entryCurrency).format("pt-BR")
+        } ${
+          entry.entryKind === "INCOME" ? "recebidos" : "pagos"
+        } após este estorno. Escolha 'Estornar e manter em aberto' ou estorne os demais ${
+          entry.entryKind === "INCOME" ? "recebimentos" : "pagamentos"
+        } antes.`
+        : "Este lançamento ainda possui outra liquidação ativa registrada. Escolha 'Estornar e manter em aberto' ou estorne as demais liquidações antes.";
+
+      throw new DomainInvariantError(
+        reasonMsg,
+        "BUSINESS_RULE_VIOLATION",
+        [{
+          field: "postReversalAction",
+          code: "PARTIAL_REVERSAL_CANNOT_CANCEL",
+          reason: reasonMsg,
+        }],
+      );
+    }
+
     const cycleCheck = this.closedCycleGuard
       ? await this.closedCycleGuard.assertPeriodWritable(tx, {
         contextId: entry.contextId,
@@ -2013,44 +2237,26 @@ export class LedgerService {
         overrideReason: input.closedCycleOverrideReason,
         entityType: "financial_entry",
         entityId: entryId,
-        actionSummary: "Estorno de lançamento financeiro",
+        actionSummary: postReversalAction === "CANCEL"
+          ? "Estorno e cancelamento de lançamento financeiro"
+          : "Estorno de lançamento financeiro",
         beforeState: {
           settledAmountMinor: Number(entry.settledAmountMinor),
           status: entry.status,
+          lastSettlementDate: entry.lastSettlementDate,
         },
-        afterState: { reason: input.reason },
+        afterState: {
+          reason: input.reason,
+          postReversalAction,
+          status: postReversalAction === "CANCEL" ? "CANCELLED" : undefined,
+        },
       })
       : { isClosedCycle: false, cycleId: null };
-
-    const settlementConditions = [
-      eq(ledgerMovements.organizationId, tx.organizationId),
-      eq(ledgerMovements.financialEntryId, entryId),
-      eq(ledgerMovements.movementType, "ENTRY_SETTLEMENT"),
-      sql`${ledgerMovements.reversedByMovementId} IS NULL`,
-    ];
-    if (input.ledgerMovementId) {
-      settlementConditions.push(
-        eq(ledgerMovements.id, input.ledgerMovementId),
-      );
-    }
-
-    const movRows = await tx.db
-      .select()
-      .from(ledgerMovements)
-      .where(and(...settlementConditions))
-      .orderBy(desc(ledgerMovements.createdAt))
-      .limit(1);
-
-    const original = movRows[0];
-    if (!original) {
-      throw new DomainInvariantError(
-        "Nenhuma liquidação ativa encontrada para estorno.",
-      );
-    }
 
     const reversalId = generateUuidV7();
     const oppositeDirection = original.direction === "IN" ? "OUT" : "IN";
     const today = await this.getContextTodayInTx(tx, entry.contextId);
+    const now = this.clock.now();
 
     const [reversalMovement] = await tx.db
       .insert(ledgerMovements)
@@ -2081,45 +2287,14 @@ export class LedgerService {
       .set({ reversedByMovementId: reversalId })
       .where(eq(ledgerMovements.id, original.id));
 
-    // Recalculate active settled amount strictly in entry's currency so cross-currency
-    // settlements never corrupt settledAmountMinor on reversal.
-    const entryCurrency = entry.currencyCode.trim();
-    const remainingSettlements = await tx.db
-      .select({
-        amountMinor: ledgerMovements.amountMinor,
-        currencyCode: ledgerMovements.currencyCode,
-        appliedExchangeRate: ledgerMovements.appliedExchangeRate,
-      })
-      .from(ledgerMovements)
-      .where(
-        and(
-          eq(ledgerMovements.organizationId, tx.organizationId),
-          eq(ledgerMovements.financialEntryId, entryId),
-          eq(ledgerMovements.movementType, "ENTRY_SETTLEMENT"),
-          sql`${ledgerMovements.reversedByMovementId} IS NULL`,
-        ),
-      );
+    const nextLastSettlementDate =
+      remainingSettlements.length === 0 || nextSettled === 0n
+        ? null
+        : remainingSettlements[0].movementDate;
 
-    let nextSettled = 0n;
-    for (const rem of remainingSettlements) {
-      const remCurrency = rem.currencyCode.trim();
-      if (remCurrency === entryCurrency) {
-        nextSettled += rem.amountMinor;
-      } else {
-        const converted = convertMoney(
-          Money.fromMinor(rem.amountMinor, remCurrency),
-          entryCurrency,
-          ExchangeRate.of(
-            entryCurrency,
-            remCurrency,
-            rem.appliedExchangeRate,
-          ),
-        );
-        nextSettled += converted.amountMinor;
-      }
-    }
-
-    const nextStatus: EntryStatus = nextSettled === 0n
+    const nextStatus: EntryStatus = postReversalAction === "CANCEL"
+      ? "CANCELLED"
+      : nextSettled === 0n
       ? "PENDING"
       : nextSettled >= entry.plannedAmountMinor
       ? "SETTLED"
@@ -2129,13 +2304,21 @@ export class LedgerService {
       .update(financialEntries)
       .set({
         settledAmountMinor: nextSettled,
+        lastSettlementDate: nextLastSettlementDate,
         status: nextStatus,
+        ...(postReversalAction === "CANCEL"
+          ? {
+            cancelledAt: now,
+            cancelledByUserId: tx.userId,
+            cancellationReason: input.reason,
+          }
+          : {}),
         ...(cycleCheck.isClosedCycle && input.closedCycleOverrideReason
           ? {
             closedCycleOverrideReason: input.closedCycleOverrideReason.trim(),
           }
           : {}),
-        updatedAt: new Date(),
+        updatedAt: now,
       })
       .where(eq(financialEntries.id, entryId))
       .returning();
@@ -2172,14 +2355,67 @@ export class LedgerService {
       beforeState: {
         settledAmountMinor: Number(entry.settledAmountMinor),
         status: entry.status,
+        lastSettlementDate: entry.lastSettlementDate,
       },
       afterState: {
         settledAmountMinor: Number(nextSettled),
         status: nextStatus,
+        lastSettlementDate: nextLastSettlementDate,
         reversalMovementId: reversalId,
+        postReversalAction,
       },
-      metadata: { reason: input.reason, reversedMovementId: original.id },
+      metadata: {
+        reason: input.reason,
+        reversedMovementId: original.id,
+        postReversalAction,
+      },
     });
+
+    if (postReversalAction === "CANCEL") {
+      await this.audit.log(tx, {
+        contextId: entry.contextId,
+        action: "ENTRY_CANCELLED",
+        entityType: "financial_entry",
+        entityId: entryId,
+        beforeState: {
+          status: entry.status,
+          settledAmountMinor: Number(entry.settledAmountMinor),
+        },
+        afterState: {
+          status: "CANCELLED",
+          reason: input.reason,
+        },
+        metadata: {
+          triggeredByReversalMovementId: reversalId,
+          reversedMovementId: original.id,
+        },
+      });
+    }
+
+    if (!options?.suppressLinkedReserveWarning && warningsOut) {
+      const activeReserveRows = await tx.db
+        .select({ id: reserveMovements.id })
+        .from(reserveMovements)
+        .where(
+          and(
+            eq(reserveMovements.organizationId, tx.organizationId),
+            eq(reserveMovements.linkedEntryId, entryId),
+            isNull(reserveMovements.reversedByMovementId),
+          ),
+        );
+      if (activeReserveRows.length > 0) {
+        warningsOut.push({
+          code: "ENTRY_REVERSAL_LINKED_RESERVE",
+          contextId: entry.contextId,
+          message:
+            "O estorno alterou apenas a conta bancária. A utilização de reserva financeira vinculada não foi desfeita automaticamente — revise-a na tela de Reservas.",
+          metadata: {
+            entryId: entry.id,
+            activeReserveMovementCount: activeReserveRows.length,
+          },
+        });
+      }
+    }
 
     const entryDto = await this.enrichSingleEntryInTx(
       tx,
@@ -2198,22 +2434,55 @@ export class LedgerService {
     userId: string,
     entryId: string,
     input: ReverseEntryRequest,
+    idempotencyKey?: string,
   ): Promise<{
-    entry: FinancialEntryDto;
-    reversalMovement: LedgerMovementDto;
+    status: number;
+    body: { entry: FinancialEntryDto; reversalMovement: LedgerMovementDto };
     warnings: FinancialWarning[];
   }> {
     return await this.uow.withTenant(organizationId, userId, async (tx) => {
-      const warnings: FinancialWarning[] = [];
-      const res = await this.reverseEntryInTx(tx, entryId, input, warnings);
+      const res = await executeIdempotent(
+        tx,
+        {
+          idempotencyKey,
+          method: "POST",
+          path: `/api/v1/entries/${entryId}/reverse`,
+          payload: input,
+          successStatus: 200,
+        },
+        async () => {
+          const txWarnings: FinancialWarning[] = [];
+          const inner = await this.reverseEntryInTx(
+            tx,
+            entryId,
+            input,
+            txWarnings,
+          );
+          return {
+            entry: inner.entry,
+            reversalMovement: inner.reversalMovement,
+            warnings: txWarnings,
+          };
+        },
+      );
+
+      const warnings: FinancialWarning[] = [...res.body.warnings];
       if (this.uncoveredEvaluator) {
         const uncovered = await this.uncoveredEvaluator.evaluateContextInTx(
           tx,
-          res.entry.contextId,
+          res.body.entry.contextId,
         );
         warnings.push(...uncovered);
       }
-      return { ...res, warnings };
+
+      return {
+        status: res.status,
+        body: {
+          entry: res.body.entry,
+          reversalMovement: res.body.reversalMovement,
+        },
+        warnings,
+      };
     });
   }
 
@@ -2233,6 +2502,11 @@ export class LedgerService {
 
       if (existing.status === "CANCELLED") {
         throw new DomainInvariantError("Este lançamento já está cancelado.");
+      }
+      if (existing.status === "IGNORED") {
+        throw new DomainInvariantError(
+          "Esta previsão está ignorada. Restaure-a antes de cancelar definitivamente.",
+        );
       }
       if (existing.settledAmountMinor > 0n) {
         throw new DomainInvariantError(
@@ -2294,6 +2568,367 @@ export class LedgerService {
       const entry = await this.enrichSingleEntryInTx(tx, updated, today);
       return { entry, warnings };
     });
+  }
+
+  async ignoreEntry(
+    organizationId: string,
+    userId: string,
+    entryId: string,
+    input: IgnoreEntryRequest,
+    idempotencyKey?: string,
+  ): Promise<{
+    status: number;
+    body: { entry: FinancialEntryDto; warnings: FinancialWarning[] };
+  }> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const res = await executeIdempotent(
+        tx,
+        {
+          idempotencyKey,
+          method: "POST",
+          path: `/api/v1/entries/${entryId}/ignore`,
+          payload: input,
+          successStatus: 200,
+        },
+        () => this.ignoreEntryInTx(tx, entryId, input),
+      );
+      return { status: res.status, body: res.body };
+    });
+  }
+
+  private async ignoreEntryInTx(
+    tx: TenantTransaction,
+    entryId: string,
+    input: IgnoreEntryRequest,
+  ): Promise<{ entry: FinancialEntryDto; warnings: FinancialWarning[] }> {
+    const existing = await this.findEntryOrAuditAnomaly(tx, entryId, true);
+    await this.authz.requireContextPermission(
+      tx,
+      existing.contextId,
+      "entry:ignore",
+    );
+
+    if (existing.status === "IGNORED") {
+      throw new DuplicateResourceError(
+        "Esta previsão já está marcada como ignorada.",
+        "CONFLICTING_STATE",
+      );
+    }
+    if (existing.status === "CANCELLED") {
+      throw new DomainInvariantError(
+        "Este lançamento já foi cancelado definitivamente e não pode ser ignorado.",
+        "BUSINESS_RULE_VIOLATION",
+      );
+    }
+    if (
+      existing.settledAmountMinor > 0n ||
+      existing.status === "PARTIALLY_SETTLED" ||
+      existing.status === "SETTLED"
+    ) {
+      throw new DomainInvariantError(
+        "Não é possível ignorar um lançamento que já possui valor pago ou recebido. Desfaça o pagamento ou recebimento (estorno) antes de ignorar — ou finalize com o valor já pago.",
+        "IMMUTABLE_SETTLED_ENTRY",
+      );
+    }
+    if (
+      existing.originType === "COMMITMENT" || existing.commitmentId !== null
+    ) {
+      throw new DomainInvariantError(
+        "Parcelas de financiamentos ou parcelamentos seguem o contrato original. Para ajustar, isentar ou encerrar parcelas, use Renegociar ou Cancelar compromisso.",
+        "BUSINESS_RULE_VIOLATION",
+      );
+    }
+    if (existing.status !== "PLANNED" && existing.status !== "PENDING") {
+      throw new DomainInvariantError(
+        "Apenas previsões em aberto sem liquidação podem ser ignoradas.",
+        "BUSINESS_RULE_VIOLATION",
+      );
+    }
+
+    const cycleCheck = this.closedCycleGuard
+      ? await this.closedCycleGuard.assertPeriodWritable(tx, {
+        contextId: existing.contextId,
+        competenceDate: existing.competenceDate,
+        overrideReason: input.closedCycleOverrideReason,
+        entityType: "financial_entry",
+        entityId: entryId,
+        actionSummary: "Previsão marcada como ignorada (não ocorreu)",
+        beforeState: { status: existing.status },
+        afterState: { status: "IGNORED", reason: input.reason ?? null },
+      })
+      : { isClosedCycle: false, cycleId: null };
+
+    const now = new Date();
+    const [updated] = await tx.db
+      .update(financialEntries)
+      .set({
+        status: "IGNORED",
+        statusBeforeIgnore: existing.status,
+        ignoredAt: now,
+        ignoredByUserId: tx.userId,
+        ignoredReason: input.reason ?? null,
+        ...(cycleCheck.isClosedCycle && input.closedCycleOverrideReason
+          ? {
+            closedCycleOverrideReason: input.closedCycleOverrideReason.trim(),
+          }
+          : {}),
+        updatedAt: now,
+      })
+      .where(eq(financialEntries.id, entryId))
+      .returning();
+
+    const warnings: FinancialWarning[] = [];
+    if (updated.entryKind === "INCOME" && this.revenueIndexationPort) {
+      const cascadeWarnings = await this.revenueIndexationPort
+        .recalculateForRevenueMutationInTx(
+          tx,
+          [extractAffectedScopeFromEntry(updated)],
+          { triggerEntryId: updated.id },
+        );
+      warnings.push(...cascadeWarnings);
+    }
+
+    await this.audit.log(tx, {
+      contextId: existing.contextId,
+      action: "ENTRY_IGNORED",
+      entityType: "financial_entry",
+      entityId: entryId,
+      beforeState: {
+        status: existing.status,
+        plannedAmountMinor: Number(existing.plannedAmountMinor),
+      },
+      afterState: {
+        status: "IGNORED",
+        statusBeforeIgnore: existing.status,
+        reason: input.reason ?? null,
+      },
+      metadata: {
+        originType: existing.originType,
+        recurrenceRuleId: existing.recurrenceRuleId,
+        entryKind: existing.entryKind,
+        closedCycleOverride: cycleCheck.isClosedCycle,
+      },
+    });
+
+    const today = await this.getContextTodayInTx(tx, existing.contextId);
+    const entry = await this.enrichSingleEntryInTx(tx, updated, today);
+    return { entry, warnings };
+  }
+
+  async restoreEntry(
+    organizationId: string,
+    userId: string,
+    entryId: string,
+    input: RestoreEntryRequest,
+    idempotencyKey?: string,
+  ): Promise<{
+    status: number;
+    body: { entry: FinancialEntryDto; warnings: FinancialWarning[] };
+  }> {
+    return await this.uow.withTenant(organizationId, userId, async (tx) => {
+      const res = await executeIdempotent(
+        tx,
+        {
+          idempotencyKey,
+          method: "POST",
+          path: `/api/v1/entries/${entryId}/restore`,
+          payload: input,
+          successStatus: 200,
+        },
+        () => this.restoreEntryInTx(tx, entryId, input),
+      );
+      return { status: res.status, body: res.body };
+    });
+  }
+
+  private async restoreEntryInTx(
+    tx: TenantTransaction,
+    entryId: string,
+    input: RestoreEntryRequest,
+  ): Promise<{ entry: FinancialEntryDto; warnings: FinancialWarning[] }> {
+    const existing = await this.findEntryOrAuditAnomaly(tx, entryId, true);
+    await this.authz.requireContextPermission(
+      tx,
+      existing.contextId,
+      "entry:ignore",
+    );
+
+    if (existing.status !== "IGNORED") {
+      throw new DuplicateResourceError(
+        "Apenas previsões ignoradas podem ser restauradas.",
+        "CONFLICTING_STATE",
+      );
+    }
+
+    const prevStatus = (existing.statusBeforeIgnore === "PLANNED" ||
+        existing.statusBeforeIgnore === "PENDING"
+      ? existing.statusBeforeIgnore
+      : "PENDING") as "PLANNED" | "PENDING";
+
+    const today = await this.getContextTodayInTx(tx, existing.contextId);
+    let nextStatus: "PLANNED" | "PENDING" = prevStatus;
+    if (
+      existing.originType === "RECURRENCE" ||
+      existing.originType === "COMMITMENT"
+    ) {
+      if (prevStatus === "PLANNED") {
+        const orgRows = await tx.db
+          .select({ committedHorizonMode: organizations.committedHorizonMode })
+          .from(organizations)
+          .where(eq(organizations.id, tx.organizationId))
+          .limit(1);
+        const horizonMode = (orgRows[0]?.committedHorizonMode ??
+          "END_OF_MONTH") as "END_OF_MONTH" | "NEXT_30_DAYS";
+        const windowEnd = computeOperationalWindowEnd(
+          CivilDate.parse(today),
+          horizonMode,
+        ).toString();
+        nextStatus = existing.dueDate <= windowEnd ? "PENDING" : "PLANNED";
+      } else {
+        nextStatus = "PENDING";
+      }
+    }
+
+    const cycleCheck = this.closedCycleGuard
+      ? await this.closedCycleGuard.assertPeriodWritable(tx, {
+        contextId: existing.contextId,
+        competenceDate: existing.competenceDate,
+        overrideReason: input.closedCycleOverrideReason,
+        entityType: "financial_entry",
+        entityId: entryId,
+        actionSummary: "Restauração de previsão ignorada",
+        beforeState: {
+          status: "IGNORED",
+          statusBeforeIgnore: existing.statusBeforeIgnore,
+        },
+        afterState: {
+          status: nextStatus,
+          reason: input.reason ?? null,
+        },
+      })
+      : { isClosedCycle: false, cycleId: null };
+
+    if (existing.subcategoryId) {
+      await assertSubcategoryMonthlySlotAvailableInTx(tx, {
+        contextId: existing.contextId,
+        entryKind: existing.entryKind as "INCOME" | "EXPENSE",
+        subcategoryId: existing.subcategoryId,
+        competenceMonth: existing.competenceDate.slice(0, 7),
+        excludeEntryId: existing.id,
+      });
+    }
+
+    const now = new Date();
+    const [updatedInitial] = await tx.db
+      .update(financialEntries)
+      .set({
+        status: nextStatus,
+        statusBeforeIgnore: null,
+        ignoredAt: null,
+        ignoredByUserId: null,
+        ignoredReason: null,
+        ...(cycleCheck.isClosedCycle && input.closedCycleOverrideReason
+          ? {
+            closedCycleOverrideReason: input.closedCycleOverrideReason.trim(),
+          }
+          : {}),
+        updatedAt: now,
+      })
+      .where(eq(financialEntries.id, entryId))
+      .returning();
+
+    let finalRow = updatedInitial;
+    const warnings: FinancialWarning[] = [];
+
+    if (updatedInitial.entryKind === "INCOME" && this.revenueIndexationPort) {
+      const cascadeWarnings = await this.revenueIndexationPort
+        .recalculateForRevenueMutationInTx(
+          tx,
+          [extractAffectedScopeFromEntry(updatedInitial)],
+          { triggerEntryId: updatedInitial.id },
+        );
+      warnings.push(...cascadeWarnings);
+    } else if (
+      updatedInitial.entryKind === "EXPENSE" &&
+      updatedInitial.amountMode === "PERCENTAGE_OF_REVENUE" &&
+      updatedInitial.indexPercentageBps &&
+      updatedInitial.indexTargetType &&
+      this.revenueIndexationPort
+    ) {
+      const calc = await this.revenueIndexationPort
+        .validateAndComputeForEntryInTx(tx, {
+          contextId: updatedInitial.contextId,
+          entryKind: "EXPENSE",
+          currencyCode: updatedInitial.currencyCode.trim(),
+          competenceDate: updatedInitial.competenceDate,
+          indexation: {
+            percentageBps: updatedInitial.indexPercentageBps,
+            targetType: updatedInitial.indexTargetType as
+              | "ENTRY"
+              | "RECURRENCE_RULE"
+              | "CATEGORY",
+            baseEntryId: updatedInitial.indexBaseEntryId,
+            baseRecurrenceRuleId: updatedInitial.indexBaseRecurrenceRuleId,
+            baseCategoryId: updatedInitial.indexBaseCategoryId,
+            baseSubcategoryId: updatedInitial.indexBaseSubcategoryId,
+          },
+          selfEntryId: updatedInitial.id,
+        });
+      warnings.push(...calc.warnings);
+
+      const recomputedAt = new Date();
+      const [recomputed] = await tx.db
+        .update(financialEntries)
+        .set({
+          plannedAmountMinor: calc.computedAmountMinor,
+          lastComputedBaseMinor: calc.baseAmountMinor,
+          lastComputedAt: recomputedAt,
+          updatedAt: recomputedAt,
+        })
+        .where(eq(financialEntries.id, updatedInitial.id))
+        .returning();
+      finalRow = recomputed;
+    }
+
+    if (finalRow.commitmentId) {
+      await tx.db
+        .update(financialCommitments)
+        .set({ status: "ACTIVE", updatedAt: new Date() })
+        .where(
+          and(
+            eq(financialCommitments.id, finalRow.commitmentId),
+            eq(financialCommitments.organizationId, tx.organizationId),
+            eq(financialCommitments.status, "SETTLED"),
+          ),
+        );
+    }
+
+    await this.audit.log(tx, {
+      contextId: existing.contextId,
+      action: "ENTRY_RESTORED",
+      entityType: "financial_entry",
+      entityId: entryId,
+      beforeState: {
+        status: "IGNORED",
+        statusBeforeIgnore: existing.statusBeforeIgnore,
+        ignoredAt: existing.ignoredAt ? existing.ignoredAt.toISOString() : null,
+        ignoredByUserId: existing.ignoredByUserId,
+        ignoredReason: existing.ignoredReason,
+      },
+      afterState: {
+        status: nextStatus,
+        plannedAmountMinor: Number(finalRow.plannedAmountMinor),
+        reason: input.reason ?? null,
+      },
+      metadata: {
+        originType: existing.originType,
+        recurrenceRuleId: existing.recurrenceRuleId,
+        closedCycleOverride: cycleCheck.isClosedCycle,
+      },
+    });
+
+    const entry = await this.enrichSingleEntryInTx(tx, finalRow, today);
+    return { entry, warnings };
   }
 
   async deleteEntry(
@@ -2490,6 +3125,12 @@ export class LedgerService {
         "entry:update",
       );
 
+      if (entry.status === "IGNORED") {
+        throw new DomainInvariantError(
+          "Restaure esta previsão antes de anexar comprovantes.",
+        );
+      }
+
       const attachmentId = generateUuidV7();
       const storageKey = await this.attachmentStorage.save({
         organizationId: tx.organizationId,
@@ -2604,7 +3245,7 @@ export class LedgerService {
             eq(financialEntries.organizationId, tx.organizationId),
             eq(financialEntries.contextId, contextId),
             eq(financialEntries.dreEligible, true),
-            ne(financialEntries.status, "CANCELLED"),
+            notInArray(financialEntries.status, ["CANCELLED", "IGNORED"]),
             gte(financialEntries.competenceDate, query.from),
             lte(financialEntries.competenceDate, query.to),
           ),

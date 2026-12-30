@@ -44,6 +44,48 @@ export function computeEffectiveEntryStatus(
   return status;
 }
 
+export function humanEntrySettlementBlockedStatusLabel(
+  status: EntryStatus,
+): string {
+  switch (status) {
+    case "SETTLED":
+      return "já quitado";
+    case "CANCELLED":
+      return "cancelado";
+    case "IGNORED":
+      return "ignorado (não ocorreu)";
+    default:
+      return status;
+  }
+}
+
+export function mapIgnoredFieldsFromRow(
+  row: {
+    ignoredAt: Date | null;
+    ignoredByUserId: string | null;
+    ignoredReason: string | null;
+    statusBeforeIgnore: string | null;
+  },
+  ignoredByUserName?: string | null,
+): {
+  ignoredAt: string | null;
+  ignoredByUserId: string | null;
+  ignoredByUserName: string | null;
+  ignoredReason: string | null;
+  statusBeforeIgnore: "PLANNED" | "PENDING" | null;
+} {
+  return {
+    ignoredAt: row.ignoredAt ? row.ignoredAt.toISOString() : null,
+    ignoredByUserId: row.ignoredByUserId ?? null,
+    ignoredByUserName: ignoredByUserName ?? null,
+    ignoredReason: row.ignoredReason ?? null,
+    statusBeforeIgnore: row.statusBeforeIgnore === "PLANNED" ||
+        row.statusBeforeIgnore === "PENDING"
+      ? row.statusBeforeIgnore
+      : null,
+  };
+}
+
 /**
  * Pure domain transition for entry settlement (RF-014, RF-015, section 6.3).
  * Never mutates plannedAmountMinor.
@@ -63,8 +105,11 @@ export function computeEntrySettlementTransition(params: {
     params.currentStatus !== "PENDING" &&
     params.currentStatus !== "PARTIALLY_SETTLED"
   ) {
+    const label = humanEntrySettlementBlockedStatusLabel(params.currentStatus);
     throw new DomainInvariantError(
-      `Não é possível liquidar um lançamento com status "${params.currentStatus}".`,
+      params.currentStatus === "IGNORED"
+        ? "Esta previsão está marcada como ignorada. Restaure-a antes de registrar pagamento ou recebimento."
+        : `Não é possível liquidar um lançamento ${label}.`,
       "IMMUTABLE_SETTLED_ENTRY",
     );
   }

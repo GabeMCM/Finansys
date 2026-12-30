@@ -2,6 +2,14 @@
 @import "./tokens.css";
 
 @layer base {
+  html {
+    height: 100%;
+  }
+
+  body {
+    min-height: 100%;
+  }
+
   html,
   body {
     margin: 0;
@@ -66,6 +74,39 @@
   color: var(--text-muted);
 }
 
+/* Escala proporcional exclusiva para Desktop (>= 1024px) — TASK-016 (PD-01/PD-02 = A) */
+@supports (zoom: 0.85) {
+  @media screen and (min-width: 1024px) {
+    :root {
+      --ui-scale: 0.85;
+      --popover-max-h: min(28rem, calc(100dvh / var(--ui-scale) - 5rem));
+    }
+
+    :root[data-ui-scale="compact"] {
+      --ui-scale: 0.75;
+    }
+
+    :root[data-ui-scale="balanced"] {
+      --ui-scale: 0.85;
+    }
+
+    :root[data-ui-scale="default"] {
+      --ui-scale: 1;
+    }
+
+    html {
+      zoom: var(--ui-scale);
+    }
+  }
+}
+
+@media screen and (min-width: 1024px) {
+  body,
+  #root {
+    height: 100%;
+  }
+}
+
 @keyframes drawer-slide-in-right {
   from {
     opacity: 0;
@@ -88,6 +129,26 @@
   }
 }
 
+@keyframes toast-slide-in-top {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fade-in-subtle {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
 @keyframes row-highlight-fade {
   0% {
     background-color: var(--accent-primary-subtle);
@@ -98,11 +159,19 @@
 }
 
 .animate-drawer-right {
-  animation: drawer-slide-in-right var(--duration-base) var(--ease-precision) both;
+  animation: drawer-slide-in-right var(--duration-base) var(--ease-precision) backwards;
 }
 
 .animate-sheet-up {
-  animation: sheet-slide-in-up var(--duration-base) var(--ease-precision) both;
+  animation: sheet-slide-in-up var(--duration-base) var(--ease-precision) backwards;
+}
+
+.animate-toast-in-top {
+  animation: toast-slide-in-top 180ms var(--ease-precision) backwards;
+}
+
+.animate-fade-in {
+  animation: fade-in-subtle var(--duration-fast) var(--ease-precision) backwards;
 }
 
 .animate-row-settled {
@@ -127,11 +196,36 @@
   }
 
   html,
+  body,
+  #root {
+    zoom: 1 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+
+  html,
   body {
     background-color: #ffffff !important;
     color: #0f172a !important;
     font-size: 11px !important;
     line-height: 1.45 !important;
+  }
+
+  [data-app-shell="true"] {
+    display: block !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  [data-app-main="true"] {
+    overflow: visible !important;
+    padding-bottom: 0 !important;
+  }
+
+  [data-sticky-action-bar="true"] {
+    position: static !important;
+    box-shadow: none !important;
   }
 
   [data-no-print="true"] {

@@ -23,7 +23,7 @@ export interface PostPaymentDivergenceEvaluation {
  * - PLANNED / PENDING -> plannedAmountMinor
  * - SETTLED -> settledAmountMinor
  * - PARTIALLY_SETTLED -> max(plannedAmountMinor, settledAmountMinor)
- * - CANCELLED -> 0n
+ * - CANCELLED / IGNORED -> 0n
  */
 export function resolveRevenueEntryBaseContributionMinor(
   entry: RevenueBaseEntryLike,
@@ -42,6 +42,7 @@ export function resolveRevenueEntryBaseContributionMinor(
         ? (entry.settledAmountMinor > 0n ? entry.settledAmountMinor : 0n)
         : (entry.plannedAmountMinor > 0n ? entry.plannedAmountMinor : 0n);
     case "CANCELLED":
+    case "IGNORED":
     default:
       return 0n;
   }

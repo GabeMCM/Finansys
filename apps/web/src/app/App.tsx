@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from "@/app/providers/AuthProvider.tsx";
 import { FinanceWorkspaceProvider } from "@/app/providers/FinanceWorkspaceProvider.tsx";
 import { ThemeProvider } from "@/app/providers/ThemeProvider.tsx";
 import { ToastProvider } from "@/app/providers/ToastProvider.tsx";
+import { UiScaleProvider } from "@/app/providers/UiScaleProvider.tsx";
 import { matchRoute, RouterProvider, useRouter } from "@/app/router.tsx";
 import { AppShell } from "@/shared/layout/AppShell.tsx";
 import { AcceptInvitePage } from "@/features/auth/AcceptInvitePage.tsx";
@@ -41,6 +42,16 @@ import { TeamPermissionsPage } from "@/features/settings/TeamPermissionsPage.tsx
 import { TransfersPage } from "@/features/transfers/TransfersPage.tsx";
 import { Button } from "@/shared/ui/Button.tsx";
 import { EmptyState } from "@/shared/ui/EmptyState.tsx";
+
+const WIDE_ROUTES = new Set([
+  "/planning/cycles",
+  "/reports/dre",
+  "/ledger",
+  "/reports/cash-flow",
+  "/reports/annual-comparison",
+  "/reports/consolidated",
+  "/consolidated",
+]);
 
 function AuthenticatedRoutes() {
   const { pathname, navigate } = useRouter();
@@ -146,7 +157,8 @@ function AuthenticatedRoutes() {
     );
   }
 
-  return <AppShell>{page}</AppShell>;
+  const contentWidth = WIDE_ROUTES.has(pathname) ? "wide" : "standard";
+  return <AppShell contentWidth={contentWidth}>{page}</AppShell>;
 }
 
 function AppRoutes() {
@@ -157,7 +169,7 @@ function AppRoutes() {
 
   if (status === "loading") {
     return (
-      <div className="min-h-screen bg-[var(--bg-canvas)] flex flex-col items-center justify-center gap-3 text-[var(--text-secondary)]">
+      <div className="min-h-full bg-[var(--bg-canvas)] flex flex-col items-center justify-center gap-3 text-[var(--text-secondary)]">
         <Loader2
           className="w-6 h-6 animate-spin text-[var(--accent-primary)]"
           aria-hidden="true"
@@ -223,14 +235,16 @@ function RouteRedirector({ onRedirect }: { onRedirect: () => void }) {
 
 export function App() {
   return (
-    <ThemeProvider>
-      <ToastProvider>
-        <RouterProvider>
-          <AuthProvider>
-            <AppRoutes />
-          </AuthProvider>
-        </RouterProvider>
-      </ToastProvider>
-    </ThemeProvider>
+    <UiScaleProvider>
+      <ThemeProvider>
+        <ToastProvider>
+          <RouterProvider>
+            <AuthProvider>
+              <AppRoutes />
+            </AuthProvider>
+          </RouterProvider>
+        </ToastProvider>
+      </ThemeProvider>
+    </UiScaleProvider>
   );
 }

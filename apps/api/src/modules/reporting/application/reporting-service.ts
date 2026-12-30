@@ -38,6 +38,7 @@ import {
 } from "@finance/money";
 import { eq } from "drizzle-orm";
 import type { AuthorizationService } from "../../../shared/application/authorization.ts";
+import { shouldSkipSlotDueToIgnoredOccurrence } from "../../planning/domain/recurrence-calculator.ts";
 import type {
   TenantTransaction,
   UnitOfWork,
@@ -283,7 +284,10 @@ export class ReportingService {
           e.plannedAmountMinor,
           e.currencyCode,
           rateDate,
-          e.dreEligible && e.status !== "CANCELLED" && e.status !== "SETTLED"
+          e.dreEligible &&
+            e.status !== "CANCELLED" &&
+            e.status !== "IGNORED" &&
+            e.status !== "SETTLED"
             ? {
               scope: "DRE_LINE",
               contextId: e.contextId,
@@ -801,6 +805,25 @@ export class ReportingService {
           ) {
             continue;
           }
+          const ignoredForInc = recurrenceData.ignoredSlotsByRuleId.get(
+            incRule.id,
+          );
+          if (
+            ignoredForInc &&
+            shouldSkipSlotDueToIgnoredOccurrence({
+              frequency: incRule.frequency,
+              customIntervalUnit: incRule.customIntervalUnit,
+              customIntervalValue: incRule.customIntervalValue,
+              slot: {
+                occurrenceKey: sl.occurrenceKey,
+                competenceDate: sl.competenceDate.toString(),
+                dueDate: sl.dueDate.toString(),
+              },
+              ignoredOccurrences: ignoredForInc,
+            })
+          ) {
+            continue;
+          }
           const compStr = sl.competenceDate.toString();
           virtualIncomes.push({
             contextId: incRule.contextId,
@@ -875,6 +898,25 @@ export class ReportingService {
           if (dueStr < params.asOfDate || dueStr > endDate) continue;
           const occKey = `${expRule.id}::${slot.occurrenceKey}`;
           if (recurrenceData.existingKeys.has(occKey)) continue;
+          const ignoredForExp = recurrenceData.ignoredSlotsByRuleId.get(
+            expRule.id,
+          );
+          if (
+            ignoredForExp &&
+            shouldSkipSlotDueToIgnoredOccurrence({
+              frequency: expRule.frequency,
+              customIntervalUnit: expRule.customIntervalUnit,
+              customIntervalValue: expRule.customIntervalValue,
+              slot: {
+                occurrenceKey: slot.occurrenceKey,
+                competenceDate: slot.competenceDate.toString(),
+                dueDate: dueStr,
+              },
+              ignoredOccurrences: ignoredForExp,
+            })
+          ) {
+            continue;
+          }
 
           const ym = slot.competenceDate.toString().slice(0, 7);
           const cacheKey = `${expRule.id}::${ym}`;
@@ -887,6 +929,7 @@ export class ReportingService {
                 e.contextId !== expRule.contextId ||
                 e.entryKind !== "INCOME" ||
                 e.status === "CANCELLED" ||
+                e.status === "IGNORED" ||
                 e.competenceDate.slice(0, 7) !== ym
               ) {
                 continue;
@@ -1024,6 +1067,7 @@ export class ReportingService {
       openEntries: entryInputs,
       activeRecurrences: recInputs,
       existingRecurrenceEntryKeys: recurrenceData.existingKeys,
+      ignoredOccurrencesByRuleId: recurrenceData.ignoredSlotsByRuleId,
       cardInvoices: invInputs,
       reserveSchedules: schInputs,
       existingReserveScheduleKeys: reserveData.existingScheduleKeys,
@@ -1341,7 +1385,7 @@ export class ReportingService {
       for (const e of rawEntries) {
         if (
           e.entryKind !== "EXPENSE" || !e.dreEligible ||
-          e.status === "CANCELLED"
+          e.status === "CANCELLED" || e.status === "IGNORED"
         ) {
           continue;
         }

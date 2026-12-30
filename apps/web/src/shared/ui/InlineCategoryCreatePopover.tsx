@@ -2,7 +2,10 @@ import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
 import type { CategoryNature, DreClassification } from "@finance/contracts";
-import { useToast } from "@/app/providers/ToastProvider.tsx";
+import {
+  useOptionalToastOverlay,
+  useToast,
+} from "@/app/providers/ToastProvider.tsx";
 import {
   CATEGORY_COLOR_OPTIONS,
   CategoryColorDot,
@@ -18,6 +21,7 @@ import {
 } from "@/shared/api/services.ts";
 import { humanizeUnknownError } from "@/shared/errors/humanizeError.ts";
 import { Button } from "@/shared/ui/Button.tsx";
+import { isTopDialogLayer } from "@/shared/ui/dialogLayer.ts";
 import { HelpTip } from "@/shared/ui/HelpTip.tsx";
 
 export interface InlineCategoryCreatePopoverProps {
@@ -45,6 +49,7 @@ export function InlineCategoryCreatePopover({
   const dreSelectId = useId();
   const allowMultipleId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
 
   const isSubcategory = Boolean(parentCategory);
   const effectiveNature: CategoryNature = parentCategory?.nature ?? nature;
@@ -64,6 +69,8 @@ export function InlineCategoryCreatePopover({
   const lastInitKeyRef = useRef<string | null>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  useOptionalToastOverlay(open);
 
   useEffect(() => {
     if (!open) {
@@ -89,24 +96,27 @@ export function InlineCategoryCreatePopover({
     return () => window.clearTimeout(timer);
   }, [open, parentCategory, effectiveNature]);
 
-  // Captura Escape em fase de captura para fechar apenas este mini-modal sem fechar o Drawer pai
+  // Respeita a pilha global de camadas (e HelpTip em fase de captura) antes de fechar apenas este mini-modal
   useEffect(() => {
     if (!open) return;
-    function handleKeyDownCapture(e: globalThis.KeyboardEvent) {
-      if (e.key === "Escape") {
+    function handleKeyDown(e: globalThis.KeyboardEvent) {
+      if (
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        isTopDialogLayer(dialogRef.current)
+      ) {
         e.preventDefault();
         e.stopPropagation();
-        e.stopImmediatePropagation();
         onCloseRef.current();
       }
     }
-    window.addEventListener("keydown", handleKeyDownCapture, true);
+    window.addEventListener("keydown", handleKeyDown);
     return () => {
-      window.removeEventListener("keydown", handleKeyDownCapture, true);
+      window.removeEventListener("keydown", handleKeyDown);
     };
   }, [open]);
 
-  if (!open) return null;
+  if (!open || typeof document === "undefined") return null;
 
   const dreOptions = DRE_CLASSIFICATION_OPTIONS.filter(
     (opt) => opt.nature === effectiveNature,
@@ -170,7 +180,7 @@ export function InlineCategoryCreatePopover({
 
   const content = (
     <div
-      className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4"
       role="presentation"
       onMouseDown={(e) => e.stopPropagation()}
     >
@@ -180,16 +190,18 @@ export function InlineCategoryCreatePopover({
         aria-hidden="true"
       />
       <div
+        ref={dialogRef}
+        data-dialog-layer="true"
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="relative z-10 w-[calc(100vw-2rem)] max-w-[400px] bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-modal)] flex flex-col animate-sheet-up"
+        className="relative z-10 w-full max-w-[420px] max-h-full overflow-hidden bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-modal)] flex flex-col animate-sheet-up"
       >
-        <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex items-start justify-between gap-3">
-          <div className="min-w-0">
+        <div className="px-4 py-3 border-b border-[var(--border-hairline)] flex items-start justify-between gap-3 shrink-0">
+          <div className="min-w-0 flex-1">
             <h3
               id={titleId}
-              className="text-[14px] font-semibold text-[var(--text-primary)] leading-5"
+              className="text-[14px] font-semibold text-[var(--text-primary)] leading-5 break-words"
             >
               {title}
             </h3>
@@ -212,15 +224,16 @@ export function InlineCategoryCreatePopover({
           </div>
           <button
             type="button"
+            data-dialog-close="true"
             onClick={onClose}
             aria-label="Fechar criação rápida de categoria"
-            className="p-1 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+            className="p-1 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="px-4 py-3.5 space-y-3">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-3.5 space-y-3">
           <p className="text-[12px] text-[var(--text-secondary)]">
             {isSubcategory
               ? "A subcategoria será criada e selecionada sem apagar os dados já preenchidos."
@@ -385,7 +398,7 @@ export function InlineCategoryCreatePopover({
           )}
         </div>
 
-        <div className="px-4 py-2.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] flex items-center justify-end gap-2 rounded-b-[var(--radius-md)]">
+        <div className="px-4 py-2.5 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] flex flex-wrap items-center justify-end gap-2 rounded-b-[var(--radius-md)] shrink-0">
           <Button variant="secondary" size="sm" onClick={onClose}>
             Cancelar
           </Button>

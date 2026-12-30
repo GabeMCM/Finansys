@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { Printer, X } from "lucide-react";
 import type {
@@ -9,6 +9,7 @@ import type {
   RealizedCashFlowDto,
   YearOverYearComparisonDto,
 } from "@finance/contracts";
+import { useOptionalToastOverlay } from "@/app/providers/ToastProvider.tsx";
 import {
   formatBpsPercent,
   formatCivilDateBR,
@@ -16,6 +17,7 @@ import {
   formatMinor,
 } from "@/shared/money/moneyFormatters.ts";
 import { Button } from "@/shared/ui/Button.tsx";
+import { isTopDialogLayer } from "@/shared/ui/dialogLayer.ts";
 import {
   formatPpDelta,
   formatYearMonthShortPT,
@@ -32,38 +34,53 @@ export function PrintReportLayout({
   snapshot,
   onClose,
 }: PrintReportLayoutProps) {
+  useOptionalToastOverlay(Boolean(snapshot));
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
   useEffect(() => {
-    if (!snapshot) return;
+    if (!snapshot || typeof document === "undefined") return;
     document.body.classList.add("is-printing-report");
     function onKeyDown(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
+      if (
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        isTopDialogLayer(dialogRef.current)
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        onCloseRef.current();
+      }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => {
       document.body.classList.remove("is-printing-report");
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [snapshot, onClose]);
+  }, [snapshot]);
 
-  if (!snapshot) return null;
+  if (!snapshot || typeof document === "undefined") return null;
 
   return createPortal(
     <div
+      ref={dialogRef}
+      data-dialog-layer="true"
       role="dialog"
       aria-modal="true"
       aria-label="Versão executiva para impressão"
-      className="fixed inset-0 z-50 bg-[var(--overlay-backdrop)] flex items-center justify-center p-4 print-dialog-shell"
+      className="fixed inset-0 z-50 bg-[var(--overlay-backdrop)] flex items-center justify-center p-3 sm:p-4 print-dialog-shell"
     >
-      <div className="bg-white text-slate-900 border border-slate-300 rounded-[var(--radius-md)] w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden print-paper-surface">
+      <div className="bg-white text-slate-900 border border-slate-300 rounded-[var(--radius-md)] w-full max-w-4xl max-h-full flex flex-col overflow-hidden print-paper-surface">
         {/* Barra de ações (oculta na impressão) */}
         <div
           data-no-print="true"
-          className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3"
+          className="px-4 sm:px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 shrink-0"
         >
-          <div className="text-[13px] font-medium text-slate-700">
+          <div className="text-[13px] font-medium text-slate-700 min-w-0">
             Visualização Executiva para Impressão / PDF
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <Button
               variant="primary"
               size="sm"
@@ -90,7 +107,7 @@ export function PrintReportLayout({
         </div>
 
         {/* Folha Executiva Institucional */}
-        <div className="p-6 overflow-y-auto space-y-5 print-scroll-reset">
+        <div className="p-4 sm:p-6 min-h-0 flex-1 overflow-y-auto overscroll-contain space-y-5 print-scroll-reset">
           <header className="border-b-2 border-slate-800 pb-3 space-y-1.5">
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <div>

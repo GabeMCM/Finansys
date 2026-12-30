@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import {
   Download,
+  EyeOff,
   Lock,
   Paperclip,
   Pencil,
@@ -37,6 +38,7 @@ import {
 } from "@/shared/ui/Badge.tsx";
 import { formatEntryDisplayHeader } from "@/shared/ui/entryDisplayLabel.ts";
 import { IndexedDivergenceBanner } from "@/features/planning/IndexedDivergenceBanner.tsx";
+import { isEntryIgnorable } from "./EntryActionModals.tsx";
 import { resolveEntryDisplayAccount } from "./entryAccountDisplay.ts";
 
 export function EntryDetailDrawer({
@@ -46,12 +48,15 @@ export function EntryDetailDrawer({
   canSettle,
   canReverse,
   canCancel,
+  canIgnore = false,
   canAttach,
   onClose,
   onRequestSettle,
   onRequestSettleWithReserve,
   onRequestReverse,
   onRequestCancel,
+  onRequestIgnore,
+  onRequestRestore,
   onRequestDelete,
   onRequestEdit,
   onRequestEditScope,
@@ -66,12 +71,15 @@ export function EntryDetailDrawer({
   canSettle: boolean;
   canReverse: boolean;
   canCancel: boolean;
+  canIgnore?: boolean;
   canAttach: boolean;
   onClose: () => void;
   onRequestSettle: (entry: FinancialEntryDto) => void;
   onRequestSettleWithReserve?: (entry: FinancialEntryDto) => void;
   onRequestReverse: (entry: FinancialEntryDto) => void;
   onRequestCancel: (entry: FinancialEntryDto) => void;
+  onRequestIgnore?: (entry: FinancialEntryDto) => void;
+  onRequestRestore?: (entry: FinancialEntryDto) => void;
   onRequestDelete?: (entry: FinancialEntryDto) => void;
   onRequestEdit?: (entry: FinancialEntryDto) => void;
   onRequestEditScope?: (entry: FinancialEntryDto) => void;
@@ -166,6 +174,7 @@ export function EntryDetailDrawer({
     entry.currencyCode,
   );
 
+  const isIgnored = entry.status === "IGNORED";
   const isSettleable = entry.status === "PLANNED" ||
     entry.status === "PENDING" ||
     entry.status === "PARTIALLY_SETTLED";
@@ -176,8 +185,35 @@ export function EntryDetailDrawer({
       onRequestEdit &&
       !entry.recurrenceRuleId &&
       !entry.commitmentId &&
-      entry.status !== "CANCELLED",
+      entry.status !== "CANCELLED" &&
+      !isIgnored,
   );
+  const canEditSeries = Boolean(
+    entry.recurrenceRuleId && isSettleable && onRequestEditScope,
+  );
+  const canConfirmPending = Boolean(
+    entry.status === "PLANNED" && onRequestConfirmPending,
+  );
+  const canIgnoreEntry = Boolean(
+    canIgnore && onRequestIgnore && isEntryIgnorable(entry),
+  );
+  const canReverseEntry = Boolean(hasSettledValue && canReverse);
+  const canCancelEntry = Boolean(isCancellable && canCancel);
+  const canDeleteEntry = Boolean(
+    canCancel &&
+      onRequestDelete &&
+      entry.settledAmountMinor === 0 &&
+      entry.status !== "CANCELLED" &&
+      !isIgnored,
+  );
+  const hasSecondaryActions =
+    canEditStandalone ||
+    canEditSeries ||
+    canConfirmPending ||
+    canIgnoreEntry ||
+    canReverseEntry ||
+    canCancelEntry ||
+    canDeleteEntry;
   const isIncome = entry.entryKind === "INCOME";
 
   async function handleFileUpload(file: File | undefined) {
@@ -254,76 +290,95 @@ export function EntryDetailDrawer({
         </div>
       }
       footer={
-        <div className="w-full flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            {canEditStandalone && onRequestEdit && (
-              <Button
-                variant="secondary"
-                size="sm"
-                iconLeft={<Pencil className="w-3.5 h-3.5" aria-hidden="true" />}
-                onClick={() => onRequestEdit(entry)}
-              >
-                Editar lançamento
-              </Button>
-            )}
-            {entry.recurrenceRuleId && isSettleable && onRequestEditScope && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => onRequestEditScope(entry)}
-              >
-                Editar na série
-              </Button>
-            )}
-            {entry.status === "PLANNED" && onRequestConfirmPending && (
-              <Button
-                variant="subtle"
-                size="sm"
-                onClick={() => onRequestConfirmPending(entry)}
-              >
-                Confirmar conta (Pendente)
-              </Button>
-            )}
-            {hasSettledValue && canReverse && (
-              <Button
-                variant="subtle"
-                size="sm"
-                iconLeft={<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />}
-                onClick={() => onRequestReverse(entry)}
-              >
-                Desfazer pagamento (Estorno)
-              </Button>
-            )}
-            {isCancellable && canCancel && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => onRequestCancel(entry)}
-                className="text-[var(--semantic-expense)]"
-              >
-                Cancelar lançamento
-              </Button>
-            )}
-            {canCancel &&
-              onRequestDelete &&
-              entry.settledAmountMinor === 0 &&
-              entry.status !== "CANCELLED" && (
-              <Button
-                variant="ghost"
-                size="sm"
-                iconLeft={<Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
-                onClick={() => onRequestDelete(entry)}
-                className="text-[var(--semantic-expense)]"
-              >
-                Excluir definitivamente
-              </Button>
-            )}
-          </div>
+        <div className="w-full min-w-0 flex flex-col gap-2.5">
+          {hasSecondaryActions && (
+            <div className="flex flex-wrap items-center gap-1.5 w-full pb-2.5 border-b border-[var(--border-hairline)]">
+              {canEditStandalone && onRequestEdit && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  iconLeft={<Pencil className="w-3.5 h-3.5" aria-hidden="true" />}
+                  onClick={() => onRequestEdit(entry)}
+                >
+                  Editar lançamento
+                </Button>
+              )}
+              {canEditSeries && onRequestEditScope && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => onRequestEditScope(entry)}
+                >
+                  Editar na série
+                </Button>
+              )}
+              {canConfirmPending && onRequestConfirmPending && (
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  onClick={() => onRequestConfirmPending(entry)}
+                >
+                  Confirmar conta (Pendente)
+                </Button>
+              )}
+              {canIgnoreEntry && onRequestIgnore && (
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  iconLeft={<EyeOff className="w-3.5 h-3.5" aria-hidden="true" />}
+                  onClick={() => onRequestIgnore(entry)}
+                >
+                  Ignorar previsão
+                </Button>
+              )}
+              {canReverseEntry && (
+                <Button
+                  variant="subtle"
+                  size="sm"
+                  iconLeft={<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />}
+                  onClick={() => onRequestReverse(entry)}
+                >
+                  {isIncome ? "Desfazer recebimento" : "Desfazer pagamento"}
+                </Button>
+              )}
+              {canCancelEntry && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => onRequestCancel(entry)}
+                  className="text-[var(--semantic-expense)]"
+                >
+                  Cancelar lançamento
+                </Button>
+              )}
+              {canDeleteEntry && onRequestDelete && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  iconLeft={<Trash2 className="w-3.5 h-3.5" aria-hidden="true" />}
+                  onClick={() => onRequestDelete(entry)}
+                  className="text-[var(--semantic-expense)]"
+                >
+                  Excluir definitivamente
+                </Button>
+              )}
+            </div>
+          )}
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 w-full">
             <Button variant="secondary" size="sm" onClick={onClose}>
               Fechar
             </Button>
+            {isIgnored && canIgnore && onRequestRestore && (
+              <Button
+                variant="primary"
+                size="sm"
+                iconLeft={<RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />}
+                onClick={() => onRequestRestore(entry)}
+              >
+                Restaurar previsão
+              </Button>
+            )}
             {isSettleable &&
               canSettle &&
               entry.entryKind === "EXPENSE" &&
@@ -506,6 +561,30 @@ export function EntryDetailDrawer({
           </div>
         )}
 
+        {isIgnored && (
+          <div className="p-3.5 rounded-[var(--radius-sm)] bg-[var(--bg-surface-subtle)] border border-[var(--border-hairline)] text-[12px] text-[var(--text-secondary)] space-y-1.5">
+            <div className="flex items-center gap-1.5 font-semibold text-[var(--text-primary)]">
+              <EyeOff className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
+              <span>Previsão ignorada (não ocorreu)</span>
+            </div>
+            <p>
+              {entry.ignoredAt
+                ? `Ignorada em ${formatDateTimeBR(entry.ignoredAt)}`
+                : "Marcada como não ocorrida"}
+              {entry.ignoredByUserName ? ` por ${entry.ignoredByUserName}` : ""}.
+            </p>
+            {entry.ignoredReason && (
+              <p className="text-[var(--text-primary)]">
+                <strong>Motivo:</strong> {entry.ignoredReason}
+              </p>
+            )}
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Restaure esta previsão para editar, anexar comprovantes ou
+              registrar o pagamento/recebimento.
+            </p>
+          </div>
+        )}
+
         {entry.cancellationReason && (
           <div className="p-3 rounded-[var(--radius-sm)] bg-[var(--semantic-expense-bg)] border border-[var(--semantic-expense-border)] text-[12px] text-[var(--semantic-expense)]">
             <strong>Motivo do cancelamento:</strong> {entry.cancellationReason}
@@ -519,7 +598,7 @@ export function EntryDetailDrawer({
               <Paperclip className="w-3.5 h-3.5" aria-hidden="true" />
               Comprovantes e anexos
             </h3>
-            {canAttach && entry.status !== "CANCELLED" && (
+            {canAttach && entry.status !== "CANCELLED" && !isIgnored && (
               <label className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--accent-link)] hover:underline cursor-pointer">
                 <Upload className="w-3.5 h-3.5" aria-hidden="true" />
                 {uploading ? "Enviando..." : "Anexar arquivo"}
@@ -578,8 +657,9 @@ export function EntryDetailDrawer({
 
         <div className="pt-2 border-t border-[var(--border-hairline)] text-[11px] text-[var(--text-muted)]">
           Registrado em {formatDateTimeBR(entry.createdAt)} · Lançamentos já
-          pagos ou recebidos preservam histórico imutável (utilize Desfazer
-          pagamento se precisar corrigir).
+          pagos ou recebidos preservam histórico imutável (utilize{" "}
+          {isIncome ? "Desfazer recebimento" : "Desfazer pagamento"} se precisar
+          corrigir).
         </div>
       </div>
     </Drawer>

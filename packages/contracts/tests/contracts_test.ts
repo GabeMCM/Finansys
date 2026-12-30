@@ -21,17 +21,24 @@ import {
   EntryClassificationPrefillResponseSchema,
   ErrorCodeSchema,
   FinancialEntryDtoSchema,
+  FinancialWarningCodeSchema,
+  IgnoredEntriesSummaryDtoSchema,
+  IgnoredEntriesSummaryQuerySchema,
+  IgnoreEntryRequestSchema,
   ListCategoriesQuerySchema,
   ListEntriesQuerySchema,
   MergeCategoryRequestSchema,
   NewExpenseFromReserveInputSchema,
   parseEntryStatusFilter,
   PERMISSION_CODES,
+  PostReversalActionSchema,
   PreviewIndexedExpenseRequestSchema,
   ReconcileRecurrencesResponseSchema,
   RegisterRequestSchema,
   ReorderCategoriesRequestSchema,
   ReparentCategoryRequestSchema,
+  RestoreEntryRequestSchema,
+  ReverseEntryRequestSchema,
   ROLE_PERMISSION_TEMPLATES,
   SettleEntryRequestSchema,
   UpdateCardPurchaseRequestSchema,
@@ -783,4 +790,201 @@ Deno.test("TASK-015 contracts: allowMultipleMonthlyEntries, prefill monthActivit
   });
   assertEquals(updRecRes.generatedCount, 1);
   assertEquals(updRecRes.skippedConflictCount, 0);
+});
+
+Deno.test("TASK-017 contracts cover IGNORED status, entry:ignore RBAC, ignore/restore schemas, and ignored-summary", () => {
+  assertEquals(ROLE_PERMISSION_TEMPLATES.OWNER.includes("entry:ignore"), true);
+  assertEquals(
+    ROLE_PERMISSION_TEMPLATES.MANAGER.includes("entry:ignore"),
+    true,
+  );
+  assertEquals(
+    ROLE_PERMISSION_TEMPLATES.OPERATOR.includes("entry:ignore"),
+    true,
+  );
+  assertEquals(
+    ROLE_PERMISSION_TEMPLATES.OPERATOR.includes("entry:cancel"),
+    false,
+  );
+  assertEquals(
+    ROLE_PERMISSION_TEMPLATES.VIEWER.includes("entry:ignore"),
+    false,
+  );
+
+  assertEquals(parseEntryStatusFilter("PENDING,IGNORED"), [
+    "PENDING",
+    "IGNORED",
+  ]);
+
+  const defaultQuery = ListEntriesQuerySchema.parse({});
+  assertEquals(defaultQuery.includeIgnored, false);
+  const includedQuery = ListEntriesQuerySchema.parse({
+    includeIgnored: "true",
+  });
+  assertEquals(includedQuery.includeIgnored, true);
+
+  const emptyIgnore = IgnoreEntryRequestSchema.parse({ reason: "   " });
+  assertEquals(emptyIgnore.reason, undefined);
+  const reasonIgnore = IgnoreEntryRequestSchema.parse({
+    reason: "  Não ocorreu neste mês  ",
+  });
+  assertEquals(reasonIgnore.reason, "Não ocorreu neste mês");
+
+  const emptyRestore = RestoreEntryRequestSchema.parse({});
+  assertEquals(emptyRestore.reason, undefined);
+
+  const summaryQuery = IgnoredEntriesSummaryQuerySchema.parse({
+    dreEligibleOnly: "1",
+  });
+  assertEquals(summaryQuery.dreEligibleOnly, true);
+  assertEquals(summaryQuery.dateField, "competence");
+
+  const summaryDto = IgnoredEntriesSummaryDtoSchema.parse({
+    totalCount: 2,
+    byCurrency: [
+      { currencyCode: "BRL", count: 2, totalPlannedMinor: 35000 },
+    ],
+  });
+  assertEquals(summaryDto.totalCount, 2);
+
+  const dto = FinancialEntryDtoSchema.parse({
+    id: VALID_UUID_1,
+    organizationId: VALID_UUID_1,
+    contextId: VALID_UUID_1,
+    entryKind: "EXPENSE",
+    originType: "RECURRENCE",
+    description: "Assinatura",
+    notes: null,
+    currencyCode: "BRL",
+    plannedAmountMinor: 5000,
+    settledAmountMinor: 0,
+    remainingAmountMinor: 5000,
+    categoryId: VALID_UUID_1,
+    subcategoryId: VALID_UUID_2,
+    expectedAccountId: null,
+    competenceDate: "2026-12-01",
+    dueDate: "2026-12-10",
+    lastSettlementDate: null,
+    status: "IGNORED",
+    effectiveStatus: "IGNORED",
+    dreEligible: true,
+    recurrenceRuleId: VALID_UUID_2,
+    commitmentId: null,
+    commitmentInstallmentNo: null,
+    createdByUserId: VALID_UUID_1,
+    cancelledAt: null,
+    cancellationReason: null,
+    ignoredAt: "2026-12-10T12:00:00.000Z",
+    ignoredByUserId: VALID_UUID_1,
+    ignoredByUserName: "Operador",
+    ignoredReason: "Isenção",
+    statusBeforeIgnore: "PENDING",
+    createdAt: "2026-12-01T10:00:00.000Z",
+    updatedAt: "2026-12-10T12:00:00.000Z",
+  });
+  assertEquals(dto.status, "IGNORED");
+  assertEquals(dto.statusBeforeIgnore, "PENDING");
+});
+
+Deno.test("TASK-018 contracts cover PostReversalAction, ReverseEntryRequest backward compatibility, FinancialEntryDto settlement/reserve metadata, and ENTRY_REVERSAL_LINKED_RESERVE warning", () => {
+  assertEquals(PostReversalActionSchema.parse("KEEP_OPEN"), "KEEP_OPEN");
+  assertEquals(PostReversalActionSchema.parse("CANCEL"), "CANCEL");
+  assertThrows(() => PostReversalActionSchema.parse("IGNORE"));
+  assertThrows(() => PostReversalActionSchema.parse("DELETE"));
+
+  const legacyReverse = ReverseEntryRequestSchema.parse({
+    reason: "  ajustes  ",
+  });
+  assertEquals(legacyReverse.reason, "ajustes");
+  assertEquals(legacyReverse.postReversalAction, undefined);
+
+  const cancelReverse = ReverseEntryRequestSchema.parse({
+    ledgerMovementId: VALID_UUID_1,
+    reason: "Lançado por engano",
+    postReversalAction: "CANCEL",
+    closedCycleOverrideReason: "Correção aprovada",
+  });
+  assertEquals(cancelReverse.postReversalAction, "CANCEL");
+  assertEquals(cancelReverse.ledgerMovementId, VALID_UUID_1);
+
+  assertThrows(() =>
+    ReverseEntryRequestSchema.parse({
+      reason: "Teste inválido",
+      postReversalAction: "IGNORE",
+    })
+  );
+
+  assertEquals(
+    FinancialWarningCodeSchema.parse("ENTRY_REVERSAL_LINKED_RESERVE"),
+    "ENTRY_REVERSAL_LINKED_RESERVE",
+  );
+
+  const baseEntry = {
+    id: VALID_UUID_1,
+    organizationId: VALID_UUID_1,
+    contextId: VALID_UUID_1,
+    entryKind: "EXPENSE" as const,
+    originType: "MANUAL" as const,
+    description: "Alimentação · Alimentação",
+    notes: null,
+    currencyCode: "BRL",
+    plannedAmountMinor: 97575,
+    settledAmountMinor: 97575,
+    remainingAmountMinor: 0,
+    categoryId: VALID_UUID_1,
+    subcategoryId: VALID_UUID_2,
+    expectedAccountId: null,
+    competenceDate: "2026-12-01",
+    dueDate: "2026-12-10",
+    lastSettlementDate: "2026-12-10",
+    status: "SETTLED" as const,
+    effectiveStatus: "SETTLED" as const,
+    dreEligible: true,
+    recurrenceRuleId: null,
+    commitmentId: null,
+    commitmentInstallmentNo: null,
+    createdByUserId: VALID_UUID_1,
+    cancelledAt: null,
+    cancellationReason: null,
+    createdAt: "2026-12-10T10:00:00.000Z",
+    updatedAt: "2026-12-10T10:00:00.000Z",
+  };
+
+  const withoutNewMetadata = FinancialEntryDtoSchema.parse(baseEntry);
+  assertEquals(withoutNewMetadata.activeSettlementCount, undefined);
+  assertEquals(withoutNewMetadata.hasLinkedReserveMovement, undefined);
+
+  const withNewMetadata = FinancialEntryDtoSchema.parse({
+    ...baseEntry,
+    activeSettlementCount: 1,
+    latestSettlementMovementId: VALID_UUID_2,
+    latestSettlementAmountMinor: 97575,
+    latestSettlementCurrencyCode: "brl",
+    latestSettlementEntryCurrencyMinor: 97575,
+    hasLinkedReserveMovement: true,
+  });
+  assertEquals(withNewMetadata.activeSettlementCount, 1);
+  assertEquals(withNewMetadata.latestSettlementMovementId, VALID_UUID_2);
+  assertEquals(withNewMetadata.latestSettlementAmountMinor, 97575);
+  assertEquals(withNewMetadata.latestSettlementCurrencyCode, "BRL");
+  assertEquals(withNewMetadata.latestSettlementEntryCurrencyMinor, 97575);
+  assertEquals(withNewMetadata.hasLinkedReserveMovement, true);
+
+  const zeroActiveMetadata = FinancialEntryDtoSchema.parse({
+    ...baseEntry,
+    settledAmountMinor: 0,
+    remainingAmountMinor: 97575,
+    lastSettlementDate: null,
+    status: "PENDING",
+    effectiveStatus: "PENDING",
+    activeSettlementCount: 0,
+    latestSettlementMovementId: null,
+    latestSettlementAmountMinor: null,
+    latestSettlementCurrencyCode: null,
+    latestSettlementEntryCurrencyMinor: null,
+    hasLinkedReserveMovement: false,
+  });
+  assertEquals(zeroActiveMetadata.activeSettlementCount, 0);
+  assertEquals(zeroActiveMetadata.latestSettlementMovementId, null);
+  assertEquals(zeroActiveMetadata.hasLinkedReserveMovement, false);
 });

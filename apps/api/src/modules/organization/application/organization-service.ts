@@ -26,7 +26,18 @@ import type {
   UpdateFinancialContextRequest,
 } from "@finance/contracts";
 import { CurrencyRegistry } from "@finance/money";
-import { and, asc, eq, gt, inArray, isNull, lte, ne, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lte,
+  ne,
+  notInArray,
+  sql,
+} from "drizzle-orm";
 import type { AuthorizationService } from "../../../shared/application/authorization.ts";
 import type {
   TenantTransaction,
@@ -643,7 +654,7 @@ export class OrganizationModuleService {
               eq(financialEntries.organizationId, tx.organizationId),
               inArray(financialEntries.contextId, ctxIds),
               eq(financialEntries.dreEligible, true),
-              ne(financialEntries.status, "CANCELLED"),
+              notInArray(financialEntries.status, ["CANCELLED", "IGNORED"]),
               lte(financialEntries.competenceDate, asOfDate),
               gt(financialEntries.settledAmountMinor, 0n),
             ),
@@ -1621,7 +1632,7 @@ export class OrganizationModuleService {
             AND context_id = ${contextId}::uuid
             AND category_id = ${existing.id}::uuid
             AND subcategory_id IS NULL
-            AND status <> 'CANCELLED'
+            AND status NOT IN ('CANCELLED', 'IGNORED')
           GROUP BY entry_kind, to_char(competence_date, 'YYYY-MM')
           HAVING COUNT(*) > 1
           LIMIT 1
@@ -2042,7 +2053,7 @@ export class OrganizationModuleService {
             FROM financial_entries
             WHERE organization_id = ${tx.organizationId}
               AND context_id = ${contextId}::uuid
-              AND status <> 'CANCELLED'
+              AND status NOT IN ('CANCELLED', 'IGNORED')
               AND ${sourceCondition}
               ${closedYearClause}
           ) s
@@ -2051,7 +2062,7 @@ export class OrganizationModuleService {
             FROM financial_entries
             WHERE organization_id = ${tx.organizationId}
               AND context_id = ${contextId}::uuid
-              AND status <> 'CANCELLED'
+              AND status NOT IN ('CANCELLED', 'IGNORED')
               AND subcategory_id = ${destSubcategoryId}::uuid
           ) t ON t.entry_kind = s.entry_kind AND t.ym = s.ym
           LIMIT 1

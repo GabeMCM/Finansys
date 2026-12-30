@@ -1,14 +1,17 @@
+import { useRestoreEntry } from "@/features/ledger/useRestoreEntry.tsx";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CalendarCheck,
   Check,
+  EyeOff,
   PauseCircle,
   Percent,
   PlayCircle,
   Plus,
   RefreshCw,
   Repeat,
+  RotateCcw,
   Search,
   StopCircle,
   Trash2,
@@ -47,6 +50,10 @@ import { EmptyState } from "@/shared/ui/EmptyState.tsx";
 import { formatRecurrenceDisplayHeader } from "@/shared/ui/entryDisplayLabel.ts";
 import { Modal } from "@/shared/ui/Modal.tsx";
 import { SafeDeleteConfirmModal } from "@/shared/ui/SafeDeleteConfirmModal.tsx";
+import {
+  IgnoreEntryModal,
+  isEntryIgnorable,
+} from "@/features/ledger/EntryActionModals.tsx";
 import { ContextRequiredNotice } from "./ContextRequiredNotice.tsx";
 import { OccurrenceScopeEditModal } from "./OccurrenceScopeEditModal.tsx";
 import {
@@ -272,6 +279,7 @@ export function RecurrencesPage() {
     refreshWorkspace,
   } = useFinanceWorkspace();
   const { pushToast } = useToast();
+  const { restoreEntry, restoreDialog } = useRestoreEntry();
 
   const [rules, setRules] = useState<RecurrenceRuleDto[]>([]);
   const [loading, setLoading] = useState(false);
@@ -287,6 +295,8 @@ export function RecurrencesPage() {
   const [ruleDetail, setRuleDetail] = useState<RecurrenceDetailDto | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [editingOccurrence, setEditingOccurrence] =
+    useState<FinancialEntryDto | null>(null);
+  const [ignoreOccurrenceTarget, setIgnoreOccurrenceTarget] =
     useState<FinancialEntryDto | null>(null);
   const [deviationTarget, setDeviationTarget] =
     useState<RecurrenceRuleDto | null>(null);
@@ -313,6 +323,9 @@ export function RecurrencesPage() {
 
   const canManage = activeContext
     ? hasPermission(activeContext.id, "recurrence:manage")
+    : false;
+  const canIgnore = activeContext
+    ? hasPermission(activeContext.id, "entry:ignore")
     : false;
   const canOverrideClosed = activeContext
     ? hasPermission(activeContext.id, "cycle:override_closed")
@@ -454,6 +467,23 @@ export function RecurrencesPage() {
         tone: "success",
         message:
           "Ocorrência confirmada como Pendente e incluída no saldo comprometido.",
+      });
+      notifyDataChanged();
+      void refreshWorkspace();
+    } catch (err) {
+      pushToast({
+        tone: "error",
+        message: humanizeUnknownError(err).message,
+      });
+    }
+  }
+
+  async function handleRestoreOccurrence(entryId: string) {
+    try {
+      if (!await restoreEntry(entryId)) return;
+      pushToast({
+        tone: "success",
+        message: "Ocorrência restaurada para este mês.",
       });
       notifyDataChanged();
       void refreshWorkspace();
@@ -1133,10 +1163,16 @@ export function RecurrencesPage() {
                   const canEditOcc =
                     canManage &&
                     (occ.status === "PLANNED" || occ.status === "PENDING");
+                  const canIgnoreOcc = canIgnore && isEntryIgnorable(occ);
+                  const isIgnoredOcc = occ.status === "IGNORED";
                   return (
                     <div
                       key={occ.id}
-                      className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-surface)]"
+                      className={`px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 ${
+                        isIgnoredOcc
+                          ? "bg-[var(--bg-surface-subtle)]/45 text-[var(--text-muted)]"
+                          : "bg-[var(--bg-surface)]"
+                      }`}
                     >
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
@@ -1171,10 +1207,30 @@ export function RecurrencesPage() {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="text-[13px] font-semibold tabular-nums text-[var(--text-primary)]">
                           {formatMinor(occ.plannedAmountMinor, occ.currencyCode)}
                         </span>
+                        {isIgnoredOcc && canIgnore && (
+                          <Button
+                            variant="subtle"
+                            size="sm"
+                            iconLeft={<RotateCcw className="w-3 h-3" aria-hidden="true" />}
+                            onClick={() => void handleRestoreOccurrence(occ.id)}
+                          >
+                            Restaurar mês
+                          </Button>
+                        )}
+                        {canIgnoreOcc && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            iconLeft={<EyeOff className="w-3.5 h-3.5" aria-hidden="true" />}
+                            onClick={() => setIgnoreOccurrenceTarget(occ)}
+                          >
+                            Ignorar mês
+                          </Button>
+                        )}
                         {canManage && occ.status === "PLANNED" && (
                           <Button
                             variant="subtle"
@@ -1214,6 +1270,27 @@ export function RecurrencesPage() {
         onSuccess={() => {
           notifyDataChanged();
           void refreshWorkspace();
+        }}
+      />
+
+      <IgnoreEntryModal
+        entry={ignoreOccurrenceTarget}
+        variant="recurrence"
+        onClose={() => setIgnoreOccurrenceTarget(null)}
+        onSuccess={(updated) => {
+          notifyDataChanged();
+          void refreshWorkspace();
+          pushToast({
+            tone: "info",
+            message: "Ocorrência ignorada para este mês.",
+            durationMs: 7000,
+            action: {
+              label: "Desfazer",
+              onClick: () => {
+                void handleRestoreOccurrence(updated.id);
+              },
+            },
+          });
         }}
       />
 
@@ -1394,6 +1471,7 @@ export function RecurrencesPage() {
           notifyDataChanged();
         }}
       />
+      {restoreDialog}
     </div>
   );
 }

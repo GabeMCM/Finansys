@@ -1,5 +1,8 @@
 import { type ReactNode, useEffect, useId, useRef } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
+import { useOptionalToastOverlay } from "@/app/providers/ToastProvider.tsx";
+import { isTopDialogLayer } from "./dialogLayer.ts";
 
 export interface ModalProps {
   open: boolean;
@@ -26,12 +29,18 @@ export function Modal({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
+  useOptionalToastOverlay(open);
+
   useEffect(() => {
     if (!open) return;
     previousFocusRef.current = document.activeElement as HTMLElement | null;
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !e.defaultPrevented) {
+      if (
+        e.key === "Escape" && !e.defaultPrevented &&
+        isTopDialogLayer(dialogRef.current)
+      ) {
+        e.preventDefault();
         e.stopPropagation();
         onCloseRef.current();
       }
@@ -40,7 +49,7 @@ export function Modal({
 
     const timer = window.setTimeout(() => {
       const container = dialogRef.current;
-      if (!container) return;
+      if (!container || !isTopDialogLayer(container)) return;
       if (container.contains(document.activeElement)) return;
       const firstFormField = container.querySelector<HTMLElement>(
         "input:not([disabled]):not([type='hidden']), select:not([disabled]), textarea:not([disabled])",
@@ -61,11 +70,11 @@ export function Modal({
     };
   }, [open]);
 
-  if (!open) return null;
+  if (!open || typeof document === "undefined") return null;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4"
       role="presentation"
     >
       <div
@@ -75,16 +84,17 @@ export function Modal({
       />
       <div
         ref={dialogRef}
+        data-dialog-layer="true"
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className={`relative z-10 w-full ${maxWidthClass} bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-modal)] flex flex-col max-h-[90dvh] animate-sheet-up`}
+        className={`relative z-10 w-full ${maxWidthClass} bg-[var(--bg-surface)] border border-[var(--border-hairline)] rounded-[var(--radius-md)] shadow-[var(--shadow-modal)] flex flex-col max-h-full overflow-hidden animate-sheet-up`}
       >
-        <div className="px-5 py-4 border-b border-[var(--border-hairline)] flex items-start justify-between gap-3">
-          <div>
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-[var(--border-hairline)] flex items-start justify-between gap-3 shrink-0">
+          <div className="min-w-0 flex-1">
             <h2
               id={titleId}
-              className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]"
+              className="text-[16px] font-semibold tracking-[-0.015em] text-[var(--text-primary)] break-words"
             >
               {title}
             </h2>
@@ -99,20 +109,23 @@ export function Modal({
             data-dialog-close="true"
             onClick={onClose}
             aria-label="Fechar janela"
-            className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer"
+            className="p-1.5 rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-subtle)] cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="px-5 py-4 overflow-y-auto">{children}</div>
+        <div className="px-4 sm:px-5 py-4 min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          {children}
+        </div>
 
         {footer && (
-          <div className="px-5 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] flex items-center justify-end gap-2.5 rounded-b-[var(--radius-md)]">
+          <div className="px-4 sm:px-5 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-surface-subtle)] flex flex-wrap items-center justify-end gap-2 rounded-b-[var(--radius-md)] shrink-0 max-h-[38%] overflow-y-auto">
             {footer}
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

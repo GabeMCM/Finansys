@@ -620,11 +620,18 @@ describe("TASK-012 — Baixa Automática em Previsão Existente & Lançamento Ex
     fireEvent.change(amountInput, { target: { value: "90,00" } });
     fireEvent.blur(amountInput);
 
-    fireEvent.click(screen.getByRole("button", { name: /Mais opções/i }));
+    // 1) Sem previsões em aberto: checkbox visível em 1º nível (sem abrir Mais opções)
     const extraCheckbox = await screen.findByLabelText(
       /Lançamento extra não previsto/i,
     );
+    expect(screen.getAllByLabelText(/Lançamento extra não previsto/i)).toHaveLength(1);
     fireEvent.click(extraCheckbox);
+
+    // Ao expandir Mais opções, não há duplicidade e o valor previsto fica oculto
+    fireEvent.click(screen.getByRole("button", { name: /Mais opções/i }));
+    expect(screen.getAllByLabelText(/Lançamento extra não previsto/i)).toHaveLength(1);
+    expect(document.getElementById("qe-planned-distinct")).toBeNull();
+    expect(screen.getByTestId("more-options-extra-planned-note")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /Salvar e Pagar/i }));
     await waitFor(() => expect(createdExtras).toHaveLength(1));

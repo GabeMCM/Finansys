@@ -44,7 +44,7 @@ export interface FourBalancesResult {
  *
  * - `committedBalanceMinor` includes EXPENSE entries in PENDING / PARTIALLY_SETTLED
  *   with dueDate <= horizonEndDate, plus overdue PLANNED commitments from RECURRENCE / COMMITMENT
- *   with dueDate < asOfDate (PD-05 = A; never manual PLANNED, SETTLED, CANCELLED, nor reserve_schedules).
+ *   with dueDate < asOfDate (PD-05 = A; never manual PLANNED, SETTLED, CANCELLED, IGNORED, nor reserve_schedules).
  */
 export function computeFourBalances(params: {
   accounts: readonly AccountBalanceInput[];

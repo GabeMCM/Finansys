@@ -173,7 +173,9 @@ export function buildNextCycleSuggestions(params: {
     const ruleEntries = closingYearEntries.filter((e) =>
       e.recurrenceRuleId === rule.id
     );
-    const nonCancelled = ruleEntries.filter((e) => e.status !== "CANCELLED");
+    const nonCancelled = ruleEntries.filter(
+      (e) => e.status !== "CANCELLED" && e.status !== "IGNORED",
+    );
     const settledEntries = ruleEntries
       .filter((e) => e.status === "SETTLED" || e.settledAmountMinor > 0n)
       .sort((a, b) =>
@@ -474,7 +476,9 @@ export function buildNextCycleSuggestions(params: {
     let prevReal = 0n;
     let prevCount = 0;
     for (const e of commEntriesInClosing) {
-      if (e.status !== "CANCELLED") prevProj += e.plannedAmountMinor;
+      if (e.status !== "CANCELLED" && e.status !== "IGNORED") {
+        prevProj += e.plannedAmountMinor;
+      }
       if (e.settledAmountMinor > 0n) {
         prevReal += e.settledAmountMinor;
         prevCount += 1;
@@ -516,7 +520,9 @@ export function buildNextCycleSuggestions(params: {
     const ruleEntries = closingYearEntries.filter((e) =>
       e.recurrenceRuleId === rule.id
     );
-    const nonCancelled = ruleEntries.filter((e) => e.status !== "CANCELLED");
+    const nonCancelled = ruleEntries.filter(
+      (e) => e.status !== "CANCELLED" && e.status !== "IGNORED",
+    );
     const settledEntries = ruleEntries.filter((e) =>
       e.status === "SETTLED" || e.settledAmountMinor > 0n
     );

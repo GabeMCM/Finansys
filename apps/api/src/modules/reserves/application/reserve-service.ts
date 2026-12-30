@@ -1923,6 +1923,8 @@ export class ReserveService {
               ledgerMovementId: original.linkedLedgerMovementId ?? undefined,
               closedCycleOverrideReason: input.closedCycleOverrideReason,
             },
+            warnings,
+            { suppressLinkedReserveWarning: true },
           );
         } else {
           warnings.push({

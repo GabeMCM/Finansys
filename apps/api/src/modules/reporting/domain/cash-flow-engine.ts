@@ -13,6 +13,10 @@ import {
   generateRecurrenceSlots,
   type RecurrenceCalendarSpec,
 } from "@finance/money";
+import {
+  type IgnoredOccurrenceRef,
+  shouldSkipSlotDueToIgnoredOccurrence,
+} from "../../planning/domain/recurrence-calculator.ts";
 
 export interface RealizedMovementRecord {
   readonly id: string;
@@ -337,6 +341,10 @@ export function buildProjectedCashFlow(params: {
   openEntries: readonly ProjectedEntryInput[];
   activeRecurrences: readonly ProjectedRecurrenceRuleInput[];
   existingRecurrenceEntryKeys: ReadonlySet<string>; // `${ruleId}::${occurrenceKey}`
+  ignoredOccurrencesByRuleId?: ReadonlyMap<
+    string,
+    readonly IgnoredOccurrenceRef[]
+  >;
   cardInvoices: readonly ProjectedCardInvoiceInput[];
   reserveSchedules: readonly ProjectedReserveScheduleInput[];
   existingReserveScheduleKeys: ReadonlySet<string>; // `${scheduleId}::${occurrenceKey}`
@@ -413,6 +421,23 @@ export function buildProjectedCashFlow(params: {
       if (dueStr < params.asOfDate || dueStr > endDateStr) continue;
       const occKey = `${r.id}::${slot.occurrenceKey}`;
       if (params.existingRecurrenceEntryKeys.has(occKey)) {
+        continue;
+      }
+      const ignoredForRule = params.ignoredOccurrencesByRuleId?.get(r.id);
+      if (
+        ignoredForRule &&
+        shouldSkipSlotDueToIgnoredOccurrence({
+          frequency: r.frequency,
+          customIntervalUnit: r.customIntervalUnit,
+          customIntervalValue: r.customIntervalValue,
+          slot: {
+            occurrenceKey: slot.occurrenceKey,
+            competenceDate: slot.competenceDate.toString(),
+            dueDate: dueStr,
+          },
+          ignoredOccurrences: ignoredForRule,
+        })
+      ) {
         continue;
       }
 

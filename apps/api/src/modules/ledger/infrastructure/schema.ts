@@ -120,6 +120,10 @@ export const financialEntries = pgTable("financial_entries", {
   cancelledAt: timestamp("cancelled_at", { withTimezone: true, mode: "date" }),
   cancelledByUserId: uuid("cancelled_by_user_id").references(() => users.id),
   cancellationReason: text("cancellation_reason"),
+  ignoredAt: timestamp("ignored_at", { withTimezone: true, mode: "date" }),
+  ignoredByUserId: uuid("ignored_by_user_id").references(() => users.id),
+  ignoredReason: text("ignored_reason"),
+  statusBeforeIgnore: text("status_before_ignore"),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" })
     .notNull()
     .defaultNow(),

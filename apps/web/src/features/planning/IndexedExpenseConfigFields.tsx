@@ -138,6 +138,7 @@ export function IndexedExpenseConfigFields({
           (e) =>
             e.entryKind === "INCOME" &&
             e.status !== "CANCELLED" &&
+            e.status !== "IGNORED" &&
             e.id !== excludeEntryId,
         );
         const validRecs = recRes.data.filter(
